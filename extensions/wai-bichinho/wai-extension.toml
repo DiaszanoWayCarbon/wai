@@ -1,12 +1,18 @@
 id = "wai-bichinho"
 name = "Bichinho"
-version = "0.7.0"
-description = "A small pet that walks in a dock at the foot of the sidebar, grows with your agents' finished turns, evolves, talks in a personality Claude writes from its stats, and answers @<name> in a background session"
-api = "1.13"
+version = "0.8.0"
+description = "A small pet that walks in a dock at the foot of the sidebar, grows with your agents' finished turns, evolves, talks in a personality Claude writes from its stats, and answers @<name> in a background session, acting in wai through tools of its own"
+api = "1.15"
 permissions = ["process", "panels", "sessions:read", "sessions:content", "sessions:control", "mentions", "events:wai-waycarbon"]
 
 [process]
 command = "bin/wai-bichinho"
+
+[[contributes.mcp_servers]]
+name = "bichinho"
+command = "bin/wai-bichinho"
+args = ["mcp"]
+own_sessions = true
 
 [[contributes.panels]]
 id = "pet"

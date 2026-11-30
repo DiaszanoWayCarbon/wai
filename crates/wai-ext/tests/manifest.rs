@@ -238,6 +238,15 @@ fn first_party_manifests_validate() {
         (PanelLocation::SidebarFoot, None, None)
     );
     assert_eq!((card.location, card.width), (PanelLocation::Sidebar, None));
+    // Its tools, only in the sessions it opens (API 1.15).
+    let [tools] = pet.contributes.mcp_servers.as_slice() else {
+        panic!("one MCP server: {:?}", pet.contributes.mcp_servers)
+    };
+    assert_eq!(
+        (tools.name.as_str(), tools.command.as_str(), tools.args.as_slice()),
+        ("bichinho", "bin/wai-bichinho", ["mcp".to_string()].as_slice())
+    );
+    assert!(tools.own_sessions && tools.env.is_empty());
 
     // wai-remoto: its own process, a sidebar panel, session content and control, and `listen`.
     let remoto = read("wai-remoto");

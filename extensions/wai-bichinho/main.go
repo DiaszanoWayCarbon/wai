@@ -64,6 +64,7 @@ type server struct {
 	mention *string           // the name last sent to mentions/set; nil until the first
 	sent    map[string]string // the last tree sent per panel
 	prs     map[string]string // my open PRs, URL → reason, from wai-waycarbon; nil until its first event
+	bridge  chan bridgeCall   // tool calls from `wai-bichinho mcp`; nil in tests
 
 	claude    string // the CLI's path; "" without one
 	run       runner // nil until initialize finds claude
@@ -579,6 +580,11 @@ func (s *server) handle(m message) {
 			dir, _ = os.Getwd()
 		}
 		s.path = filepath.Join(dir, stateFile)
+		if s.bridge != nil {
+			if _, err := listen(dir, os.Getenv("WAI_EXT_INSTANCE"), s.bridge); err != nil {
+				fmt.Fprintf(os.Stderr, "wai-bichinho: bridge: %v\n", err)
+			}
+		}
 		if s.claude != "" {
 			s.run = claudeRunner(s.claude, dir)
 		}
@@ -722,6 +728,10 @@ func (s *server) handle(m message) {
 			return
 		}
 		delete(s.pending, id)
+		if call.reply != nil {
+			call.reply <- bridgedAnswer(m)
+			return
+		}
 		s.answered(call, m)
 		s.render()
 	default:
@@ -759,12 +769,22 @@ func serve(s *server, in io.Reader, frames <-chan time.Time) {
 			s.tick()
 		case p := <-s.gen:
 			s.gotPools(p, s.now())
+		case b := <-s.bridge:
+			s.bridged(b)
 		}
 	}
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		dir, instance := os.Getenv("WAI_EXT_DATA"), os.Getenv("WAI_EXT_INSTANCE")
+		runMCP(os.Stdin, os.Stdout, func(tool string, args json.RawMessage) (json.RawMessage, error) {
+			return callPet(dir, instance, tool, args)
+		})
+		return
+	}
 	s := newServer(os.Stdout, time.Now, rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), 0)))
 	s.claude = findClaude()
+	s.bridge = make(chan bridgeCall)
 	serve(s, os.Stdin, time.NewTicker(frameEvery).C)
 }

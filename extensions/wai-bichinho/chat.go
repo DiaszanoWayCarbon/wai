@@ -31,6 +31,7 @@ type pendingCall struct {
 	id           int
 	method, text string
 	retry        bool
+	reply        chan<- bridgeReply // a tool call of the pet's session; its answer goes only here
 }
 
 func (c *chat) own(agent, session *string) bool {
@@ -98,6 +99,9 @@ Answer in Brazilian Portuguese.
 Start every answer with one sentence of at most 140 characters that stands on its own; add detail only after a blank line, and only when needed.
 The user's open pull requests:
 %s
+You have wai tools (MCP server "bichinho"): list_sessions, read_session, open_session, prompt_session, show_session, cancel_session and my_prs.
+For long work, such as fixing a pull request, open a new session with open_session instead of doing it here, so you stay free to answer.
+You cannot answer another session's permission requests or questions: tell the user it needs them.
 The user's message:`, p.Name, formOf(p).Name, level(p.XP), s.mood(s.now()), prs)
 }
 
