@@ -2259,7 +2259,10 @@ impl Workspace {
             }
             return cx.notify();
         };
-        let mcp = self.registry.read(cx).mcp_servers();
+        let mut mcp = self.registry.read(cx).mcp_servers();
+        if let Some(ext) = &ext {
+            mcp.extend(self.ext_host.read(cx).own_mcp_servers(ext));
+        }
         let ticket = self.next_ticket;
         self.next_ticket += 1;
         if let Some(ix) = ix {

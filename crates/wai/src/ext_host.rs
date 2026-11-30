@@ -21,8 +21,8 @@ use gpui_kit::*;
 use wai_agent::McpServer;
 use wai_ext::panel::{ItemState, clamp};
 use wai_ext::{
-    Bar, CommandSpec, ExtEvent, ExtHandle, ExtId, HostEvent, Installed, Mention, PanelLocation,
-    PanelSpec, Permission,
+    Bar, CommandSpec, ExtEvent, ExtHandle, ExtId, HostEvent, Installed, McpServerSpec, Mention,
+    PanelLocation, PanelSpec, Permission,
 };
 use wai_settings::{AgentConfig, Template};
 
@@ -146,6 +146,15 @@ pub enum ExtStatus {
 impl ExtStatus {
     fn live(&self) -> bool {
         matches!(self, Self::Starting | Self::Ready)
+    }
+}
+
+fn mcp_server(i: &Installed, m: &McpServerSpec) -> McpServer {
+    McpServer {
+        name: m.name.clone(),
+        command: i.program(&m.command),
+        args: m.args.clone(),
+        env: m.env.clone(),
     }
 }
 
@@ -447,16 +456,33 @@ impl ExtHost {
         agents.collect()
     }
 
+    /// What every session gets; `own_sessions` servers go only through `own_mcp_servers`.
     pub fn mcp_servers(&self) -> Vec<McpServer> {
         let servers = self.trusted().flat_map(|i| {
-            (i.manifest.contributes.mcp_servers.iter()).map(move |m| McpServer {
-                name: m.name.clone(),
-                command: i.program(&m.command),
-                args: m.args.clone(),
-                env: m.env.clone(),
-            })
+            (i.manifest.contributes.mcp_servers.iter())
+                .filter(|m| !m.own_sessions)
+                .map(move |m| mcp_server(i, m))
         });
         servers.collect()
+    }
+
+    /// API 1.15: the running extension `ext`'s `own_sessions` servers, for a session it opens.
+    /// They find its process through the same data folder and instance it has.
+    pub fn own_mcp_servers(&self, ext: &ExtId) -> Vec<McpServer> {
+        let Some(running) = self.running.get(ext) else {
+            return Vec::new();
+        };
+        let i = &running.installed;
+        let own = (i.manifest.contributes.mcp_servers.iter()).filter(|m| m.own_sessions);
+        own.map(|m| {
+            let mut server = mcp_server(i, m);
+            let data = i.data.to_string_lossy().into_owned();
+            server.env.push(("WAI_EXT_DATA".into(), data));
+            let instance = running.handle.instance().to_owned();
+            server.env.push(("WAI_EXT_INSTANCE".into(), instance));
+            server
+        })
+        .collect()
     }
 
     /// An OS notification, at most one per `CALL_GAP` per extension.
@@ -1103,6 +1129,45 @@ pub(crate) mod tests {
             assert_eq!(w.panes.len(), panes, "no pane added");
             assert!(w.panes.iter().all(|p| p.session().is_none()), "in no pane");
         });
+    }
+
+    /// API 1.15: an `own_sessions` MCP server reaches only the sessions its extension opens, with
+    /// the extension's data folder and instance in its env; the user's sessions get the shared ones.
+    #[gpui_kit::test]
+    fn own_mcp_servers_reach_only_the_extensions_sessions(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let manifest = "id = \"opener\"\nname = \"Opener\"\nversion = \"1.0.0\"\n\
+            permissions = [\"process\", \"sessions:control\"]\n\
+            [process]\ncommand = \"bin/run\"\n\
+            [[contributes.mcp_servers]]\nname = \"jira\"\ncommand = \"bin/jira-mcp\"\n\
+            [[contributes.mcp_servers]]\nname = \"pet\"\ncommand = \"bin/pet-mcp\"\n\
+            own_sessions = true\n";
+        let calls = r#"--call 'sessions/open {"agent": "fake", "prompt": "go", "send": true, "background": true}'"#;
+        let dir = install(tmp.path(), &config, manifest, calls, "");
+        let (workspace, cx) = workspace_at(&config, fake_settings("--echo-mcp"), cx);
+        let log = log_path(tmp.path(), "opener");
+        let jira = format!("mcp:jira={}", dir.join("bin/jira-mcp").display());
+        let both = format!("{jira},pet={}", dir.join("bin/pet-mcp").display());
+
+        reply(&log, 1, cx);
+        let theirs = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        wait_until(
+            cx,
+            "the extension's session answers",
+            |cx| matches!(items(&theirs, cx).last(), Some(ChatItem::Agent { text }) if *text == both),
+        );
+
+        let mine = start_now(&workspace, cx);
+        assert_eq!(turn(&mine, "hi", cx), jira, "the user's session lacks it");
+
+        let opener = ExtId::new("opener").unwrap();
+        let own = workspace.read_with(cx, |w, cx| w.ext_host.read(cx).own_mcp_servers(&opener));
+        assert_eq!(own.len(), 1);
+        let env: std::collections::HashMap<_, _> = own[0].env.iter().cloned().collect();
+        let data = config.join("extension-data").join("opener");
+        assert_eq!(env.get("WAI_EXT_DATA").map(PathBuf::from), Some(data));
+        assert!(env.get("WAI_EXT_INSTANCE").is_some_and(|i| !i.is_empty()));
     }
 
     /// Without `sessions:control`, `sessions/open` is denied in wai-ext and opens nothing.
