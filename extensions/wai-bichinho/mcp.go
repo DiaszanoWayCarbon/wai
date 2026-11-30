@@ -1,0 +1,98 @@
+package main
+
+// `wai-bichinho mcp`: an MCP server over stdio for the pet's own session. Each tool call goes to
+// the running pet through the bridge.
+
+import (
+	"bufio"
+	"encoding/json"
+	"io"
+)
+
+const petVersion = "0.8.0"
+
+func object(props node, required ...string) node {
+	s := node{"type": "object", "properties": props}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
+var (
+	str     = node{"type": "string"}
+	integer = node{"type": "integer"}
+	boolean = node{"type": "boolean"}
+	target  = node{"agent": str, "session": str}
+)
+
+var tools = []node{
+	{"name": "list_sessions", "description": "List the sessions open in wai: agent, session id, title and state.",
+		"inputSchema": object(node{})},
+	{"name": "read_session", "description": "Read a page of a wai session's transcript: items from `from` (default 0), at most `limit`; also gives the total.",
+		"inputSchema": object(node{"agent": str, "session": str, "from": integer, "limit": integer}, "agent", "session")},
+	{"name": "open_session", "description": "Open a new wai session with the user's default agent (or `agent`), with a prompt that is sent when `send` is true, in a pane or in the background. Prefer this for long work, such as fixing a pull request.",
+		"inputSchema": object(node{"prompt": str, "send": boolean, "background": boolean, "agent": str})},
+	{"name": "prompt_session", "description": "Send a message to another wai session; it is queued if that session is busy.",
+		"inputSchema": object(node{"agent": str, "session": str, "text": str}, "agent", "session", "text")},
+	{"name": "show_session", "description": "Show a wai session to the user.",
+		"inputSchema": object(target, "agent", "session")},
+	{"name": "cancel_session", "description": "Cancel the turn a wai session is running.",
+		"inputSchema": object(target, "agent", "session")},
+	{"name": "my_prs", "description": "The user's open pull requests that need them (URL and reason), from the wai-waycarbon extension.",
+		"inputSchema": object(node{})},
+}
+
+// runMCP answers MCP requests from in, one at a time, until in ends.
+func runMCP(in io.Reader, out io.Writer, call func(tool string, args json.RawMessage) (json.RawMessage, error)) {
+	sc := bufio.NewScanner(in)
+	sc.Buffer(make([]byte, 0, 64*1024), 16<<20)
+	enc := json.NewEncoder(out)
+	enc.SetEscapeHTML(false)
+	for sc.Scan() {
+		var m message
+		if json.Unmarshal(sc.Bytes(), &m) != nil || len(m.ID) == 0 || m.Method == "" {
+			continue // notifications, and anything that is not a request
+		}
+		answer := node{"jsonrpc": "2.0", "id": m.ID}
+		switch m.Method {
+		case "initialize":
+			var p struct {
+				ProtocolVersion string `json:"protocolVersion"`
+			}
+			json.Unmarshal(m.Params, &p)
+			if p.ProtocolVersion == "" {
+				p.ProtocolVersion = "2025-06-18"
+			}
+			answer["result"] = node{
+				"protocolVersion": p.ProtocolVersion,
+				"capabilities":    node{"tools": node{}},
+				"serverInfo":      node{"name": "wai-bichinho", "version": petVersion},
+			}
+		case "ping":
+			answer["result"] = node{}
+		case "tools/list":
+			answer["result"] = node{"tools": tools}
+		case "tools/call":
+			var p struct {
+				Name      string          `json:"name"`
+				Arguments json.RawMessage `json:"arguments"`
+			}
+			json.Unmarshal(m.Params, &p)
+			res, err := call(p.Name, p.Arguments)
+			text := string(res)
+			if text == "" || text == "null" {
+				text = "ok"
+			}
+			result := node{}
+			if err != nil {
+				text, result["isError"] = err.Error(), true
+			}
+			result["content"] = []node{{"type": "text", "text": text}}
+			answer["result"] = result
+		default:
+			answer["error"] = node{"code": -32601, "message": "Method not found"}
+		}
+		enc.Encode(answer)
+	}
+}
