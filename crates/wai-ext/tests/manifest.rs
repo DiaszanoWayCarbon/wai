@@ -130,7 +130,9 @@ fn agents_and_mcp_require_process_permission() {
 #[test]
 fn own_sessions_parses() {
     let t = |perms: &str, own: &str| {
-        format!("id=\"a\"\nname=\"n\"\nversion=\"1\"\npermissions=[{perms}]\n[[contributes.mcp_servers]]\nname=\"x\"\ncommand=\"bin/x\"\n{own}")
+        format!(
+            "id=\"a\"\nname=\"n\"\nversion=\"1\"\npermissions=[{perms}]\n[[contributes.mcp_servers]]\nname=\"x\"\ncommand=\"bin/x\"\n{own}"
+        )
     };
     let both = "\"process\", \"sessions:control\"";
     let m = parse(&t(both, "own_sessions = true\n")).unwrap();
@@ -144,7 +146,9 @@ fn own_sessions_needs_sessions_control() {
     let t = "id=\"a\"\nname=\"n\"\nversion=\"1\"\npermissions=[\"process\"]\n[[contributes.mcp_servers]]\nname=\"x\"\ncommand=\"bin/x\"\nown_sessions = true\n";
     assert!(matches!(
         parse(t),
-        Err(ManifestError::MissingPermission(Permission::SessionsControl))
+        Err(ManifestError::MissingPermission(
+            Permission::SessionsControl
+        ))
     ));
 }
 
@@ -243,8 +247,16 @@ fn first_party_manifests_validate() {
         panic!("one MCP server: {:?}", pet.contributes.mcp_servers)
     };
     assert_eq!(
-        (tools.name.as_str(), tools.command.as_str(), tools.args.as_slice()),
-        ("bichinho", "bin/wai-bichinho", ["mcp".to_string()].as_slice())
+        (
+            tools.name.as_str(),
+            tools.command.as_str(),
+            tools.args.as_slice()
+        ),
+        (
+            "bichinho",
+            "bin/wai-bichinho",
+            ["mcp".to_string()].as_slice()
+        )
     );
     assert!(tools.own_sessions && tools.env.is_empty());
 

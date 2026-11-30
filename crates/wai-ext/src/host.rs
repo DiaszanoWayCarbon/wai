@@ -451,7 +451,11 @@ fn kill(mut process: Process) {
 /// `<wai pid>-<n>`: two wai windows share one data folder, so an extension names its files by this.
 fn next_instance() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
+    format!(
+        "{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 /// One extension's process. Dropping it is `shutdown`.
