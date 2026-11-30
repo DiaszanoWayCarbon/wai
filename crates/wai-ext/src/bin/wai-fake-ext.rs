@@ -143,6 +143,7 @@ fn main() {
                     "params": msg["params"],
                     "env_ext_dir": std::env::var("WAI_EXT_DIR").ok(),
                     "env_ext_data": std::env::var("WAI_EXT_DATA").ok(),
+                    "env_ext_instance": std::env::var("WAI_EXT_INSTANCE").ok(),
                     "cwd": std::env::current_dir().ok(),
                 });
                 report("initialize", init.to_string());

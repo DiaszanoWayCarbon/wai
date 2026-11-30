@@ -89,11 +89,13 @@ pub struct McpServerSpec {
     pub command: String,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// Passed only to the sessions this extension opens with `sessions/open` (API 1.15).
+    pub own_sessions: bool,
 }
 
 /// The extension API this wai speaks: `initialize` sends it, and a manifest's `api` may not be
 /// newer.
-pub const API: &str = "1.14";
+pub const API: &str = "1.15";
 
 pub const MAX_ITEMS: usize = 3;
 
@@ -337,6 +339,8 @@ struct RawMcp {
     args: Vec<String>,
     #[serde(default)]
     env: BTreeMap<String, String>,
+    #[serde(default)]
+    own_sessions: bool,
 }
 
 pub(crate) fn parse_permission(s: &str) -> Result<Permission, ManifestError> {
@@ -540,6 +544,9 @@ pub fn parse_manifest(text: &str, _ext_dir: &Path) -> Result<Manifest, ManifestE
     }
     for m in &c.mcp_servers {
         check_command(&m.command)?;
+        if m.own_sessions {
+            need(Permission::SessionsControl)?;
+        }
     }
 
     Ok(Manifest {
@@ -572,6 +579,7 @@ pub fn parse_manifest(text: &str, _ext_dir: &Path) -> Result<Manifest, ManifestE
                     command: m.command,
                     args: m.args,
                     env: m.env.into_iter().collect(),
+                    own_sessions: m.own_sessions,
                 })
                 .collect(),
             claude_plugins: c.claude_plugins,

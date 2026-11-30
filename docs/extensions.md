@@ -4,7 +4,7 @@ An extension is a folder with a `wai-extension.toml` manifest. It can be manifes
 
 Users install an extension from a folder, from a git URL, or from the Extensions page's **Available** list, which downloads a prebuilt package from an index. Anyone can publish one: see [Publishing](#publishing).
 
-This guide describes API version 1.14 (protocol 1), as implemented by the latest wai release. The [first-party extensions](../extensions) are working references:
+This guide describes API version 1.15 (protocol 1), as implemented by the latest wai release. The [first-party extensions](../extensions) are working references:
 - `wai-navegador` is manifest-only;
 - `wai-rotinas` and `wai-bichinho` are written in Go; `wai-bichinho` shows a pet in a dock at the sidebar's foot (API 1.9) and speaks in a `bubble` (API 1.8) that opens the PR it talks about (API 1.12).
 
@@ -45,14 +45,14 @@ title = "Pull requests"
 | `name` | string | Shown in the extension list and the consent dialog |
 | `version` | string | Free form. wai shows it; it does not compare versions |
 | `description` | string, optional | Shown last in the consent dialog, cut to fit |
-| `api` | string, optional | The oldest extension API the extension needs, `major.minor` (`"1.4"`). Absent means 1.0. A wai with an older API refuses the extension: `<name> needs a newer wai (extension API <api>; this wai has 1.14)`. Set it to `"1.14"` when you use the `scene` node or the `panel/key` notification, to `"1.13"` when you use the `mentions` permission, to `"1.12"` when you use a `bubble` `url`, to `"1.11"` when you use `sessions/open` `background`, `sessions/show`, `tabs` `end` or the `switch` node, to `"1.10"` when you use the `listen` or `sessions:content` permission, `sessions/read`, `sessions/cancel`, `permission/answer` or `question/answer`, to `"1.9"` when you use a `sidebar-foot` panel or the `pixels` node, to `"1.8"` when you use a `plain` list, list item `icon`, `tone`, `selected`, `lead`, `note` or `indent`, a `text` `style`, a `column` `framed`, `title`, `badge`, `tone` or `collapsed`, `tabs` `style` or a tab `tone`, `select` `segmented`, `input` `icon`, `submit` or `clear`, `button` `icon_only`, `link` `icon` or `icon_only`, or the `bubble` node, to `"1.7"` when you use `events/emit`, an `events:<id>` permission or a panel's `frame`, to `"1.6"` when you use a `prompt` or `prompt-side` panel, `event/session_focused`, the `path` node, `wide`, `row.fill`, `column.width` or `card.selected`, to `"1.5"` when you use `tabs`, to `"1.4"` when you use `card`, and to `"1.3"` or later when you use `items` or the `bar` permission, so an older wai refuses the extension with that message instead of an unknown-field error. Anything not `major.minor` is an invalid manifest. wai 0.8 and older do not know the field and refuse the manifest |
+| `api` | string, optional | The oldest extension API the extension needs, `major.minor` (`"1.4"`). Absent means 1.0. A wai with an older API refuses the extension: `<name> needs a newer wai (extension API <api>; this wai has 1.15)`. Set it to `"1.15"` when you use an MCP server's `own_sessions`, to `"1.14"` when you use the `scene` node or the `panel/key` notification, to `"1.13"` when you use the `mentions` permission, to `"1.12"` when you use a `bubble` `url`, to `"1.11"` when you use `sessions/open` `background`, `sessions/show`, `tabs` `end` or the `switch` node, to `"1.10"` when you use the `listen` or `sessions:content` permission, `sessions/read`, `sessions/cancel`, `permission/answer` or `question/answer`, to `"1.9"` when you use a `sidebar-foot` panel or the `pixels` node, to `"1.8"` when you use a `plain` list, list item `icon`, `tone`, `selected`, `lead`, `note` or `indent`, a `text` `style`, a `column` `framed`, `title`, `badge`, `tone` or `collapsed`, `tabs` `style` or a tab `tone`, `select` `segmented`, `input` `icon`, `submit` or `clear`, `button` `icon_only`, `link` `icon` or `icon_only`, or the `bubble` node, to `"1.7"` when you use `events/emit`, an `events:<id>` permission or a panel's `frame`, to `"1.6"` when you use a `prompt` or `prompt-side` panel, `event/session_focused`, the `path` node, `wide`, `row.fill`, `column.width` or `card.selected`, to `"1.5"` when you use `tabs`, to `"1.4"` when you use `card`, and to `"1.3"` or later when you use `items` or the `bar` permission, so an older wai refuses the extension with that message instead of an unknown-field error. Anything not `major.minor` is an invalid manifest. wai 0.8 and older do not know the field and refuse the manifest |
 | `permissions` | array of strings | See [Permissions](#permissions). An unknown permission is refused |
 | `process.command` | string | See [Commands and paths](#commands-and-paths). Needs `process` |
 | `process.args` | array of strings, optional | Arguments, passed as given (no shell) |
 | `contributes.templates` | array of tables | `name`, optional `agent`, optional `prompt`. Same as `templates.toml` in the [user guide](user-guide.md#templates) |
 | `contributes.commands` | array of tables | `id`, `title`, optional `prompt`. See [Contributions](#contributions) |
 | `contributes.agents` | array of tables | `name`, `command`. Needs `process` |
-| `contributes.mcp_servers` | array of tables | `name`, `command`, optional `args` (array), optional `env` (table of strings). Needs `process` |
+| `contributes.mcp_servers` | array of tables | `name`, `command`, optional `args` (array), optional `env` (table of strings), optional `own_sessions` (bool, API 1.15): only the sessions your extension opens with `sessions/open` get this server, not the user's sessions, nor loads or forks; it needs `sessions:control`. Needs `process` |
 | `contributes.claude_plugins` | array of strings | Claude Code plugin names to suggest |
 | `requires.claude_plugins` | array of tables | `name`, `marketplace` (`owner/repo` or an `https://` URL of letters, digits and `._~:/@%+=,-`). At most 5. API 1.5. Installed after consent, see [Installing and consent](#installing-and-consent) |
 | `contributes.panels` | array of tables | `id`, `title`, optional `icon`, optional `location`, optional `width` (prompt panels only), optional `wide` (sidebar panels, API 1.6), optional `frame` (`prompt-side` panels, API 1.7). At most one each of `prompt`, `prompt-side` and `sidebar-foot` panel; `width`, `wide` and `frame` are rejected on `sidebar-foot`. See [Panels](#panels). Needs `panels` |
@@ -133,6 +133,7 @@ When an enabled extension with `[process]` and the `process` permission starts (
   - When the user opens another folder, running extensions are restarted with the new `project`.
 - **Logging.** Write logs to **stderr**, never stdout. Stdout carries only protocol messages.
 - **Data.** A folder of your own arrives as `WAI_EXT_DATA` and as `data_dir` in `initialize`, `<config>/extension-data/<id>/`, created before you start. It is not inside your extension folder, so updating or reinstalling does not touch it, and uninstalling leaves it. Keep state and credentials-free caches there.
+- **Instance.** `WAI_EXT_INSTANCE` is a different value for each process wai starts for you (two wai windows run two), and stays the same when wai restarts that process (API 1.15). Name the files you keep per process by it, so two windows do not overwrite each other.
 
 ## The protocol
 
@@ -158,7 +159,7 @@ When an enabled extension with `[process]` and the `process` permission starts (
 
 | Method | Kind | Params | Notes |
 |---|---|---|---|
-| `initialize` | request, id `0` | `{"protocol": 1, "api": "1.14", "wai_version": "1.2.3", "ext_id", "granted": [permissions], "project": "<folder>", "ext_dir": "<folder>", "data_dir": "<folder>"}` | Answer within **10 s** with any result (`{}` is fine), or the extension is marked `Failed`. An error answer also fails it (`initialize failed: <message>`) |
+| `initialize` | request, id `0` | `{"protocol": 1, "api": "1.15", "wai_version": "1.2.3", "ext_id", "granted": [permissions], "project": "<folder>", "ext_dir": "<folder>", "data_dir": "<folder>"}` | Answer within **10 s** with any result (`{}` is fine), or the extension is marked `Failed`. An error answer also fails it (`initialize failed: <message>`) |
 | `command/run` | request | `{"id": "<command id>"}` | The user ran one of your commands without `prompt` from the palette. wai ignores the answer |
 | `panel/action` | request | `{"panel": "<panel id>", "action_id": "<id>", "values": {…}}` | A list item, card, table row, button or menu item was clicked (a button or menu item with a `confirm` only after the user confirms), or a `switch` changed. `action_id` is its `id`. `values` has every form field in the panel by id: inputs and paths as strings, selects as the chosen option (or `null`), checkboxes as booleans. Needs `panels`. A `bubble` sends one when it is gone: `action_id` is its `id`, and `values` is `{"bubble": "click"}` or `{"bubble": "timeout"}` |
 | `panel/key` | notification | `{"panel": "<panel id>", "scene": "<scene id>", "key": "<key name>", "repeat": bool}` | API 1.14. A key pressed while a `scene` in the panel has the keyboard focus (the user clicked it). `key` is wai's name for the key: `up`, `down`, `left`, `right`, letters in lower case, `space`, `enter`, `escape`, and so on; `repeat` is true while the key is held. Keys with ⌘ or Ctrl are never sent: they stay shortcuts. There is no answer; wai drops it when its queue to you is full. Needs `panels` |
@@ -176,7 +177,7 @@ When an enabled extension with `[process]` and the `process` permission starts (
 | `mention/message` | request | `{"id", "text", "agent", "session"}` | The user sent a prompt starting with your mention; `text` is the rest, trimmed, never empty; `agent`/`session` are the prompt box's session, `null` on a new-session draft; wai ignores the answer. Needs `mentions`. API 1.13 |
 
 - Paths are absolute, and on Windows they never carry the `\\?\` prefix.
-- Answer `initialize` before anything else. API 1.1 to 1.14 only add fields and methods; ignore the ones you do not know.
+- Answer `initialize` before anything else. API 1.1 to 1.15 only add fields and methods; ignore the ones you do not know.
 
 ### Extension → host
 
@@ -557,6 +558,7 @@ A card with one block:
   - `command` is one program, with no arguments. A wrapper script is the usual way to pass arguments.
   - The agent starts from the config folder, like any agent.
 - **MCP servers** are passed to every session wai starts, loads or forks, for every agent. The agent starts them over stdio in the project folder, with your `args` and `env`.
+- **An `own_sessions` MCP server** (API 1.15) is passed only to the sessions your extension opens with `sessions/open`. Its env also gets `WAI_EXT_DATA` and `WAI_EXT_INSTANCE`, the same values your process has, so it can find your running process (for example, through a file in your data folder named after the instance).
 - **Themes** (`contributes.themes`) are theme-set files that join the user's own themes in Settings > Appearance while the extension is enabled. A theme-only extension needs no `[process]` and no permission:
 
   ```toml

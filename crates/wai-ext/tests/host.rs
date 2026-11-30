@@ -125,7 +125,7 @@ fn initialize_roundtrip() {
             init["params"],
             json!({
                 "protocol": 1,
-                "api": "1.14",
+                "api": "1.15",
                 "wai_version": env!("CARGO_PKG_VERSION"),
                 "ext_id": "fake",
                 "granted": ["process", "notify", "panels"],
@@ -136,6 +136,7 @@ fn initialize_roundtrip() {
         );
         assert_eq!(init["env_ext_dir"], dir);
         assert_eq!(init["env_ext_data"], data.to_str().unwrap());
+        assert_eq!(init["env_ext_instance"], handle.instance());
         assert_eq!(init["params"]["data_dir"], data.to_str().unwrap());
         assert!(data.is_dir());
         // R18: never the extension's folder.
@@ -155,6 +156,24 @@ fn initialize_roundtrip() {
             reported(&rx, "event/file_saved").await,
             json!({"path": "/p/a.rs"})
         );
+    });
+}
+
+/// Two processes of one extension (two wai windows) get different instances, so their files
+/// in the shared data folder do not collide.
+#[test]
+fn instances_differ() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("fake");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ext = installed(&dir, &[], vec![Permission::Process]);
+    run(Duration::from_secs(10), async {
+        let (a, _ra) = ExtHandle::spawn(&ext, Path::new("/p"));
+        let (b, _rb) = ExtHandle::spawn(&ext, Path::new("/p"));
+        let pid = format!("{}-", std::process::id());
+        assert!(a.instance().starts_with(&pid), "{}", a.instance());
+        assert!(b.instance().starts_with(&pid), "{}", b.instance());
+        assert_ne!(a.instance(), b.instance());
     });
 }
 

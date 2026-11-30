@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use std::io::{BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -447,9 +448,16 @@ fn kill(mut process: Process) {
     let _ = child.wait();
 }
 
+/// `<wai pid>-<n>`: two wai windows share one data folder, so an extension names its files by this.
+fn next_instance() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
 /// One extension's process. Dropping it is `shutdown`.
 pub struct ExtHandle {
     granted: Vec<Permission>,
+    instance: String,
     commands: Sender<Command>,
     shared: Arc<Mutex<Shared>>,
 }
@@ -462,13 +470,15 @@ impl ExtHandle {
         let (commands, command_rx) = async_channel::unbounded();
         let (events, event_rx) = async_channel::unbounded();
         let shared = Arc::new(Mutex::new(Shared::default()));
+        let instance = next_instance();
         let handle = ExtHandle {
             granted: installed.granted.clone(),
+            instance: instance.clone(),
             commands: commands.clone(),
             shared: shared.clone(),
         };
         let id = installed.manifest.id.clone();
-        match Ext::new(installed, project) {
+        match Ext::new(installed, project, instance) {
             Ok(ext) => {
                 let name = format!("ext-{}", id.as_str());
                 std::thread::Builder::new()
@@ -483,6 +493,11 @@ impl ExtHandle {
             }
         }
         (handle, event_rx)
+    }
+
+    /// This process's `WAI_EXT_INSTANCE`: unique per spawn in this wai, kept across restarts.
+    pub fn instance(&self) -> &str {
+        &self.instance
     }
 
     /// Sent only when the extension was granted what the event needs.
@@ -565,6 +580,7 @@ struct Ext {
     args: Vec<String>,
     dir: PathBuf,
     data: PathBuf,
+    instance: String,
     granted: Vec<Permission>,
     panels: Vec<String>,
     items: Vec<String>,
@@ -572,7 +588,7 @@ struct Ext {
 }
 
 impl Ext {
-    fn new(installed: &Installed, project: &Path) -> Result<Ext, String> {
+    fn new(installed: &Installed, project: &Path, instance: String) -> Result<Ext, String> {
         let m = &installed.manifest;
         let spec = m.process.as_ref().ok_or("it has no process")?;
         if !installed.granted.contains(&Permission::Process) {
@@ -590,6 +606,7 @@ impl Ext {
             args: spec.args.clone(),
             dir: installed.dir.clone(),
             data: installed.data.clone(),
+            instance,
             granted: installed.granted.clone(),
             panels: m.contributes.panels.iter().map(|p| p.id.clone()).collect(),
             items: m.contributes.items.iter().map(|i| i.id.clone()).collect(),
@@ -618,6 +635,7 @@ impl Ext {
             .args(&self.args)
             .env("WAI_EXT_DIR", &self.dir)
             .env("WAI_EXT_DATA", &self.data)
+            .env("WAI_EXT_INSTANCE", &self.instance)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
