@@ -25,7 +25,7 @@ otherwise.
   suggest or act.
 - **Cleanup while it sleeps:** unpinned memories go when little used; pinned ones only by the
   owner's order.
-- **A "Memórias" tab in the pet's card** (owner's choice): the list, pinned first then the most
+- **A "Memórias" section in the pet's card (the card has collapsible sections, not tabs)** (owner's choice): the list, pinned first then the most
   used, each with pin/unpin and delete.
 - **The house keeps them:** memories belong to the owner, not to a pet, like the diary today.
   Hatching or switching pets keeps them.
@@ -61,7 +61,7 @@ otherwise.
 ## How it works
 
 - **A memory:** its text (Brazilian Portuguese, one short sentence, as the owner reads it in the
-  tab), whether it is pinned, where it came from (`observed` or `taught`), when it was created,
+  section), whether it is pinned, where it came from (`observed` or `taught`), when it was created,
   how many times it was used and reinforced, and when it was last touched (used, reinforced or
   created).
 - **The digest (on falling asleep):**
@@ -104,7 +104,7 @@ otherwise.
   memories in the brief do not count.
 - Only the extension changes: wai-bichinho 0.10.0, after project 1's 0.9.0; extension API stays 1.15.
 - Sessions closed before the pet sleeps are not digested (no buffering of updates).
-- Every change to the memories (digest result, tool calls, the tab's buttons) goes through the
+- Every change to the memories (digest result, tool calls, the section's buttons) goes through the
   pet's single serve loop, as the persona results and `bridged` calls already do; nothing writes
   them from another goroutine.
 
@@ -113,5 +113,5 @@ otherwise.
 - How `recall` matches (plain word overlap over 200 short sentences is enough).
 - The input's size cap and how agent replies are cut.
 - The file layout (a field in `pet.json` like the diary, or its own file).
-- The tab's exact layout, following the card's existing tabs and list items.
+- The section's exact layout, following the card's existing sections and tables.
 - The digest prompt's wording, including the never-store-secrets rule.
