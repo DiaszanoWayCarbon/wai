@@ -50,7 +50,8 @@ otherwise.
 
 - **The pet stores and digests (chosen by the owner, A).** Memories live in a file in the pet's
   data folder. The digest uses the same `claude -p` call the persona lines use (`--safe-mode`, no
-  tools, no saved session, `--max-budget-usd 0.10`). The `@` agent reaches them through new tools on
+  tools, no saved session, `--max-budget-usd 0.10`), but on Sonnet 5.5 (`claude-sonnet-5-5`, owner's
+  choice: it must judge what is a habit and what is a secret, which Haiku may get wrong). The `@` agent reaches them through new tools on
   the pet's MCP server from 0.8.0. The pet counts use exactly, because it answers the lookups.
 - **The digest runs in the pet's chat session (B):** rejected. It would occupy the chat while it
   sleeps, cost more, run slower, and may stop on a permission prompt with nobody there.

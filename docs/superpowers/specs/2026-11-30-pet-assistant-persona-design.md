@@ -27,6 +27,8 @@ roll and "play that role, a role that changes with the creature it is".
     Chaos 1 to 3 min at Chaos 10 (today a fixed 15 min).
   - **Charm**, how kind it is. High: gentle. Low: grumpy, never offensive.
 - **No baby talk:** from level 1 it talks as an assistant. Levels, forms and eggs stay.
+- **Model (owner's choice):** the pooled lines run on Haiku 5.5 (`claude-haiku-5-5`) instead of
+  Opus 5.5, about 1/40 of the price; move up a model only if the lines get worse.
 
 ## Non-goals
 
