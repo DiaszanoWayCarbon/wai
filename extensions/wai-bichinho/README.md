@@ -30,7 +30,7 @@ Then in wai: Extensions, install from folder, pick this folder, and review the c
 
 ## Talk to it
 
-Type `@<name> <message>` in any prompt box (a pet called Bolota Jr answers to `@BolotaJr`). The bubble shows "…" while it thinks, then the answer's first sentence; a click closes it, or shows the pet's session when there is more to read. It asks for you in the bubble when its session needs a permission or an answer, and answers up to 5 waiting messages one at a time.
+Type `@<name> <message>` in any prompt box (a pet called Bolota Jr answers to `@BolotaJr`). The bubble shows "…" while it thinks, then the answer's first sentence; a click says the next part of the answer, and closes the bubble after the last. Its sessions stay in the background: it shows one only when you ask (`@<name> abre a sessão`), or when you click its bubble asking for you because the session needs a permission or an answer. It answers up to 5 waiting messages one at a time.
 
 In its session it has wai tools (MCP server `bichinho`): it lists, reads, opens, prompts, shows and cancels sessions, knows your PRs from wai-waycarbon, keeps its memories with `recall`, `remember`, `forget` and `list_memories`, your commitments with `list_commitments` and `resolve_commitment` (only on your word), and fixes one of your PRs with `fix_pr`, only when you ask. For other long work it opens a new session. It never answers another session's permissions or questions, and it cannot prompt or cancel its own. Only the pet's session gets these tools, never yours. They need a wai with extension API 1.15 and an agent that takes MCP servers, such as Claude Code or Codex.
 

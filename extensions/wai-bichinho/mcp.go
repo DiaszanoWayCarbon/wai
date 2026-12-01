@@ -9,7 +9,7 @@ import (
 	"io"
 )
 
-const petVersion = "0.12.0"
+const petVersion = "0.12.1"
 
 func object(props node, required ...string) node {
 	s := node{"type": "object", "properties": props}
@@ -31,11 +31,11 @@ var tools = []node{
 		"inputSchema": object(node{})},
 	{"name": "read_session", "description": "Read a page of a wai session's transcript: items from `from` (default 0), at most `limit`; also gives the total.",
 		"inputSchema": object(node{"agent": str, "session": str, "from": integer, "limit": integer}, "agent", "session")},
-	{"name": "open_session", "description": "Open a new wai session with the user's default agent (or `agent`), with a prompt that is sent when `send` is true, in a pane or in the background. Prefer this for long work, such as fixing a pull request.",
-		"inputSchema": object(node{"prompt": str, "send": boolean, "background": boolean, "agent": str})},
+	{"name": "open_session", "description": "Open a new wai session with the user's default agent (or `agent`), with a prompt that is sent when `send` is true, in the background. Prefer this for long work, such as fixing a pull request.",
+		"inputSchema": object(node{"prompt": str, "send": boolean, "agent": str})},
 	{"name": "prompt_session", "description": "Send a message to another wai session; it is queued if that session is busy.",
 		"inputSchema": object(node{"agent": str, "session": str, "text": str}, "agent", "session", "text")},
-	{"name": "show_session", "description": "Show a wai session to the user.",
+	{"name": "show_session", "description": "Show a wai session to the user, only when they ask to see it.",
 		"inputSchema": object(target, "agent", "session")},
 	{"name": "cancel_session", "description": "Cancel the turn a wai session is running.",
 		"inputSchema": object(target, "agent", "session")},

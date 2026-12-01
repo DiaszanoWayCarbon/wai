@@ -70,11 +70,11 @@ func TestBridgedCallsReachTheHost(t *testing.T) {
 	}
 
 	msgs, _ = h.bridged("open_session", `{"prompt":"fix","send":true}`)
-	if open := find(msgs, "sessions/open"); !reflect.DeepEqual(paramsOf(open), map[string]any{"prompt": "fix", "send": true}) {
+	if open := find(msgs, "sessions/open"); !reflect.DeepEqual(paramsOf(open), map[string]any{"prompt": "fix", "send": true, "background": true}) {
 		t.Errorf("open %v", msgs)
 	}
 	msgs, _ = h.bridged("open_session", "")
-	if open := find(msgs, "sessions/open"); !reflect.DeepEqual(open["params"], map[string]any{}) {
+	if open := find(msgs, "sessions/open"); !reflect.DeepEqual(open["params"], map[string]any{"background": true}) {
 		t.Errorf("open without arguments %v", msgs)
 	}
 }
@@ -202,5 +202,15 @@ func TestToolCallThroughTheRunningPet(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the tool call never returned")
+	}
+}
+
+func TestToolOpensInTheBackground(t *testing.T) {
+	h := opened(t)
+	for _, args := range []string{`{"prompt":"x","send":true}`, `{"prompt":"x","background":false}`} {
+		msgs, _ := h.bridged("open_session", args)
+		if p := paramsOf(find(msgs, "sessions/open")); p["background"] != true || p["prompt"] != "x" {
+			t.Errorf("%s: %v", args, p)
+		}
 	}
 }

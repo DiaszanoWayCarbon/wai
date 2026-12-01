@@ -13,7 +13,8 @@ type line struct {
 	Sticky     bool
 	Chatter    bool
 	URL        string // the PR a click opens; "" for none
-	Show       bool   // a click shows the pet's own session
+	Show       bool   // a click shows the session that waits on the user
+	More       string // the rest of an answer; a click says its next part
 	Commit     int    // the commitment a reminder is about; 0 for none
 }
 

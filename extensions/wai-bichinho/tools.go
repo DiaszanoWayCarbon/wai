@@ -65,6 +65,7 @@ func (s *server) bridged(b bridgeCall) {
 	case "sessions/list":
 		params = nil
 	case "sessions/open":
+		args["background"] = true // the user sees it only through show_session
 	default:
 		agent, _ := args["agent"].(string)
 		session, _ := args["session"].(string)

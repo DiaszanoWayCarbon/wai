@@ -92,7 +92,8 @@ func TestFirstMessageOpensABackgroundSession(t *testing.T) {
 	p := paramsOf(open)
 	prompt, _ := p["prompt"].(string)
 	if p["background"] != true || p["send"] != true || !strings.Contains(prompt, h.s.st.Pet.Name) ||
-		!strings.Contains(prompt, "Brazilian Portuguese") || !strings.HasSuffix(prompt, "oi") {
+		!strings.Contains(prompt, "Brazilian Portuguese") || !strings.HasSuffix(prompt, "oi") ||
+		!strings.Contains(prompt, "call show_session only when the user asks to see a session") {
 		t.Errorf("open: %v", p)
 	}
 	if _, text, ok := bubbleOf(msgs); !ok || text != "…" || !sticky(msgs) {
@@ -116,10 +117,16 @@ func TestAnswerBecomesTheBubble(t *testing.T) {
 	if text != "Tudo certo." || h.s.st.Pet.XP != xp {
 		t.Errorf("bubble %q, xp %d want %d", text, h.s.st.Pet.XP, xp)
 	}
-	msgs = h.send(`{"jsonrpc":"2.0","id":6,"method":"panel/action","params":{"panel":"pet","action_id":"` + id + `","values":{"bubble":"click"}}}`)
-	show := find(msgs, "sessions/show")
-	if p := paramsOf(show); show == nil || p["agent"] != "claude" || p["session"] != "s1" {
+	msgs = h.click(id)
+	if find(msgs, "sessions/show") != nil {
 		t.Errorf("a click shows the session: %v", msgs)
+	}
+	id, text, _ = bubbleOf(msgs)
+	if text != "Detalhes" {
+		t.Fatalf("a click says the rest: %q", text)
+	}
+	if msgs = h.click(id); find(msgs, "sessions/show") != nil || h.s.talk.cur != nil {
+		t.Errorf("the last part closes: %v %+v", msgs, h.s.talk.cur)
 	}
 }
 
@@ -136,12 +143,12 @@ func TestShortAnswerClickJustCloses(t *testing.T) {
 }
 
 func TestLongFirstLineIsCut(t *testing.T) {
-	text, cut := firstLine(strings.Repeat("a", 200))
-	if r := []rune(text); len(r) != 140 || r[139] != '…' || !cut {
-		t.Errorf("%d runes, cut %v", len([]rune(text)), cut)
+	text, rest := firstLine(strings.Repeat("a", 200) + "\n\nb")
+	if r := []rune(text); len(r) != 140 || r[139] != '…' || rest != strings.Repeat("a", 61)+"\n\nb" {
+		t.Errorf("%d runes, rest %q", len([]rune(text)), rest)
 	}
-	if text, cut := firstLine("  Oi  \n"); text != "Oi" || cut {
-		t.Errorf("%q %v", text, cut)
+	if text, rest := firstLine("  Oi  \n"); text != "Oi" || rest != "" {
+		t.Errorf("%q %q", text, rest)
 	}
 }
 
@@ -151,8 +158,7 @@ func TestNoAnswerSaysDone(t *testing.T) {
 	if text != fallback["chat_done"][0] {
 		t.Fatalf("bubble %q", text)
 	}
-	msgs := h.send(`{"jsonrpc":"2.0","id":6,"method":"panel/action","params":{"panel":"pet","action_id":"` + id + `","values":{"bubble":"click"}}}`)
-	if find(msgs, "sessions/show") == nil {
+	if find(h.click(id), "sessions/show") != nil {
 		t.Error("a click shows the session")
 	}
 }
@@ -243,9 +249,11 @@ func TestFailedTurnSaysError(t *testing.T) {
 
 func TestShowRetriesOnce(t *testing.T) {
 	h := opened(t)
-	id, _, _ := bubbleOf(h.answer(`[{"kind":"tool","text":"x"}]`))
-	click := `{"jsonrpc":"2.0","id":6,"method":"panel/action","params":{"panel":"pet","action_id":"` + id + `","values":{"bubble":"click"}}}`
-	show := find(h.send(click), "sessions/show")
+	id, _, _ := bubbleOf(h.send(`{"jsonrpc":"2.0","method":"event/permission_requested","params":{"agent":"claude","session":"s1","request":"r1","title":"Rodar ls"}}`))
+	show := find(h.click(id), "sessions/show")
+	if p := paramsOf(show); show == nil || p["agent"] != "claude" || p["session"] != "s1" {
+		t.Fatalf("a click on the needs bubble shows the session: %v", show)
+	}
 	h.fail(show)
 	h.now = h.now.Add(2 * time.Second)
 	h.s.tick()

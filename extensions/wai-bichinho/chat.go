@@ -76,15 +76,14 @@ func (s *server) syncMention() {
 	s.call("mentions/set", node{"names": names})
 }
 
-// firstLine is the answer's first line, cut to the bubble's size; cut says the bubble holds less than the answer.
-func firstLine(answer string) (text string, cut bool) {
-	a := strings.TrimSpace(answer)
-	text, _, _ = strings.Cut(a, "\n")
+// firstLine is the answer's first line, cut to the bubble's size; rest is what the bubble does not hold.
+func firstLine(answer string) (text, rest string) {
+	text, rest, _ = strings.Cut(strings.TrimSpace(answer), "\n")
 	text = strings.TrimSpace(text)
 	if r := []rune(text); len(r) > maxBubble {
-		text = string(r[:maxBubble-1]) + "…"
+		text, rest = string(r[:maxBubble-1])+"…", string(r[maxBubble-1:])+"\n"+rest
 	}
-	return text, text != a
+	return text, strings.TrimSpace(rest)
 }
 
 func (s *server) brief() string {
@@ -113,6 +112,7 @@ The user's open pull requests:
 %s
 You have wai tools (MCP server "bichinho"): list_sessions, read_session, open_session, prompt_session, show_session, cancel_session, my_prs, recall, remember, forget, list_memories, list_commitments, resolve_commitment and fix_pr.
 To fix one of the user's pull requests, call fix_pr(url), only when the user asked you to fix that pull request; it opens its own session and reports in a bubble. For other long work, open a new session with open_session instead of doing it here, so you stay free to answer.
+Your sessions stay in the background and you talk to the user only through your bubble: call show_session only when the user asks to see a session.
 You cannot answer another session's permission requests or questions: tell the user it needs them.
 What you remember about how the user works, kept until they say otherwise:
 %s
@@ -251,13 +251,13 @@ func (s *server) chatAnswer(items []struct{ Kind, Text string }, first int) {
 	now := s.now()
 	for i := len(items) - 1; i >= 0 && first+i >= s.chat.from; i-- {
 		if items[i].Kind == "agent" && items[i].Text != "" {
-			text, cut := firstLine(items[i].Text)
-			s.talk.say(line{Kind: "chat_answer", Text: text, Prio: 3, Sticky: true, Show: cut}, now, s.asleep)
+			text, rest := firstLine(items[i].Text)
+			s.talk.say(line{Kind: "chat_answer", Text: text, Prio: 3, Sticky: true, More: rest}, now, s.asleep)
 			s.chatNext()
 			return
 		}
 	}
-	s.talk.say(line{Kind: "chat_done", Text: s.pick("chat_done"), Prio: 3, Sticky: true, Show: true}, now, s.asleep)
+	s.talk.say(line{Kind: "chat_done", Text: s.pick("chat_done"), Prio: 3, Sticky: true}, now, s.asleep)
 	s.chatNext()
 }
 
@@ -298,10 +298,19 @@ func (s *server) chatResolved(request string) {
 	s.talk.drop(func(l line) bool { return l.Kind == "chat_needs" })
 }
 
-// clickShow shows the pet's session when a click closes a bubble that points at it.
-func (s *server) clickShow(id string) {
+// clicked takes a click on bubble id: an answer says its next part; a bubble that needs the user
+// shows the session that waits. The pet's sessions stay in the background otherwise.
+func (s *server) clicked(id string) {
 	c := s.talk.cur
-	if c == nil || c.ID != id || !c.Show {
+	if c == nil || c.ID != id {
+		return
+	}
+	if c.More != "" {
+		text, rest := firstLine(c.More)
+		s.talk.show(line{Kind: c.Kind, Text: text, Prio: 3, Sticky: true, More: rest}, s.now())
+		return
+	}
+	if !c.Show {
 		return
 	}
 	if c.Kind == "fix_needs" {

@@ -647,7 +647,7 @@ func (s *server) handle(m message) {
 		s.write(node{"jsonrpc": "2.0", "id": m.ID, "result": nil})
 		if _, ok := p.Values["bubble"]; ok && strings.HasPrefix(p.Action, "say-") {
 			if p.Values["bubble"] == "click" {
-				s.clickShow(p.Action)
+				s.clicked(p.Action)
 			}
 			s.talk.done(p.Action, s.now())
 			s.render()
