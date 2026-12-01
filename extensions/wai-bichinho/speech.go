@@ -14,6 +14,7 @@ type line struct {
 	Chatter    bool
 	URL        string // the PR a click opens; "" for none
 	Show       bool   // a click shows the pet's own session
+	Commit     int    // the commitment a reminder is about; 0 for none
 }
 
 const (

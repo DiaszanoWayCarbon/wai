@@ -138,19 +138,11 @@ func (st *State) pending() []Commitment {
 
 // resolveCommitment applies the owner's answer, takes its bubbles down and saves.
 func (s *server) resolveCommitment(id int, answer string) error {
-	var links []string
-	if i := s.st.commitmentAt(id); i >= 0 {
-		c := s.st.Commitments[i]
-		links = append(links, c.Link)
-		if c.Evidence != nil {
-			links = append(links, c.Evidence.Link)
-		}
-	}
 	if err := s.st.resolve(id, answer, s.now()); err != nil {
 		return err
 	}
 	s.talk.drop(func(l line) bool {
-		return (l.Kind == "commit_due" || l.Kind == "commit_ask") && slices.Contains(links, l.URL)
+		return l.Commit == id
 	})
 	s.save()
 	return nil

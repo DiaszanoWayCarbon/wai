@@ -188,7 +188,7 @@ func TestResolvingDropsItsBubbles(t *testing.T) {
 	h := petted(t)
 	h.s.st.addCommitment("Mandar planilha", "Ana", "2026-11-15", "https://teams/1", "")
 	h.s.talk.cur, h.s.talk.queue = nil, nil
-	h.s.talk.say(line{Kind: "commit_due", Text: "Atrasado: Mandar planilha (Ana).", Prio: 2, Sticky: true, URL: "https://teams/1"}, h.now, false)
+	h.s.talk.say(line{Kind: "commit_due", Text: "Atrasado: Mandar planilha (Ana).", Prio: 2, Sticky: true, URL: "https://teams/1", Commit: 1}, h.now, false)
 	h.s.talk.say(line{Kind: "pr_fix", Text: "PR quebrado", Prio: 2, Sticky: true, URL: "https://github.com/o/r/pull/2"}, h.now, false)
 	if err := h.s.resolveCommitment(1, "done"); err != nil {
 		t.Fatal(err)

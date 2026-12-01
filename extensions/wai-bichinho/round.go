@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"slices"
@@ -165,29 +166,28 @@ func (s *server) maybeRound(now time.Time) {
 // gotRound keeps what a round found; a failed round keeps the window, to read it again.
 func (s *server) gotRound(r roundResult, now time.Time) {
 	s.roundBusy = false
-	if r.err != nil {
+	switch today := now.Format("2006-01-02"); {
+	case r.err != nil:
 		s.roundFailed = now
 		fmt.Fprintln(os.Stderr, "wai-bichinho: round:", r.err)
-		return
-	}
-	if !r.teams {
-		if today := now.Format("2006-01-02"); s.st.TeamsWarned != today {
+	case !r.teams:
+		if s.st.TeamsWarned != today {
 			s.st.TeamsWarned = today
 			s.talk.say(line{Kind: "teams_off", Text: "Não consigo ver o Teams: conecte o Microsoft 365 no claude.ai.", Prio: 2, Sticky: true}, now, s.asleep)
-			s.save()
 		}
-		return
-	}
-	added := 0
-	for _, f := range r.add {
-		if added < maxRoundAdds && s.st.addCommitment(f.What, f.Who, f.Due, f.Link, f.Said) {
-			added++
+	default:
+		added := 0
+		for _, f := range r.add {
+			if added < maxRoundAdds && s.st.addCommitment(f.What, f.Who, f.Due, f.Link, f.Said) {
+				added++
+			}
 		}
+		for _, e := range r.evidence {
+			s.st.giveEvidence(e.ID, e.Text, e.Link)
+		}
+		s.st.RoundFrom = r.start
 	}
-	for _, e := range r.evidence {
-		s.st.giveEvidence(e.ID, e.Text, e.Link)
-	}
-	s.st.RoundFrom = r.start
+	// reminders need no Teams: a failed round still reminds what is already known
 	s.st.cleanCommitments(now)
 	s.remind(now)
 	s.save()
@@ -228,11 +228,11 @@ func (s *server) remind(now time.Time) {
 		}
 		switch {
 		case c.State == "asking":
-			out = append(out, line{Kind: "commit_ask", Text: fmt.Sprintf("Parece feito: %s (%s). É isso mesmo?", c.What, c.Evidence.Text), URL: c.Evidence.Link})
+			out = append(out, line{Kind: "commit_ask", Text: fmt.Sprintf("Parece feito: %s (%s). É isso mesmo?", c.What, c.Evidence.Text), URL: webLink(c.Evidence.Link), Commit: c.ID})
 		case c.Due != "" && c.Due < today:
-			out = append(out, line{Kind: "commit_due", Text: "Atrasado: " + c.What + who + ".", URL: c.Link})
+			out = append(out, line{Kind: "commit_due", Text: "Atrasado: " + c.What + who + ".", URL: webLink(c.Link), Commit: c.ID})
 		case c.Due == today:
-			out = append(out, line{Kind: "commit_due", Text: "Pra hoje: " + c.What + who + ".", URL: c.Link})
+			out = append(out, line{Kind: "commit_due", Text: "Pra hoje: " + c.What + who + ".", URL: webLink(c.Link), Commit: c.ID})
 		default:
 			continue
 		}
@@ -242,4 +242,13 @@ func (s *server) remind(now time.Time) {
 		l.Text, l.Prio, l.Sticky = cut(l.Text, maxBubble), 2, true
 		s.talk.say(l, now, s.asleep)
 	}
+}
+
+// webLink is link when it is an https URL, else "": the model writes links from Teams messages
+// anyone can send, and a click on the bubble opens its link.
+func webLink(link string) string {
+	if u, err := url.Parse(link); err == nil && u.Scheme == "https" && u.Host != "" {
+		return link
+	}
+	return ""
 }

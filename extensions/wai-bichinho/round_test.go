@@ -361,15 +361,15 @@ func TestSummaryAfterFirstRoundOfTheDay(t *testing.T) {
 	h.at(next)
 	h.s.tick()
 	h.rounded()
-	if got := said(h); len(got) != 0 {
-		t.Errorf("a failed round said %q", texts(got))
+	if got := said(h); len(got) == 0 || got[0].Kind != "commit_summary" {
+		t.Errorf("a failed round gave no summary %q", texts(got))
 	}
 	*out = dreamOut(noneFound)
 	h.at(next.Add(roundEvery))
 	h.s.tick()
 	h.rounded()
-	if got := said(h); len(got) == 0 || got[0].Kind != "commit_summary" {
-		t.Errorf("no summary after the failure %q", texts(got))
+	if got := said(h); len(got) != 0 {
+		t.Errorf("second summary after the failure %q", texts(got))
 	}
 }
 
@@ -379,7 +379,7 @@ func TestTeamsOffOncePerDay(t *testing.T) {
 	h.s.tick()
 	h.rounded()
 	got := said(h)
-	if len(got) != 1 || got[0].Text != "Não consigo ver o Teams: conecte o Microsoft 365 no claude.ai." || !got[0].Sticky {
+	if len(got) != 2 || got[0].Text != "Não consigo ver o Teams: conecte o Microsoft 365 no claude.ai." || !got[0].Sticky || got[1].Kind != "commit_summary" {
 		t.Fatalf("said %+v", got)
 	}
 	if !h.s.st.RoundFrom.IsZero() || !h.s.roundFailed.IsZero() {
@@ -394,7 +394,57 @@ func TestTeamsOffOncePerDay(t *testing.T) {
 	h.at(time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC))
 	h.s.tick()
 	h.rounded()
-	if got := said(h); len(got) != 1 || got[0].Kind != "teams_off" {
+	if got := said(h); len(got) != 2 || got[0].Kind != "teams_off" || got[1].Kind != "commit_summary" {
 		t.Errorf("next day %q", texts(got))
 	}
+}
+
+func TestRemindsWithoutTeams(t *testing.T) {
+	h, _, out := rounder(t)
+	h.s.st.addCommitment("Mandar planilha", "Ana", "2026-11-16", "https://teams/1", "")
+	*out = dreamOut(`{"teams":false,"new":[],"evidence":[]}`)
+	h.s.tick()
+	h.rounded()
+	if got := texts(said(h)); !slices.Contains(got, "Pra hoje: Mandar planilha (Ana).") || !slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "Resumo do dia") }) {
+		t.Errorf("teams off %q", got)
+	}
+	h.s.st.addCommitment("Revisar PR", "", "2026-11-17", "https://teams/2", "")
+	*out = "" // the round fails
+	h.at(time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC))
+	h.s.tick()
+	h.rounded()
+	if got := texts(said(h)); !slices.Contains(got, "Pra hoje: Revisar PR.") || !slices.Contains(got, "Atrasado: Mandar planilha (Ana).") {
+		t.Errorf("failed round %q", got)
+	}
+}
+
+func TestReminderLinksOnlyHTTPS(t *testing.T) {
+	h, _, out := rounder(t)
+	h.s.st.addCommitment("Mandar planilha", "", "", "https://teams/1", "")
+	*out = dreamOut(`{"teams":true,"new":[{"what":"Abrir arquivo","who":"","due":"2026-11-16","link":"file:///etc/passwd","said":"2026-11-16"}],"evidence":[{"id":1,"text":"segue","link":"x-app://run"}]}`)
+	h.s.tick()
+	h.rounded()
+	urls := map[string]string{}
+	for _, l := range append(append([]line{}, h.s.talk.queue...), derefLine(h.s.talk.cur)...) {
+		urls[l.Text] = l.URL
+	}
+	due, ask := "Pra hoje: Abrir arquivo.", "Parece feito: Mandar planilha (segue). É isso mesmo?"
+	if u, ok := urls[due]; !ok || u != "" {
+		t.Errorf("due %q ok %v in %q", u, ok, urls)
+	}
+	if u, ok := urls[ask]; !ok || u != "" {
+		t.Errorf("ask %q ok %v in %q", u, ok, urls)
+	}
+	h.s.resolveCommitment(2, "done")
+	h.s.resolveCommitment(1, "done")
+	if got := texts(said(h)); slices.Contains(got, due) || slices.Contains(got, ask) {
+		t.Errorf("resolved but still said %q", got)
+	}
+}
+
+func derefLine(l *line) []line {
+	if l == nil {
+		return nil
+	}
+	return []line{*l}
 }
