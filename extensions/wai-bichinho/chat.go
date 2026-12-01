@@ -14,6 +14,7 @@ const (
 	maxBubble  = 140
 	showGap    = 2 * time.Second
 	maxRead    = 500 // sessions/read gives the last maxRead items at most
+	maxChats   = 20  // own chat sessions remembered, so a restart still knows them
 )
 
 // chat is the pet's own background session, where the user's @ messages are answered.
@@ -193,6 +194,10 @@ func (s *server) answered(call pendingCall, m message) {
 			return
 		}
 		c.agent, c.session, c.from, c.since = r.Agent, r.Session, 0, call.id
+		// ponytail: the last maxChats only; an older chat still open is digested as anyone's.
+		s.st.Chats = append(s.st.Chats, r.Agent+"\x00"+r.Session)
+		s.st.Chats = s.st.Chats[max(0, len(s.st.Chats)-maxChats):]
+		s.save()
 	case "sessions/prompt":
 		if failed {
 			s.chatFailed()

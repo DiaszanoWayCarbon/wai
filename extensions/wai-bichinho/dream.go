@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -105,7 +106,8 @@ func (s *server) digestRead(call pendingCall, m message) {
 		}
 		return
 	}
-	own := s.chat.session != "" && call.key == s.chat.agent+"\x00"+s.chat.session
+	// the pet's chat, this run's or one before a restart
+	own := (s.chat.session != "" && call.key == s.chat.agent+"\x00"+s.chat.session) || slices.Contains(s.st.Chats, call.key)
 	if r.Total < old {
 		old = 0
 	}

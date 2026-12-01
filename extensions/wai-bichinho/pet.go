@@ -166,6 +166,7 @@ type State struct {
 	Cursors    map[string]int      `json:"cursors,omitempty"`     // agent\x00session → transcript total at the last digest
 	DreamDay   string              `json:"dream_day,omitempty"`   // the local day Dreams counts
 	Dreams     int                 `json:"dreams,omitempty"`
+	Chats      []string            `json:"chats,omitempty"` // the pet's own chat sessions, agent\x00session, the last maxChats
 }
 
 const (

@@ -204,6 +204,20 @@ func TestOwnChatGivesOnlyOwnerMessages(t *testing.T) {
 	}
 }
 
+func TestOwnChatKnownAfterRestart(t *testing.T) {
+	h, prompts := dreamer(t, dreamOut(`{"add":[],"reinforce":[]}`))
+	open := find(h.mention("oi"), "sessions/open")
+	h.reply(open, `{"agent":"claude","session":"old"}`)
+	h.s.chat = chat{} // the extension restarts; wai keeps the session open
+	h.s.load()
+	items := "[" + user(h.s.brief()+"\n\noi") + "," + agent("Oi! Tudo certo por aqui.") + "]"
+	h.dreamOn(sess{id: "old", items: items, total: 2})
+	h.dreamt()
+	if p := (*prompts)[0]; !strings.Contains(p, "Owner: oi") || strings.Contains(p, "Tudo certo") || strings.Contains(p, "MCP server") {
+		t.Errorf("the pet's old chat digested as a stranger's:\n%s", p)
+	}
+}
+
 func TestReadErrorStillFinishes(t *testing.T) {
 	h, prompts := dreamer(t, dreamOut(`{"add":[],"reinforce":[]}`))
 	h.dreamOn(sess{id: "a", fail: true}, sess{id: "b", items: "[" + user("oi b") + "]", total: 1})
