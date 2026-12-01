@@ -105,7 +105,11 @@ func (s *server) fixAnswered(call pendingCall, m message) {
 	case "sessions/open":
 		var r struct{ Agent, Session string }
 		ok := !failed && json.Unmarshal(m.Result, &r) == nil && r.Session != ""
-		if f == nil || f.State != "running" {
+		if f == nil || f.State != "running" || f.Session != "" {
+			// cancelled while it opened: the late session must not fix anyway
+			if ok {
+				s.request("sessions/cancel", node{"agent": r.Agent, "session": r.Session}, pendingCall{fix: call.fix})
+			}
 			return
 		}
 		if !ok {
@@ -120,7 +124,85 @@ func (s *server) fixAnswered(call pendingCall, m message) {
 		s.fixSince = call.id
 		s.note("started fixing PR " + prName(f.URL))
 		s.save()
+	case "sessions/read":
+		if f == nil || f.State != "running" {
+			return
+		}
+		var r struct{ Items []struct{ Kind, Text string } }
+		if !failed && json.Unmarshal(m.Result, &r) == nil {
+			for i := len(r.Items) - 1; i >= 0; i-- {
+				if it := r.Items[i]; it.Kind == "agent" && it.Text != "" {
+					report, _ := firstLine(it.Text)
+					state := "fixed"
+					if strings.HasPrefix(report, "Não consegui") || strings.HasPrefix(report, "Parei") {
+						state = "failed"
+					}
+					s.endFix(f, state, report, true)
+					return
+				}
+			}
+		}
+		s.endFix(f, "failed", "não consegui ler o relatório", true)
+	} // a failed sessions/show or sessions/cancel needs nothing
+}
+
+// fixOwn is whether agent/session is the running fix's session.
+func (s *server) fixOwn(agent, session *string) bool {
+	f := s.st.fixing()
+	return f != nil && f.Session != "" && key(agent, session) == f.Agent+"\x00"+f.Session
+}
+
+// fixState takes the running fix session's state: needs_you asks the owner in a bubble.
+func (s *server) fixState(state *string) {
+	if f := s.st.fixing(); state != nil && *state == "needs_you" {
+		s.talk.say(line{Kind: "fix_needs", Text: fmt.Sprintf("A correção do PR %s precisa de você.", prName(f.URL)), Prio: 3, Sticky: true, Show: true}, s.now(), s.asleep)
+		return
 	}
+	s.talk.drop(func(l line) bool { return l.Kind == "fix_needs" })
+}
+
+// fixTurnEnded reads the report when the fix session's turn ends; later turns are the owner's.
+func (s *server) fixTurnEnded(reason string) {
+	f := s.st.fixing()
+	switch reason {
+	case "end_turn", "max_tokens":
+		s.request("sessions/read", node{"agent": f.Agent, "session": f.Session, "limit": maxRead}, pendingCall{fix: f.URL})
+	case "cancelled":
+		s.endFix(f, "cancelled", "", false)
+	default:
+		s.endFix(f, "failed", "o agente parou ("+reason+")", true)
+	}
+}
+
+// cancelFix stops the running fix of the PR, on the owner's word.
+func (s *server) cancelFix(url string) {
+	f := s.st.fixing()
+	if f == nil || f.URL != url {
+		return
+	}
+	if f.Session != "" {
+		s.request("sessions/cancel", node{"agent": f.Agent, "session": f.Session}, pendingCall{fix: url})
+	}
+	s.endFix(f, "cancelled", "", false)
+}
+
+// fixListed ends the running fix when a list that should know its session misses it.
+func (s *server) fixListed(id int, alive bool) {
+	f := s.st.fixing()
+	if f == nil || alive || f.Session != "" && id < s.fixSince {
+		return // a list asked before the session opened cannot know it
+	}
+	for _, p := range s.pending {
+		if f.Session == "" && p.fix == f.URL && p.method == "sessions/open" {
+			return // still opening; with no open pending, the pet restarted while it opened
+		}
+	}
+	s.endFix(f, "cancelled", "", false)
+}
+
+// fixSession is whether a fix in the house ran in agent/session.
+func (st *State) fixSession(agent, session string) bool {
+	return slices.ContainsFunc(st.Fixes, func(f Fix) bool { return f.Agent == agent && f.Session == session })
 }
 
 // endFix ends the fix, with its report bubble when bubble is set.

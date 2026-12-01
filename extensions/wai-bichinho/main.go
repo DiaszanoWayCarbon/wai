@@ -541,7 +541,7 @@ func (s *server) tick() {
 	s.maybeGenerate(s.now())
 	s.maybeRound(s.now())
 	s.retryShow()
-	if s.ticks%listEvery == 0 && len(s.states) > 0 {
+	if s.ticks%listEvery == 0 && (len(s.states) > 0 || s.st.fixing() != nil) {
 		s.request("sessions/list", nil, pendingCall{})
 	}
 	s.render()
@@ -585,6 +585,8 @@ func (s *server) act(action string, values map[string]any) {
 					s.resolveCommitment(n, rest[:i])
 				}
 			}
+		} else if url, ok := strings.CutPrefix(action, "fix-cancel-"); ok {
+			s.cancelFix(url)
 		} else if id, ok := strings.CutPrefix(action, "use-"); ok {
 			if born, err := strconv.ParseInt(id, 10, 64); err == nil && s.st.Use(born, now) {
 				s.note("switched to " + s.st.Pet.Name)
@@ -653,6 +655,11 @@ func (s *server) handle(m message) {
 		if s.chat.own(p.Agent, p.Session) {
 			return
 		}
+		if s.fixOwn(p.Agent, p.Session) {
+			s.fixState(p.State)
+			s.render()
+			return
+		}
 		if k := key(p.Agent, p.Session); k != "" && p.State != nil {
 			prev := s.states[k]
 			s.states[k] = *p.State
@@ -674,6 +681,11 @@ func (s *server) handle(m message) {
 		json.Unmarshal(m.Params, &p)
 		if s.chat.own(p.Agent, p.Session) {
 			s.chatTurnEnded(p.Reason)
+			s.render()
+			return
+		}
+		if s.fixOwn(p.Agent, p.Session) {
+			s.fixTurnEnded(p.Reason)
 			s.render()
 			return
 		}

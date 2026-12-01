@@ -180,10 +180,12 @@ func (s *server) answered(call pendingCall, m message) {
 			return
 		}
 		states := map[string]string{}
-		alive := false
+		alive, fixAlive := false, false
 		for _, l := range list {
 			if c.own(l.Agent, l.Session) {
 				alive = true
+			} else if s.fixOwn(l.Agent, l.Session) {
+				fixAlive = true
 			} else if k := key(l.Agent, l.Session); k != "" && l.State != nil {
 				states[k] = *l.State
 			}
@@ -193,6 +195,7 @@ func (s *server) answered(call pendingCall, m message) {
 		if c.busy && c.session != "" && !alive && call.id > c.since {
 			s.chatGone()
 		}
+		s.fixListed(call.id, fixAlive)
 	case "sessions/open":
 		var r struct{ Agent, Session string }
 		if failed || json.Unmarshal(m.Result, &r) != nil || r.Session == "" {
@@ -294,9 +297,17 @@ func (s *server) chatResolved(request string) {
 
 // clickShow shows the pet's session when a click closes a bubble that points at it.
 func (s *server) clickShow(id string) {
-	if c := s.talk.cur; c != nil && c.ID == id && c.Show {
-		s.request("sessions/show", node{"agent": s.chat.agent, "session": s.chat.session}, pendingCall{})
+	c := s.talk.cur
+	if c == nil || c.ID != id || !c.Show {
+		return
 	}
+	if c.Kind == "fix_needs" {
+		if f := s.st.fixing(); f != nil {
+			s.request("sessions/show", node{"agent": f.Agent, "session": f.Session}, pendingCall{fix: f.URL})
+		}
+		return
+	}
+	s.request("sessions/show", node{"agent": s.chat.agent, "session": s.chat.session}, pendingCall{})
 }
 
 // retryShow sends a refused sessions/show once more, when wai's rate limit has passed.

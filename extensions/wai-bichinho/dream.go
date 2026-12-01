@@ -75,7 +75,7 @@ func (s *server) dreamAnswered(call pendingCall, m message) {
 			return
 		}
 		for _, l := range list {
-			if l.Agent != "" && l.Session != "" {
+			if l.Agent != "" && l.Session != "" && !s.st.fixSession(l.Agent, l.Session) {
 				s.dg.waiting++
 				s.request("sessions/read", node{"agent": l.Agent, "session": l.Session, "limit": dreamRead},
 					pendingCall{dream: true, key: l.Agent + "\x00" + l.Session, text: l.Title})

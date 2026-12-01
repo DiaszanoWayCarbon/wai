@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -191,5 +192,274 @@ func TestBriefOffersFixPr(t *testing.T) {
 	}
 	if strings.Contains(b, "such as fixing a pull request, open a new session") {
 		t.Error("still sends fixes to open_session")
+	}
+}
+
+// fixRunning is a pet fixing inventories#812 in session f1, with nothing said yet.
+func fixRunning(t *testing.T) *harness {
+	h := fixable(t)
+	if err := h.s.startFix(pr812); err != nil {
+		t.Fatal(err)
+	}
+	h.fixOpened(h.drain(), "f1")
+	return h
+}
+
+func (h *harness) state(session, state string) []map[string]any {
+	h.t.Helper()
+	return h.send(`{"jsonrpc":"2.0","method":"event/session_state","params":{"agent":"claude","session":"` + session + `","state":"` + state + `"}}`)
+}
+
+func (h *harness) click(id string) []map[string]any {
+	return h.send(`{"jsonrpc":"2.0","id":6,"method":"panel/action","params":{"panel":"pet","action_id":"` + id + `","values":{"bubble":"click"}}}`)
+}
+
+func TestFixReport(t *testing.T) {
+	const failed = "could not fix PR inventories#812"
+	for _, c := range []struct {
+		name, reason, items         string // items: "" for no read, "fail" fails it
+		state, report, bubble, note string
+	}{
+		{"fixed", "end_turn", "[" + user("fix it") + "," + agent("Ajustei o teste quebrado e fiz push.\n\nDetalhes…") + "]",
+			"fixed", "Ajustei o teste quebrado e fiz push.", "Corrigi o PR inventories#812: Ajustei o teste quebrado e fiz push.", "fixed PR inventories#812"},
+		{"could not", "end_turn", "[" + agent("Não consegui rodar os testes.") + "]",
+			"failed", "Não consegui rodar os testes.", "Não consegui corrigir o PR inventories#812: Não consegui rodar os testes.", failed},
+		{"stopped", "max_tokens", "[" + agent("Parei: o conserto remove uma feature.") + `,{"kind":"tool","text":""}]`,
+			"failed", "Parei: o conserto remove uma feature.", "Não consegui corrigir o PR inventories#812: Parei: o conserto remove uma feature.", failed},
+		{"no agent text", "end_turn", "[" + user("fix it") + "]",
+			"failed", "não consegui ler o relatório", "Não consegui corrigir o PR inventories#812: não consegui ler o relatório", failed},
+		{"read error", "end_turn", "fail",
+			"failed", "não consegui ler o relatório", "Não consegui corrigir o PR inventories#812: não consegui ler o relatório", failed},
+		{"refusal", "refusal", "",
+			"failed", "o agente parou (refusal)", "Não consegui corrigir o PR inventories#812: o agente parou (refusal)", failed},
+		{"cancelled", "cancelled", "", "cancelled", "", "", "started fixing PR inventories#812"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := fixRunning(t)
+			xp := h.s.st.Pet.XP
+			read := find(h.ended("f1", c.reason), "sessions/read")
+			switch {
+			case c.items == "":
+				if read != nil {
+					t.Fatalf("read on %s", c.reason)
+				}
+			case read == nil:
+				t.Fatalf("no read on %s", c.reason)
+			case c.items == "fail":
+				h.fail(read)
+			default:
+				if p := paramsOf(read); p["agent"] != "claude" || p["session"] != "f1" || p["limit"] != 500.0 || h.s.pending[int(read["id"].(float64))].fix != pr812 {
+					t.Errorf("read %v", p)
+				}
+				h.reply(read, `{"items":`+c.items+`,"total":9}`)
+			}
+			if f := h.s.st.fixOf(pr812); f.State != c.state || f.Report != c.report {
+				t.Errorf("fix %+v", f)
+			}
+			l := spoken(h, "fix_done")
+			if c.bubble == "" && len(l) != 0 || c.bubble != "" && (len(l) != 1 || l[0].Text != c.bubble || l[0].Prio != 3 || !l[0].Sticky || l[0].URL != pr812) {
+				t.Errorf("bubble %+v", l)
+			}
+			if d := h.s.st.Diary; d[len(d)-1].Text != c.note {
+				t.Errorf("diary %v", d)
+			}
+			if h.s.st.Pet.XP != xp || len(spoken(h, "turn_done")) != 0 {
+				t.Errorf("the fix's turn counted as the owner's: xp %d → %d", xp, h.s.st.Pet.XP)
+			}
+		})
+	}
+}
+
+func TestOnlyTheFirstTurnReports(t *testing.T) {
+	h := fixRunning(t)
+	h.reply(find(h.ended("f1", "end_turn"), "sessions/read"), `{"items":[`+agent("Ajustei.")+`],"total":1}`)
+	h.s.talk.cur, h.s.talk.queue = nil, nil
+	xp := h.s.st.Pet.XP
+	if find(h.ended("f1", "end_turn"), "sessions/read") != nil || len(spoken(h, "fix_done")) != 0 {
+		t.Error("a later turn reported again")
+	}
+	if h.s.st.Pet.XP == xp || h.s.st.fixOf(pr812).State != "fixed" {
+		t.Errorf("a later turn: xp %d, fix %+v", h.s.st.Pet.XP, h.s.st.fixOf(pr812))
+	}
+	h.state("f1", "needs_you")
+	if h.s.states["claude\x00f1"] != "needs_you" || len(spoken(h, "fix_needs")) != 0 {
+		t.Errorf("states %v", h.s.states)
+	}
+}
+
+func TestFixNeedsYou(t *testing.T) {
+	h := fixRunning(t)
+	h.state("f1", "needs_you")
+	if _, in := h.s.states["claude\x00f1"]; in {
+		t.Error("the fix session went into states")
+	}
+	l := spoken(h, "fix_needs")
+	if len(l) != 1 || l[0].Text != "A correção do PR inventories#812 precisa de você." || l[0].Prio != 3 || !l[0].Sticky || !l[0].Show || len(spoken(h, "needs_you")) != 0 {
+		t.Fatalf("lines %+v", append(derefLine(h.s.talk.cur), h.s.talk.queue...))
+	}
+	if c := h.s.talk.cur; c == nil || c.Kind != "fix_needs" {
+		t.Fatalf("cur %+v", c)
+	}
+	show := find(h.click(h.s.talk.cur.ID), "sessions/show")
+	if p := paramsOf(show); show == nil || p["agent"] != "claude" || p["session"] != "f1" {
+		t.Fatalf("a click shows the fix session: %v", show)
+	}
+	h.fail(show)
+	if !h.s.chat.showAt.IsZero() {
+		t.Error("the fix's show retries as the chat's")
+	}
+	h.state("f1", "needs_you")
+	h.state("f1", "working")
+	if len(spoken(h, "fix_needs")) != 0 || h.s.st.fixing() == nil {
+		t.Errorf("working again: %+v", spoken(h, "fix_needs"))
+	}
+}
+
+func TestCancelFix(t *testing.T) {
+	h := fixRunning(t)
+	cancel := find(h.action("fix-cancel-"+pr812), "sessions/cancel")
+	if p := paramsOf(cancel); cancel == nil || p["agent"] != "claude" || p["session"] != "f1" {
+		t.Fatalf("cancel %v", cancel)
+	}
+	f := h.s.st.fixOf(pr812)
+	if f.State != "cancelled" || len(spoken(h, "fix_done")) != 0 {
+		t.Errorf("fix %+v, bubble %+v", f, spoken(h, "fix_done"))
+	}
+	h.fail(cancel)
+	h.ended("f1", "cancelled")
+	if f.State != "cancelled" || f.Report != "" || len(spoken(h, "fix_done")) != 0 {
+		t.Errorf("after the turn: %+v", f)
+	}
+	if err := h.s.startFix(pr430); err != nil {
+		t.Errorf("after a cancel: %v", err)
+	}
+}
+
+func TestCancelWhileOpening(t *testing.T) {
+	h := fixable(t)
+	if err := h.s.startFix(pr812); err != nil {
+		t.Fatal(err)
+	}
+	open := find(h.drain(), "sessions/open")
+	if find(h.action("fix-cancel-"+pr812), "sessions/cancel") != nil {
+		t.Error("cancelled a session not open yet")
+	}
+	f := h.s.st.fixOf(pr812)
+	if f.State != "cancelled" {
+		t.Fatalf("fix %+v", f)
+	}
+	cancel := find(h.reply(open, `{"agent":"claude","session":"f1"}`), "sessions/cancel")
+	if p := paramsOf(cancel); cancel == nil || p["agent"] != "claude" || p["session"] != "f1" {
+		t.Errorf("the late session is not cancelled: %v", cancel)
+	}
+	if f.State != "cancelled" || h.s.st.FixesToday != 0 || h.s.st.fixing() != nil {
+		t.Errorf("fix %+v, today %d", f, h.s.st.FixesToday)
+	}
+}
+
+func TestRestartMidFix(t *testing.T) {
+	for _, c := range []struct {
+		name, session, list string
+		running             bool
+	}{
+		{"gone", "s9", `[]`, false},
+		{"died opening", "", `[]`, false},
+		{"alive", "s9", `[{"agent":"claude","session":"s9","state":"working"}]`, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			old := fixable(t)
+			if err := old.s.startFix(pr812); err != nil {
+				t.Fatal(err)
+			}
+			if c.session != "" {
+				old.fixOpened(old.drain(), c.session)
+			}
+			h := start(t, filepath.Dir(old.s.path))
+			h.s.prs = map[string]string{pr812: "ci_failed", pr430: "conflict"}
+			h.reply(find(h.init, "sessions/list"), c.list)
+			f := h.s.st.fixOf(pr812)
+			if f == nil || (f.State == "running") != c.running || len(spoken(h, "fix_done")) != 0 {
+				t.Fatalf("fix %+v, bubble %+v", f, spoken(h, "fix_done"))
+			}
+			if !c.running {
+				if f.State != "cancelled" {
+					t.Errorf("fix %+v", f)
+				}
+				if err := h.s.startFix(pr430); err != nil {
+					t.Errorf("after the restart: %v", err)
+				}
+				return
+			}
+			if _, in := h.s.states["claude\x00s9"]; in {
+				t.Error("the fix session went into states")
+			}
+			h.reply(find(h.ended("s9", "end_turn"), "sessions/read"), `{"items":[`+agent("Ajustei.")+`],"total":1}`)
+			if f.State != "fixed" || len(spoken(h, "fix_done")) != 1 {
+				t.Errorf("fix %+v", f)
+			}
+		})
+	}
+}
+
+func TestSessionGoneMidFix(t *testing.T) {
+	h := fixable(t)
+	stale := find(h.init, "sessions/list")
+	if err := h.s.startFix(pr812); err != nil {
+		t.Fatal(err)
+	}
+	open := find(h.drain(), "sessions/open")
+	h.reply(stale, `[]`) // asked before the fix, answered while it opens
+	if h.s.st.fixing() == nil {
+		t.Fatal("a list answered while opening ended the fix")
+	}
+	h.reply(open, `{"agent":"claude","session":"f1"}`)
+	if len(h.s.states) != 0 {
+		t.Fatalf("states %v", h.s.states)
+	}
+	ticked := func() map[string]any {
+		var list map[string]any
+		for range listEvery {
+			h.s.tick()
+			if l := find(h.drain(), "sessions/list"); l != nil {
+				list = l
+			}
+		}
+		if list == nil {
+			t.Fatal("no sessions/list while fixing")
+		}
+		return list
+	}
+	h.reply(ticked(), `[{"agent":"claude","session":"f1","state":"working"}]`)
+	if _, in := h.s.states["claude\x00f1"]; in || h.s.st.fixing() == nil {
+		t.Fatalf("listed: states %v, fixing %+v", h.s.states, h.s.st.fixing())
+	}
+	h.reply(ticked(), `[]`)
+	if f := h.s.st.fixOf(pr812); f.State != "cancelled" || len(spoken(h, "fix_done")) != 0 {
+		t.Errorf("gone: %+v", f)
+	}
+}
+
+func TestDigestSkipsFixSessions(t *testing.T) {
+	h, prompts := dreamer(t, dreamOut(`{"add":[],"reinforce":[]}`))
+	h.s.st.Fixes = []Fix{{URL: pr430, Agent: "claude", Session: "f0", State: "fixed"}, {URL: pr812, Agent: "claude", Session: "f1", State: "running"}}
+	list := find(h.sleep(), "sessions/list")
+	var reads []string
+	for _, m := range h.reply(list, `[{"agent":"claude","session":"f0"},{"agent":"claude","session":"f1"},{"agent":"claude","session":"a"}]`) {
+		if m["method"] == "sessions/read" {
+			reads = append(reads, paramsOf(m)["session"].(string))
+			h.reply(m, `{"items":[`+user("oi a")+`],"total":1}`)
+		}
+	}
+	if !slices.Equal(reads, []string{"a"}) {
+		t.Fatalf("reads %v", reads)
+	}
+	h.dreamt()
+	if len(*prompts) != 1 || !strings.Contains((*prompts)[0], "Owner: oi a") {
+		t.Errorf("prompts %q", *prompts)
+	}
+	for k := range h.s.st.Cursors {
+		if strings.HasSuffix(k, "\x00f0") || strings.HasSuffix(k, "\x00f1") {
+			t.Errorf("cursor %q", k)
+		}
 	}
 }
