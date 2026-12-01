@@ -57,7 +57,7 @@ title = "Pull requests"
 | `requires.claude_plugins` | array of tables | `name`, `marketplace` (`owner/repo` or an `https://` URL of letters, digits and `._~:/@%+=,-`). At most 5. API 1.5. Installed after consent, see [Installing and consent](#installing-and-consent) |
 | `contributes.panels` | array of tables | `id`, `title`, optional `icon`, optional `location`, optional `width` (prompt panels only), optional `wide` (sidebar panels, API 1.6), optional `frame` (`prompt-side` panels, API 1.7). At most one each of `prompt`, `prompt-side` and `sidebar-foot` panel; `width`, `wide` and `frame` are rejected on `sidebar-foot`. See [Panels](#panels). Needs `panels` |
 | `contributes.items` | array of tables | `id`, `bar` (`"top"` or `"bottom"`), `title`. At most 3. See [Bar items](#bar-items). Needs `bar` |
-| `contributes.themes` | array of strings | Paths, relative to the extension's folder, of theme-set `.json` files (same format as `~/.config/wai/themes/*.json`, see the [user guide](user-guide.md#appearance)). They show in Settings > Appearance while the extension is enabled. A path that is missing, outside the folder or not a theme set is skipped with a notice |
+| `contributes.themes` | array of strings | Paths, relative to the extension's folder, of theme-set `.json` files (same format as `~/.config/wai/themes/*.json`, Zed theme files included, see the [user guide](user-guide.md#appearance)). They show in Settings > Appearance while the extension is enabled. A path that is missing, outside the folder or not a theme set is skipped with a notice |
 
 **Extra rules:**
 - A command without `prompt` must have a `[process]` to serve it.
