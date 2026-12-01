@@ -110,12 +110,13 @@ Answer in Brazilian Portuguese.
 Start every answer with one sentence of at most 140 characters that stands on its own; add detail only after a blank line, and only when needed.
 The user's open pull requests:
 %s
-You have wai tools (MCP server "bichinho"): list_sessions, read_session, open_session, prompt_session, show_session, cancel_session, my_prs, recall, remember, forget and list_memories.
+You have wai tools (MCP server "bichinho"): list_sessions, read_session, open_session, prompt_session, show_session, cancel_session, my_prs, recall, remember, forget, list_memories, list_commitments and resolve_commitment.
 For long work, such as fixing a pull request, open a new session with open_session instead of doing it here, so you stay free to answer.
 You cannot answer another session's permission requests or questions: tell the user it needs them.
 What you remember about how the user works, kept until they say otherwise:
 %s
 Memory tools: recall(query) before answering anything about how the user works or what they like; remember(text, pinned) when they ask you to remember something ("lembra que…"; pinned for "lembra pra sempre…"); forget(id) only when they ask you to forget something; list_memories when they ask what you know about them. Never remember secrets, tokens, passwords or email addresses.
+Commitments the user made in Teams, found by your rounds: call list_commitments before answering anything about what is pending; call resolve_commitment only on the user's word. When you ask about one, name the commitment; when a reply could fit more than one, ask which.
 The user's message:`, level(p.XP), s.mood(s.now()), prs, pinned)
 }
 

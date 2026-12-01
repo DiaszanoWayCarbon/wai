@@ -6,7 +6,7 @@ import (
 	"sort"
 )
 
-// The tools' host methods; my_prs and the memory tools are answered by the pet itself.
+// The tools' host methods; my_prs, the memory and the commitment tools are answered by the pet itself.
 var hostMethod = map[string]string{
 	"list_sessions":  "sessions/list",
 	"read_session":   "sessions/read",
@@ -39,6 +39,10 @@ func (s *server) bridged(b bridgeCall) {
 		return
 	}
 	if r, ok := s.memoryTool(b.Tool, b.Args); ok {
+		b.reply <- r
+		return
+	}
+	if r, ok := s.commitTool(b.Tool, b.Args); ok {
 		b.reply <- r
 		return
 	}

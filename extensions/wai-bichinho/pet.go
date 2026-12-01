@@ -155,18 +155,20 @@ type State struct {
 	Seen  map[string]bool `json:"seen"` // forms seen; true once one was shiny
 	Past  []Pet           `json:"past,omitempty"`
 
-	Lines      map[string][]string `json:"lines,omitempty"` // Claude's pools for the pet born at LinesBorn
-	LinesBorn  time.Time           `json:"lines_born,omitempty"`
-	LinesLevel int                 `json:"lines_level,omitempty"`
-	LinesAt    time.Time           `json:"lines_at,omitempty"`
-	LinesV     int                 `json:"lines_v,omitempty"`     // linesVersion of the pools; older ones are dropped on load
-	Diary      []Note              `json:"diary,omitempty"`       // kept across pets
-	Memories   []Memory            `json:"memories,omitempty"`    // kept across pets
-	NextMemory int                 `json:"next_memory,omitempty"` // the last id given; ids are never reused
-	Cursors    map[string]int      `json:"cursors,omitempty"`     // agent\x00session → transcript total at the last digest
-	DreamDay   string              `json:"dream_day,omitempty"`   // the local day Dreams counts
-	Dreams     int                 `json:"dreams,omitempty"`
-	Chats      []string            `json:"chats,omitempty"` // the pet's own chat sessions, agent\x00session, the last maxChats
+	Lines          map[string][]string `json:"lines,omitempty"` // Claude's pools for the pet born at LinesBorn
+	LinesBorn      time.Time           `json:"lines_born,omitempty"`
+	LinesLevel     int                 `json:"lines_level,omitempty"`
+	LinesAt        time.Time           `json:"lines_at,omitempty"`
+	LinesV         int                 `json:"lines_v,omitempty"`     // linesVersion of the pools; older ones are dropped on load
+	Diary          []Note              `json:"diary,omitempty"`       // kept across pets
+	Memories       []Memory            `json:"memories,omitempty"`    // kept across pets
+	NextMemory     int                 `json:"next_memory,omitempty"` // the last id given; ids are never reused
+	Cursors        map[string]int      `json:"cursors,omitempty"`     // agent\x00session → transcript total at the last digest
+	DreamDay       string              `json:"dream_day,omitempty"`   // the local day Dreams counts
+	Dreams         int                 `json:"dreams,omitempty"`
+	Chats          []string            `json:"chats,omitempty"`       // the pet's own chat sessions, agent\x00session, the last maxChats
+	Commitments    []Commitment        `json:"commitments,omitempty"` // kept across pets
+	NextCommitment int                 `json:"next_commitment,omitempty"`
 }
 
 const (

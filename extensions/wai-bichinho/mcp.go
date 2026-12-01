@@ -49,6 +49,10 @@ var tools = []node{
 		"inputSchema": object(node{"id": integer}, "id")},
 	{"name": "list_memories", "description": "Everything you remember about the user, for when they ask what you know.",
 		"inputSchema": object(node{})},
+	{"name": "list_commitments", "description": "The commitments the user made in Teams that are still open or that look done and wait for their yes: id, what, who, due, link, state and evidence.",
+		"inputSchema": object(node{})},
+	{"name": "resolve_commitment", "description": "Close or reopen a commitment, only on the user's word: done when they did it or confirm the evidence, not_yet when the evidence is wrong (it stays open), drop when it is not a commitment or no longer needed.",
+		"inputSchema": object(node{"id": integer, "answer": node{"type": "string", "enum": []string{"done", "not_yet", "drop"}}}, "id", "answer")},
 }
 
 // runMCP answers MCP requests from in, one at a time, until in ends.
