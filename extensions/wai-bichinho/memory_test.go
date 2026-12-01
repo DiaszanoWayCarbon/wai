@@ -194,3 +194,71 @@ func TestBriefCarriesPinnedMemoriesAndTools(t *testing.T) {
 		t.Errorf("brief:\n%s", b)
 	}
 }
+
+// section is the card's section with id, as JSON.
+func section(t *testing.T, h *harness, id string) map[string]any {
+	t.Helper()
+	b, _ := json.Marshal(h.s.cardTree(h.now))
+	var tree map[string]any
+	json.Unmarshal(b, &tree)
+	for _, k := range tree["children"].([]any) {
+		if k := k.(map[string]any); k["id"] == id {
+			return k
+		}
+	}
+	t.Fatalf("no section %s in %s", id, b)
+	return nil
+}
+
+func TestCardMemories(t *testing.T) {
+	h := petted(t)
+	empty := section(t, h, "s-mem")
+	if want := "Nothing yet. It learns while it sleeps, or ask @" + mentionName(h.s.st.Pet) + " to remember something."; empty["children"].([]any)[0].(map[string]any)["text"] != want {
+		t.Errorf("empty section %v", empty)
+	}
+	st := &h.s.st
+	st.remember("Trabalha no wai à noite", false, "observed", h.now)
+	m, _ := st.remember("Usa o GitHub CLI", false, "observed", h.now)
+	m.Uses = 3
+	st.remember("Abre PRs como draft", true, "taught", h.now)
+	sec := section(t, h, "s-mem")
+	if sec["title"] != "Memories" || sec["badge"] != "3" || sec["open"] != false {
+		t.Errorf("section %v", sec)
+	}
+	table := sec["children"].([]any)[0].(map[string]any)
+	b, _ := json.Marshal(table["columns"])
+	if string(b) != `[{"title":"Memory"},{"title":"Used","width":48},{"title":"","width":64},{"title":"","width":64}]` {
+		t.Errorf("columns %s", b)
+	}
+	var texts []string
+	for _, r := range table["rows"].([]any) {
+		texts = append(texts, r.(map[string]any)["cells"].([]any)[0].(string))
+	}
+	if strings.Join(texts, "|") != "Abre PRs como draft|Usa o GitHub CLI|Trabalha no wai à noite" {
+		t.Errorf("order %v", texts)
+	}
+	first, _ := json.Marshal(table["rows"].([]any)[0])
+	for _, want := range []string{`"3"`, `{"id":"mem-pin-3","label":"Unpin","type":"button"}`, `"id":"mem-del-3"`, `"confirm":{`} {
+		if second, _ := json.Marshal(table["rows"].([]any)[1]); want == `"3"` && !strings.Contains(string(second), want) {
+			t.Errorf("uses missing in %s", second)
+		} else if want != `"3"` && !strings.Contains(string(first), want) {
+			t.Errorf("row lacks %s: %s", want, first)
+		}
+	}
+	h.action("mem-pin-2")
+	if !st.Memories[1].Pinned {
+		t.Error("mem-pin-2 did not pin")
+	}
+	h.action("mem-pin-2")
+	if st.Memories[1].Pinned {
+		t.Error("mem-pin-2 did not unpin")
+	}
+	h.action("mem-del-1")
+	if sec := section(t, h, "s-mem"); sec["badge"] != "2" || st.memoryAt(1) >= 0 {
+		t.Errorf("after delete %v", sec)
+	}
+	raw, _ := os.ReadFile(h.s.path)
+	if strings.Contains(string(raw), "Trabalha no wai") {
+		t.Error("delete not saved")
+	}
+}

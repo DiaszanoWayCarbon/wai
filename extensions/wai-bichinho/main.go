@@ -414,6 +414,21 @@ func (s *server) cardTree(now time.Time) node {
 		pastRows = append(pastRows, node{"cells": []any{q.Title(), formOf(&q).Name, strconv.Itoa(level(q.XP)),
 			node{"type": "button", "id": "use-" + strconv.FormatInt(q.Born.UnixNano(), 10), "label": "Use"}}})
 	}
+	mems := s.st.sortedMemories()
+	memKids := []node{text("Nothing yet. It learns while it sleeps, or ask @"+mentionName(p)+" to remember something.", true)}
+	if len(mems) > 0 {
+		var rows []node
+		for _, m := range mems {
+			id := strconv.Itoa(m.ID)
+			pin := map[bool]string{true: "Unpin", false: "Pin"}[m.Pinned]
+			rows = append(rows, node{"cells": []any{m.Text, strconv.Itoa(m.Uses),
+				node{"type": "button", "id": "mem-pin-" + id, "label": pin},
+				node{"type": "button", "id": "mem-del-" + id, "label": "Forget",
+					"confirm": node{"title": "Forget this?", "text": m.Text, "confirm_label": "Forget"}}}})
+		}
+		memKids = []node{{"type": "table", "columns": []node{{"title": "Memory"}, {"title": "Used", "width": 48},
+			{"title": "", "width": 64}, {"title": "", "width": 64}}, "rows": rows}}
+	}
 	born := fmt.Sprintf("%s · born %s", form.Name, p.Born.Local().Format("Jan 2"))
 	if nf, ok := nextForm(p); ok {
 		born += fmt.Sprintf(" · evolves at Lv %d", nf.Level)
@@ -427,6 +442,7 @@ func (s *server) cardTree(now time.Time) node {
 		{"type": "progress", "value": float64(p.XP-xpFor(lv)) / float64(next-xpFor(lv))},
 		{"type": "row", "children": []node{hatch}},
 		{"type": "section", "id": "s-stats", "title": "Stats", "children": []node{kv(stats...)}},
+		{"type": "section", "id": "s-mem", "title": "Memories", "open": false, "badge": strconv.Itoa(len(mems)), "children": memKids},
 		{"type": "section", "id": "s-name", "title": "Name", "open": false, "children": []node{
 			{"type": "row", "children": []node{
 				{"type": "input", "id": "name", "placeholder": "New name"},
@@ -518,7 +534,17 @@ func (s *server) act(action string, values map[string]any) {
 			p.Name = name
 		}
 	default:
-		if id, ok := strings.CutPrefix(action, "use-"); ok {
+		if id, ok := strings.CutPrefix(action, "mem-pin-"); ok {
+			if n, err := strconv.Atoi(id); err == nil {
+				if i := s.st.memoryAt(n); i >= 0 {
+					s.st.pin(n, !s.st.Memories[i].Pinned)
+				}
+			}
+		} else if id, ok := strings.CutPrefix(action, "mem-del-"); ok {
+			if n, err := strconv.Atoi(id); err == nil {
+				s.st.forget(n)
+			}
+		} else if id, ok := strings.CutPrefix(action, "use-"); ok {
 			if born, err := strconv.ParseInt(id, 10, 64); err == nil && s.st.Use(born, now) {
 				s.note("switched to " + s.st.Pet.Name)
 				s.react("surprise")
