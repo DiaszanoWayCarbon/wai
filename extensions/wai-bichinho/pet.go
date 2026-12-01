@@ -178,6 +178,7 @@ type State struct {
 	Fixes          []Fix               `json:"fixes,omitempty"`        // kept across pets, the last of each PR, newest last
 	FixDay         string              `json:"fix_day,omitempty"`      // the local day FixesToday counts
 	FixesToday     int                 `json:"fixes_today,omitempty"`
+	FixSessions    []string            `json:"fix_sessions,omitempty"` // every session a fix opened, agent\x00session, the last maxFixes; the digest skips them
 }
 
 const (

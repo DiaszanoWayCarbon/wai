@@ -110,7 +110,9 @@ func (s *server) fixAnswered(call pendingCall, m message) {
 		if f == nil || f.State != "running" || f.Session != "" {
 			// cancelled while it opened: the late session must not fix anyway
 			if ok {
+				s.st.addFixSession(r.Agent, r.Session)
 				s.request("sessions/cancel", node{"agent": r.Agent, "session": r.Session}, pendingCall{fix: call.fix})
+				s.save()
 			}
 			return
 		}
@@ -119,6 +121,7 @@ func (s *server) fixAnswered(call pendingCall, m message) {
 			return
 		}
 		f.Agent, f.Session = r.Agent, r.Session
+		s.st.addFixSession(r.Agent, r.Session)
 		if today := s.now().Format("2006-01-02"); s.st.FixDay != today {
 			s.st.FixDay, s.st.FixesToday = today, 0
 		}
@@ -135,8 +138,10 @@ func (s *server) fixAnswered(call pendingCall, m message) {
 			for i := len(r.Items) - 1; i >= 0; i-- {
 				if it := r.Items[i]; it.Kind == "agent" && it.Text != "" {
 					report, _ := firstLine(it.Text)
-					state := "fixed"
-					if strings.HasPrefix(report, "Não consegui") || strings.HasPrefix(report, "Parei") {
+					report = strings.TrimLeft(report, "*_#> ")
+					low, state := strings.ToLower(report), "fixed"
+					// a turn cut by max_tokens did not finish the fix
+					if strings.HasPrefix(low, "não consegui") || strings.HasPrefix(low, "parei") || call.text == "max_tokens" {
 						state = "failed"
 					}
 					s.endFix(f, state, report, true)
@@ -168,7 +173,7 @@ func (s *server) fixTurnEnded(reason string) {
 	f := s.st.fixing()
 	switch reason {
 	case "end_turn", "max_tokens":
-		s.request("sessions/read", node{"agent": f.Agent, "session": f.Session, "limit": maxRead}, pendingCall{fix: f.URL})
+		s.request("sessions/read", node{"agent": f.Agent, "session": f.Session, "limit": maxRead}, pendingCall{fix: f.URL, text: reason})
 	case "cancelled":
 		s.endFix(f, "cancelled", "", false)
 	default:
@@ -188,23 +193,49 @@ func (s *server) cancelFix(url string) {
 	s.endFix(f, "cancelled", "", false)
 }
 
-// fixListed ends the running fix when a list that should know its session misses it.
-func (s *server) fixListed(id int, alive bool) {
+// fixListed ends the running fix when a list that should know its session misses it,
+// and reads the report of a fix whose turn ended while the pet was down.
+func (s *server) fixListed(id int, alive bool, state string) {
 	f := s.st.fixing()
-	if f == nil || alive || f.Session != "" && id < s.fixSince {
+	if f == nil || f.Session != "" && id < s.fixSince {
 		return // a list asked before the session opened cannot know it
 	}
-	for _, p := range s.pending {
-		if f.Session == "" && p.fix == f.URL && p.method == "sessions/open" {
-			return // still opening; with no open pending, the pet restarted while it opened
+	if alive {
+		// fixSince 0: the session opened before a restart, so this run never saw its turn end
+		if s.fixSince == 0 && !s.fixPending(f.URL, "sessions/read") {
+			switch state {
+			case "idle":
+				s.fixTurnEnded("end_turn")
+			case "error":
+				s.fixTurnEnded("error")
+			}
 		}
+		return
+	}
+	if f.Session == "" && s.fixPending(f.URL, "sessions/open") {
+		return // still opening; with no open pending, the pet restarted while it opened
 	}
 	s.endFix(f, "cancelled", "", false)
 }
 
-// fixSession is whether a fix in the house ran in agent/session.
+func (s *server) fixPending(url, method string) bool {
+	for _, p := range s.pending {
+		if p.fix == url && p.method == method {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *State) addFixSession(agent, session string) {
+	st.FixSessions = append(st.FixSessions, agent+"\x00"+session)
+	st.FixSessions = st.FixSessions[max(0, len(st.FixSessions)-maxFixes):]
+}
+
+// fixSession is whether the pet opened agent/session to fix a PR.
 func (st *State) fixSession(agent, session string) bool {
-	return slices.ContainsFunc(st.Fixes, func(f Fix) bool { return f.Agent == agent && f.Session == session })
+	return slices.Contains(st.FixSessions, agent+"\x00"+session) ||
+		slices.ContainsFunc(st.Fixes, func(f Fix) bool { return f.Agent == agent && f.Session == session })
 }
 
 // endFix ends the fix, with its report bubble when bubble is set.

@@ -232,6 +232,10 @@ func TestFixReport(t *testing.T) {
 			"failed", "não consegui ler o relatório", "Não consegui corrigir o PR inventories#812: não consegui ler o relatório", failed},
 		{"read error", "end_turn", "fail",
 			"failed", "não consegui ler o relatório", "Não consegui corrigir o PR inventories#812: não consegui ler o relatório", failed},
+		{"markdown could not", "end_turn", "[" + agent("## não consegui rodar os testes.") + "]",
+			"failed", "não consegui rodar os testes.", "Não consegui corrigir o PR inventories#812: não consegui rodar os testes.", failed},
+		{"cut by max_tokens", "max_tokens", "[" + agent("Ajustei metade dos testes") + "]",
+			"failed", "Ajustei metade dos testes", "Não consegui corrigir o PR inventories#812: Ajustei metade dos testes", failed},
 		{"refusal", "refusal", "",
 			"failed", "o agente parou (refusal)", "Não consegui corrigir o PR inventories#812: o agente parou (refusal)", failed},
 		{"cancelled", "cancelled", "", "cancelled", "", "", "started fixing PR inventories#812"},
@@ -556,5 +560,97 @@ func TestCardFixes(t *testing.T) {
 	h.action("fix-cancel-" + pr812)
 	if find(h.action("fix-start-"+pr5), "sessions/open") == nil || h.s.st.fixing().URL != pr5 {
 		t.Errorf("start %+v", h.s.st.fixing())
+	}
+}
+
+// listTick ticks until the pet asks sessions/list.
+func (h *harness) listTick() map[string]any {
+	h.t.Helper()
+	for range listEvery {
+		h.s.tick()
+		if l := find(h.drain(), "sessions/list"); l != nil {
+			return l
+		}
+	}
+	h.t.Fatal("no sessions/list")
+	return nil
+}
+
+func TestFixEndedWhileThePetWasDown(t *testing.T) {
+	for _, c := range []struct {
+		name, state, report string
+		read                bool
+	}{
+		{"idle", "idle", "Ajustei.", true},
+		{"error", "error", "o agente parou (error)", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			old := fixable(t)
+			if err := old.s.startFix(pr812); err != nil {
+				t.Fatal(err)
+			}
+			old.fixOpened(old.drain(), "s9")
+			h := start(t, filepath.Dir(old.s.path))
+			h.s.prs = map[string]string{pr812: "ci_failed"}
+			list := `[{"agent":"claude","session":"s9","state":"` + c.state + `"}]`
+			read := find(h.reply(find(h.init, "sessions/list"), list), "sessions/read")
+			if (read != nil) != c.read {
+				t.Fatalf("read %v", read)
+			}
+			if c.read {
+				if p := paramsOf(read); p["session"] != "s9" || h.s.pending[int(read["id"].(float64))].fix != pr812 {
+					t.Fatalf("read %v", p)
+				}
+				if find(h.reply(h.listTick(), list), "sessions/read") != nil {
+					t.Fatal("a second read while the first is pending")
+				}
+				h.reply(read, `{"items":[`+agent("Ajustei.")+`],"total":1}`)
+			}
+			f := h.s.st.fixOf(pr812)
+			if f.State == "running" || f.Report != c.report || len(spoken(h, "fix_done")) != 1 {
+				t.Errorf("fix %+v, bubble %+v", f, spoken(h, "fix_done"))
+			}
+		})
+	}
+	t.Run("same run", func(t *testing.T) {
+		h := fixRunning(t)
+		if find(h.reply(h.listTick(), `[{"agent":"claude","session":"f1","state":"idle"}]`), "sessions/read") != nil || h.s.st.fixing() == nil {
+			t.Fatal("an idle listing in the run that opened the session read a report")
+		}
+	})
+}
+
+func TestDigestSkipsEveryFixSession(t *testing.T) {
+	h, prompts := dreamer(t, dreamOut(`{"add":[],"reinforce":[]}`))
+	h.s.prs = map[string]string{pr812: "ci_failed", pr430: "conflict"}
+	h.drain()
+	fix := func(url string) []map[string]any {
+		t.Helper()
+		if err := h.s.startFix(url); err != nil {
+			t.Fatal(err)
+		}
+		return h.drain()
+	}
+	h.fixOpened(fix(pr812), "f1")
+	h.s.cancelFix(pr812)
+	h.fixOpened(fix(pr812), "f2") // the PR's second fix replaces the first in Fixes
+	h.s.cancelFix(pr812)
+	opening := fix(pr430)
+	h.s.cancelFix(pr430)
+	h.fixOpened(opening, "f3") // opened after its cancel
+	h.drain()
+	var reads []string
+	for _, m := range h.reply(find(h.sleep(), "sessions/list"), `[{"agent":"claude","session":"f1"},{"agent":"claude","session":"f2"},{"agent":"claude","session":"f3"},{"agent":"claude","session":"a"}]`) {
+		if m["method"] == "sessions/read" {
+			reads = append(reads, paramsOf(m)["session"].(string))
+			h.reply(m, `{"items":[`+user("oi a")+`],"total":1}`)
+		}
+	}
+	if !slices.Equal(reads, []string{"a"}) {
+		t.Fatalf("reads %v", reads)
+	}
+	h.dreamt()
+	if len(*prompts) != 1 {
+		t.Errorf("prompts %q", *prompts)
 	}
 }

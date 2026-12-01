@@ -180,12 +180,15 @@ func (s *server) answered(call pendingCall, m message) {
 			return
 		}
 		states := map[string]string{}
-		alive, fixAlive := false, false
+		alive, fixAlive, fixNow := false, false, ""
 		for _, l := range list {
 			if c.own(l.Agent, l.Session) {
 				alive = true
 			} else if s.fixOwn(l.Agent, l.Session) {
 				fixAlive = true
+				if l.State != nil {
+					fixNow = *l.State
+				}
 			} else if k := key(l.Agent, l.Session); k != "" && l.State != nil {
 				states[k] = *l.State
 			}
@@ -195,7 +198,7 @@ func (s *server) answered(call pendingCall, m message) {
 		if c.busy && c.session != "" && !alive && call.id > c.since {
 			s.chatGone()
 		}
-		s.fixListed(call.id, fixAlive)
+		s.fixListed(call.id, fixAlive, fixNow)
 	case "sessions/open":
 		var r struct{ Agent, Session string }
 		if failed || json.Unmarshal(m.Result, &r) != nil || r.Session == "" {
