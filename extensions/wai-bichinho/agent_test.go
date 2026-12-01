@@ -69,12 +69,12 @@ func TestRequestHasNoWorkData(t *testing.T) {
 
 func TestParseLines(t *testing.T) {
 	long := strings.Repeat("x", 81)
-	got, err := parseLines([]byte(`{"structured_output": {"pet": ["a", ""], "feed": ["` + long + `"]}}`))
-	if err != nil || !reflect.DeepEqual(got, map[string][]string{"pet": {"a"}}) {
+	got, err := parseLines([]byte(`{"structured_output": {"wake": ["a", ""], "turn_done": ["` + long + `"]}}`))
+	if err != nil || !reflect.DeepEqual(got, map[string][]string{"wake": {"a"}}) {
 		t.Errorf("structured_output: %v %v", got, err)
 	}
-	got, err = parseLines([]byte(`{"result": "{\"pet\":[\"b\"],\"nope\":[\"c\"]}"}`))
-	if err != nil || !reflect.DeepEqual(got, map[string][]string{"pet": {"b"}}) {
+	got, err = parseLines([]byte(`{"result": "{\"wake\":[\"b\"],\"pet\":[\"c\"]}"}`))
+	if err != nil || !reflect.DeepEqual(got, map[string][]string{"wake": {"b"}}) {
 		t.Errorf("result: %v %v", got, err)
 	}
 }
@@ -107,7 +107,7 @@ func TestBadClaudeOutputKeepsFallback(t *testing.T) {
 	if *calls != 1 || len(s.st.Lines) != 0 || !s.genFailed.Equal(h.now) || s.genBusy {
 		t.Fatalf("calls %d lines %v failed %v busy %v", *calls, s.st.Lines, s.genFailed, s.genBusy)
 	}
-	if got := s.pick("pet"); got != fallback["pet"][0] {
+	if got := s.pick("turn_done"); got != fallback["turn_done"][0] {
 		t.Errorf("pick = %q", got)
 	}
 	s.maybeGenerate(h.now.Add(10 * time.Minute))
@@ -134,7 +134,7 @@ func TestPoolsRefreshOnLevelAndAge(t *testing.T) {
 	if len(s.st.Lines) != len(kinds) || !s.st.LinesBorn.Equal(s.st.Pet.Born) || s.st.LinesLevel != 1 {
 		t.Fatalf("lines %d born %v level %d", len(s.st.Lines), s.st.LinesBorn, s.st.LinesLevel)
 	}
-	if got := s.pick("pet"); got != "da IA pet" {
+	if got := s.pick("turn_done"); got != "da IA turn_done" {
 		t.Errorf("pick = %q", got)
 	}
 	s.maybeGenerate(h.now.Add(time.Hour))
@@ -210,21 +210,6 @@ func TestDiaryCapped(t *testing.T) {
 	d := h.s.st.Diary
 	if len(d) != maxDiary || len(d[0].Text) != 11 || len(d[len(d)-1].Text) != 40 {
 		t.Errorf("diary %d first %d", len(d), len(d[0].Text))
-	}
-}
-
-func TestRelaunchWhileHungryAndLonelyIsQuiet(t *testing.T) {
-	dir := t.TempDir()
-	body := `{"pet":{"name":"Bolota","species":"tatu","born":"2026-11-01T00:00:00Z","fed_at":"2026-11-01T00:00:00Z","love":0,"loved_at":"2026-11-01T00:00:00Z"},"eggs":0,"seen":{}}`
-	os.WriteFile(filepath.Join(dir, stateFile), []byte(body), 0o600)
-	h := start(t, dir)
-	h.s.tick()
-	h.s.tick()
-	if len(h.s.st.Diary) != 0 || h.s.talk.cur != nil || len(h.s.talk.queue) != 0 {
-		t.Errorf("diary %v cur %v queue %v", h.s.st.Diary, h.s.talk.cur, h.s.talk.queue)
-	}
-	if !h.s.hungry || !h.s.lonely {
-		t.Errorf("not seeded: hungry %v lonely %v", h.s.hungry, h.s.lonely)
 	}
 }
 

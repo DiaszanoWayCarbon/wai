@@ -54,7 +54,7 @@ func TestEggsFollowTheRarityOdds(t *testing.T) {
 func TestMenuStaysPutWhileAnimating(t *testing.T) {
 	now := time.Now()
 	s := newServer(&bytes.Buffer{}, func() time.Time { return now }, seeded())
-	s.st.Pet = &Pet{Species: "jormungandr", Shiny: true, FedAt: now, Love: 100, LovedAt: now}
+	s.st.Pet = &Pet{Species: "jormungandr", Shiny: true}
 	s.focused = "a\x00s"
 	s.states[s.focused] = "working"
 	var first string
@@ -74,28 +74,8 @@ func TestMenuStaysPutWhileAnimating(t *testing.T) {
 	}
 }
 
-func TestHungerLoveAndLevels(t *testing.T) {
+func TestLevelsAndEggs(t *testing.T) {
 	t0 := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
-	p := &Pet{FedAt: t0, Love: 60, LovedAt: t0}
-	if h := p.Hunger(t0.Add(hungerHours / 2 * time.Hour)); h != 50 {
-		t.Errorf("hunger halfway: %v", h)
-	}
-	if h := p.Hunger(t0.Add(100 * time.Hour)); h != 100 {
-		t.Errorf("hunger caps at 100: %v", h)
-	}
-	if p.Feed(t0.Add(time.Minute)) {
-		t.Error("fed a full pet")
-	}
-	if !p.Feed(t0.Add(4*time.Hour)) || p.Hunger(t0.Add(4*time.Hour)) != 0 {
-		t.Error("feeding a hungry pet fills it")
-	}
-	if a := p.Affection(t0.Add(loveHours / 2 * time.Hour)); a != 10 {
-		t.Errorf("love after half a day: %v", a)
-	}
-	p.Pet(t0.Add(48 * time.Hour))
-	if a := p.Affection(t0.Add(48 * time.Hour)); a != petLove {
-		t.Errorf("petting a forgotten pet: %v", a)
-	}
 	for xp, want := range map[int]int{0: 1, 24: 1, 25: 2, 99: 2, 100: 3, 225: 4} {
 		if got := level(xp); got != want {
 			t.Errorf("level(%d) = %d, want %d", xp, got, want)
@@ -244,16 +224,8 @@ func TestProtocol(t *testing.T) {
 
 	h.now = h.now.Add(7 * time.Hour)
 	name, _ = dockOf(t, h.send(`{"jsonrpc":"2.0","id":8,"method":"panel/action","params":{"panel":"pet","action_id":"rename","values":{"name":"  Zezinho  "}}}`))
-	if m := h.s.mood(h.now); m != "hungry" || name != "Zezinho" {
+	if m := h.s.mood(h.now); m != "idle" || name != "Zezinho" {
 		t.Errorf("after 7 hours: %q %q", m, name)
-	}
-	h.send(`{"jsonrpc":"2.0","id":9,"method":"panel/action","params":{"panel":"pet","action_id":"feed","values":{}}}`)
-	if m := h.s.mood(h.now); m != "happy" {
-		t.Errorf("feeding: %q", m)
-	}
-	h.send(`{"jsonrpc":"2.0","id":12,"method":"panel/action","params":{"panel":"pet","action_id":"pet","values":{}}}`)
-	if !h.s.st.Pet.LovedAt.Equal(h.now) {
-		t.Error("clicking the stage does not pet the pet")
 	}
 
 	msgs = h.send(`{"jsonrpc":"2.0","id":10,"method":"panel/action","params":{"panel":"pet","action_id":"card","values":{}}}`)
@@ -424,18 +396,19 @@ func TestBubbleDoneFreesTheQueue(t *testing.T) {
 	id, _, _ := bubbleOf(h.action("hatch"))
 	h.bubbleDone(id)
 	h.now = h.now.Add(300 * time.Millisecond)
-	h.action("pet")
-	msgs := h.action("feed")
-	id, text, _ := bubbleOf(msgs)
-	if text != fallback["pet"][0] {
-		t.Fatalf("pet line first: %q", text)
+	h.s.say("level_up")
+	h.s.say("evolve")
+	h.s.tick()
+	id, text, _ := bubbleOf(h.send(`{"jsonrpc":"2.0","method":"event/file_saved","params":{}}`))
+	if text != fallback["level_up"][0] {
+		t.Fatalf("level_up line first: %q", text)
 	}
 	h.bubbleDone(id)
 	h.now = h.now.Add(300 * time.Millisecond)
 	h.s.tick()
 	_, text, _ = bubbleOf(h.send(`{"jsonrpc":"2.0","method":"event/file_saved","params":{}}`))
-	if text != fallback["feed"][0] && text != fallback["full"][0] {
-		t.Errorf("feed line next: %q", text)
+	if text != fallback["evolve"][0] {
+		t.Errorf("evolve line next: %q", text)
 	}
 }
 
@@ -444,7 +417,9 @@ func TestFocusDropsNormalLine(t *testing.T) {
 	id, _, _ := bubbleOf(h.action("hatch"))
 	h.bubbleDone(id)
 	h.now = h.now.Add(300 * time.Millisecond)
-	if _, _, ok := bubbleOf(h.action("pet")); !ok {
+	h.s.say("level_up")
+	h.s.tick()
+	if _, _, ok := bubbleOf(h.send(`{"jsonrpc":"2.0","method":"event/file_saved","params":{}}`)); !ok {
 		t.Fatal("pet speaks")
 	}
 	if _, _, ok := bubbleOf(h.send(`{"jsonrpc":"2.0","method":"event/session_focused","params":{"agent":"claude","session":"s2"}}`)); ok {
@@ -463,7 +438,7 @@ func TestMouthTalks(t *testing.T) {
 	h.s.lastEvent = h.now
 	h.s.st.Pet.Species, h.s.st.Pet.XP = "gotinha", xpFor(5) // gosma, a form whose mouth shows
 	h.s.talk.cur = nil
-	h.s.say("pet")
+	h.s.say("level_up")
 	h.s.render()
 	if !h.s.talk.talking(h.now) {
 		t.Fatal("the pet is not talking")
@@ -606,17 +581,11 @@ func TestWalkStaysOnStage(t *testing.T) {
 	s := newServer(&bytes.Buffer{}, func() time.Time { return now }, seeded())
 	s.ready = true
 	s.lastEvent = now
-	s.st.Pet = &Pet{Species: "gotinha", FedAt: now, Love: 100, LovedAt: now}
+	s.st.Pet = &Pet{Species: "gotinha"}
 	left, right := false, false
 	for i := range 20000 {
-		if i%500 == 0 {
-			// hungry on odd turns of 500 steps: a day without food, then fed again
-			if (i/500)%2 == 1 {
-				s.st.Pet.FedAt = now.Add(-24 * time.Hour)
-			} else {
-				s.st.Pet.Feed(now)
-			}
-		}
+		// busy on odd turns of 500 steps, idle on even ones
+		s.chat.busy = (i/500)%2 == 1
 		before, idle := s.walk.x, s.mood(now) == "idle"
 		s.tick()
 		if x := s.walk.x; x < 0 || x > stageW-W {
@@ -702,49 +671,25 @@ func hatched(t *testing.T, st *State, at time.Time) *Pet {
 	return st.Hatch(seeded(), at)
 }
 
-func TestUseSwapsAndFreezes(t *testing.T) {
+func TestUseSwaps(t *testing.T) {
 	t0 := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	st := newState()
 	a := *hatched(t, &st, t0)
 	hatched(t, &st, t0.Add(time.Hour))
 	b := st.Pet.Born
-	if st.Past[0].StoredAt != t0.Add(time.Hour) {
-		t.Fatalf("stored at %v", st.Past[0].StoredAt)
-	}
-	hunger, love := a.Hunger(t0.Add(time.Hour)), a.Affection(t0.Add(time.Hour))
 	st.Lines = map[string][]string{"x": {"y"}}
 	now := t0.Add(5 * 24 * time.Hour)
 	if !st.Use(a.Born.UnixNano(), now) {
 		t.Fatal("Use said false")
 	}
-	if st.Pet.Born != a.Born || !st.Pet.StoredAt.IsZero() {
+	if st.Pet.Born != a.Born {
 		t.Errorf("pet: %+v", st.Pet)
 	}
-	if math.Abs(st.Pet.Hunger(now)-hunger) > 0.01 || math.Abs(st.Pet.Affection(now)-love) > 0.01 {
-		t.Errorf("hunger %.2f love %.2f, want %.2f %.2f", st.Pet.Hunger(now), st.Pet.Affection(now), hunger, love)
-	}
-	if len(st.Past) != 1 || st.Past[0].Born != b || st.Past[0].StoredAt != now {
+	if len(st.Past) != 1 || st.Past[0].Born != b {
 		t.Errorf("past: %+v", st.Past)
 	}
 	if st.Lines != nil {
 		t.Error("lines kept")
-	}
-}
-
-func TestUseWithoutStoredAt(t *testing.T) {
-	t0 := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
-	old := Pet{Name: "A", Species: "gotinha", Born: t0, FedAt: t0, Love: 50, LovedAt: t0.Add(time.Hour)}
-	st := State{Pet: &Pet{Name: "B", Species: "bit", Born: t0.Add(time.Minute)}, Past: []Pet{old}}
-	now := t0.Add(72 * time.Hour)
-	if !st.Use(old.Born.UnixNano(), now) {
-		t.Fatal("Use said false")
-	}
-	at := t0.Add(time.Hour)
-	if got, want := st.Pet.Hunger(now), old.Hunger(at); math.Abs(got-want) > 0.01 {
-		t.Errorf("hunger %.2f, want %.2f", got, want)
-	}
-	if got, want := st.Pet.Affection(now), old.Affection(at); math.Abs(got-want) > 0.01 {
-		t.Errorf("love %.2f, want %.2f", got, want)
 	}
 }
 
@@ -776,11 +721,6 @@ func TestHatchKeepsEveryPet(t *testing.T) {
 	}
 	if len(st.Past) != 29 {
 		t.Fatalf("past: %d", len(st.Past))
-	}
-	for _, q := range st.Past {
-		if q.StoredAt.IsZero() {
-			t.Error("stored pet without StoredAt")
-		}
 	}
 }
 
@@ -919,5 +859,41 @@ func TestPRBubbleLeavesWithItsPR(t *testing.T) {
 	h.send(prsEvent())
 	if h.s.talk.cur != nil || len(h.s.talk.queue) > 0 {
 		t.Fatalf("a merged PR's bubble stays: %v %v", h.s.talk.cur, h.s.talk.queue)
+	}
+}
+
+func TestCareIsGone(t *testing.T) {
+	dir := t.TempDir()
+	body := `{"pet":{"name":"Bolota","species":"tatu","born":"2026-11-01T00:00:00Z","fed_at":"2026-11-01T00:00:00Z","love":0,"loved_at":"2026-11-01T00:00:00Z","stats":[5,5,5,5]},"eggs":1,"seen":{},"past":[{"name":"Velho","species":"tatu","born":"2026-10-01T00:00:00Z","fed_at":"2026-10-01T00:00:00Z","stored_at":"2026-10-02T00:00:00Z"}]}`
+	os.WriteFile(filepath.Join(dir, stateFile), []byte(body), 0o600)
+	h := start(t, dir)
+	if h.s.st.Pet == nil || h.s.st.Pet.Name != "Bolota" {
+		t.Fatal("pet lost")
+	}
+	h.now = h.now.Add(time.Minute)
+	if m := h.s.mood(h.now); m != "idle" {
+		t.Errorf("mood %q, want idle", m)
+	}
+	h.s.tick()
+	h.s.tick()
+	if len(h.s.st.Diary) != 0 || h.s.talk.cur != nil {
+		t.Errorf("care spoke: diary %v cur %v", h.s.st.Diary, h.s.talk.cur)
+	}
+	b, _ := json.Marshal([]any{h.s.menu(), h.s.cardTree(h.now)})
+	for _, bad := range []string{`"feed"`, `"id":"pet"`, `"Hunger"`, `"Love"`} {
+		if strings.Contains(string(b), bad) {
+			t.Errorf("menu or card still has %s", bad)
+		}
+	}
+	for _, k := range kinds {
+		if slices.Contains([]string{"pet", "feed", "full", "hungry", "lonely"}, k.Kind) {
+			t.Errorf("kind %s still there", k.Kind)
+		}
+	}
+	if find(h.action("pet"), "panel/open") == nil {
+		t.Error("clicking the stage does not open the card")
+	}
+	if !h.s.st.Use(h.s.st.Past[0].Born.UnixNano(), h.now) || h.s.st.Pet.Name != "Velho" {
+		t.Error("switching to a stored pet failed")
 	}
 }

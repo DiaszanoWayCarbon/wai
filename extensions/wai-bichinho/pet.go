@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -145,12 +144,7 @@ type Pet struct {
 	Shiny   bool      `json:"shiny"`
 	Born    time.Time `json:"born"`
 	XP      int       `json:"xp"`
-	FedAt   time.Time `json:"fed_at"`
-	Love    float64   `json:"love"`     // at LovedAt
-	LovedAt time.Time `json:"loved_at"` // it fades from there
 	Stats   [4]int    `json:"stats"`
-
-	StoredAt time.Time `json:"stored_at,omitempty"` // when it moved to Past; hunger and love freeze from then
 }
 
 // State is what pet.json keeps.
@@ -169,39 +163,12 @@ type State struct {
 }
 
 const (
-	hungerHours = 8  // full to starving
-	loveHours   = 24 // all love to none
-	petLove     = 20
 	turnsPerEgg = 25
 	maxEggs     = 3
 	xpPerTurn   = 10
 )
 
 func newState() State { return State{Eggs: 1, Seen: map[string]bool{}} }
-
-func clamp(v float64) float64 { return math.Max(0, math.Min(100, v)) }
-
-// Hunger is 0 (full) to 100 (starving).
-func (p *Pet) Hunger(now time.Time) float64 {
-	return clamp(now.Sub(p.FedAt).Hours() / hungerHours * 100)
-}
-
-func (p *Pet) Affection(now time.Time) float64 {
-	return clamp(p.Love - now.Sub(p.LovedAt).Hours()/loveHours*100)
-}
-
-func (p *Pet) Pet(now time.Time) {
-	p.Love, p.LovedAt = clamp(p.Affection(now)+petLove), now
-}
-
-// Feed says false when the pet was not hungry.
-func (p *Pet) Feed(now time.Time) bool {
-	if p.Hunger(now) < 10 {
-		return false
-	}
-	p.FedAt = now
-	return true
-}
 
 // level: 1, then n once xp reaches 25·(n-1)²: 25, 100, 225, 400…
 func level(xp int) int { return 1 + int(math.Sqrt(float64(xp)/25)) }
@@ -221,28 +188,16 @@ func rollRarity(rng *rand.Rand) Rarity {
 
 // store moves the current pet to the front of Past.
 func (st *State) store(now time.Time) {
-	stored := *st.Pet
-	stored.StoredAt = now
-	st.Past = append([]Pet{stored}, st.Past...)
+	st.Past = append([]Pet{*st.Pet}, st.Past...)
 }
 
-// Use swaps the past pet born at born (UnixNano) with the current one. Hunger and love froze while
-// it was stored, so its clocks move forward by the time it spent away. False: no such pet.
+// Use swaps the past pet born at born (UnixNano) with the current one. False: no such pet.
 func (st *State) Use(born int64, now time.Time) bool {
 	i := slices.IndexFunc(st.Past, func(q Pet) bool { return q.Born.UnixNano() == born })
 	if i < 0 {
 		return false
 	}
 	q := st.Past[i]
-	base := q.StoredAt
-	if base.IsZero() {
-		base = q.FedAt
-		if q.LovedAt.After(base) {
-			base = q.LovedAt
-		}
-	}
-	shift := now.Sub(base)
-	q.FedAt, q.LovedAt, q.StoredAt = q.FedAt.Add(shift), q.LovedAt.Add(shift), time.Time{}
 	st.Past = slices.Delete(st.Past, i, i+1)
 	if st.Pet != nil {
 		st.store(now)
@@ -264,7 +219,7 @@ func (st *State) Hatch(rng *rand.Rand, now time.Time) *Pet {
 	sp := pool[rng.IntN(len(pool))].Forms[0]
 	p := &Pet{
 		Name: names[rng.IntN(len(names))], Species: sp.ID, Shiny: rng.IntN(shinyOdds) == 0,
-		Born: now, FedAt: now, Love: 60, LovedAt: now,
+		Born: now,
 	}
 	floor := rarities[tier].floor
 	for i := range p.Stats {
@@ -325,7 +280,6 @@ func (p *Pet) Title() string {
 	return p.Name
 }
 
-func percent(v float64) string { return fmt.Sprintf("%d%%", int(math.Round(v))) }
 
 const stageW, stageH = 128, 31
 

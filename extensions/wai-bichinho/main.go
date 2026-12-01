@@ -1,6 +1,6 @@
 // wai-bichinho: a wai extension (line-delimited JSON-RPC 2.0 on stdio) that keeps a small pet in a
-// dock at the foot of the sidebar. It hatches from an egg at a rarity, grows on your agents' finished turns, gets
-// hungry and lonely with time, and reacts to the focused session.
+// dock at the foot of the sidebar. It hatches from an egg at a rarity, grows on your agents' finished turns and
+// reacts to the focused session.
 package main
 
 import (
@@ -72,8 +72,8 @@ type server struct {
 	genBusy   bool
 	genFailed time.Time
 
-	talk                   speech
-	hungry, lonely, asleep bool // last frame's values
+	talk   speech
+	asleep bool // last frame's value
 }
 
 func newServer(out io.Writer, now func() time.Time, rng *rand.Rand) *server {
@@ -197,12 +197,7 @@ func (s *server) mood(now time.Time) string {
 	if s.countPRs(func(r string) bool { return r == "approved" }) > 0 {
 		return "happy"
 	}
-	switch {
-	case p.Hunger(now) >= 60:
-		return "hungry"
-	case p.Affection(now) < 25:
-		return "sad"
-	case now.Sub(s.lastEvent) > sleepGap:
+	if now.Sub(s.lastEvent) > sleepGap {
 		return "sleeping"
 	}
 	return "idle"
@@ -271,9 +266,6 @@ func (s *server) gotPRs(list []struct{ URL, Reason string }) {
 
 func (s *server) menu() node {
 	var items []node
-	if p := s.st.Pet; p != nil {
-		items = append(items, node{"id": "pet", "label": "Pet " + p.Name}, node{"id": "feed", "label": "Feed"})
-	}
 	if len(s.st.Past) > 0 {
 		items = append(items, node{"id": "switch", "label": "Switch pet"})
 	}
@@ -302,8 +294,6 @@ func artMood(mood string) string {
 		return "happy"
 	case "alert", "error":
 		return "talk"
-	case "sad":
-		return "hungry"
 	case "sleeping":
 		return "sleep"
 	}
@@ -425,15 +415,9 @@ func (s *server) cardTree(now time.Time) node {
 		{"type": "row", "children": head},
 		text(born, true),
 		kv("Level", fmt.Sprintf("%d (%d/%d xp)", lv, p.XP, next),
-			"Hunger", percent(p.Hunger(now)),
-			"Love", percent(p.Affection(now)),
 			"Eggs", eggs),
 		{"type": "progress", "value": float64(p.XP-xpFor(lv)) / float64(next-xpFor(lv))},
-		{"type": "row", "children": []node{
-			{"type": "button", "id": "pet", "label": "Pet", "style": "primary"},
-			{"type": "button", "id": "feed", "label": "Feed"},
-			hatch,
-		}},
+		{"type": "row", "children": []node{hatch}},
 		{"type": "section", "id": "s-stats", "title": "Stats", "children": []node{kv(stats...)}},
 		{"type": "section", "id": "s-name", "title": "Name", "open": false, "children": []node{
 			{"type": "row", "children": []node{
@@ -467,19 +451,9 @@ func (s *server) render() {
 		s.talk.drop(func(l line) bool { return l.Kind == "needs_you" })
 	}
 	s.talk.expire(now)
-	hungry, lonely, asleep := false, false, now.Sub(s.lastEvent) > sleepGap
-	if p := s.st.Pet; p != nil {
-		hungry, lonely = p.Hunger(now) >= 60, p.Affection(now) < 25
-	}
-	wasHungry, wasLonely, wasAsleep := s.hungry, s.lonely, s.asleep
-	s.hungry, s.lonely, s.asleep = hungry, lonely, asleep
-	if hungry && !wasHungry {
-		s.say("hungry")
-	}
-	if lonely && !wasLonely {
-		s.say("lonely")
-		s.note("felt lonely")
-	}
+	asleep := now.Sub(s.lastEvent) > sleepGap
+	wasAsleep := s.asleep
+	s.asleep = asleep
 	if wasAsleep && !asleep {
 		s.say("wake")
 	}
@@ -515,27 +489,7 @@ func (s *server) act(action string, values map[string]any) {
 	now := s.now()
 	p := s.st.Pet
 	switch action {
-	case "pet":
-		if p != nil {
-			p.Pet(now)
-			s.react("happy")
-			s.say("pet")
-		}
-	case "feed":
-		if p != nil {
-			starving := p.Hunger(now) >= 90
-			if p.Feed(now) {
-				if starving {
-					s.note("was fed while starving")
-				}
-				s.react("happy")
-				s.say("feed")
-			} else {
-				s.react("idle")
-				s.say("full")
-			}
-		}
-	case "card", "switch":
+	case "card", "switch", "pet": // "pet": a click on the dock's stage
 		s.call("panel/open", node{"panel": cardPanel})
 	case "hatch":
 		if s.st.Eggs > 0 {
@@ -590,10 +544,6 @@ func (s *server) handle(m message) {
 		}
 		s.load()
 		s.lastEvent = s.now()
-		// A relaunch is not a turn: a pet already hungry or lonely says and notes nothing.
-		if p := s.st.Pet; p != nil {
-			s.hungry, s.lonely = p.Hunger(s.now()) >= 60, p.Affection(s.now()) < 25
-		}
 		s.ready = true
 		s.request("sessions/list", nil, pendingCall{})
 		s.render()
