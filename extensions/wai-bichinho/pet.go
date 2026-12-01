@@ -171,8 +171,10 @@ type State struct {
 	NextCommitment int                 `json:"next_commitment,omitempty"`
 	RoundDay       string              `json:"round_day,omitempty"` // the local day Rounds counts
 	Rounds         int                 `json:"rounds,omitempty"`
-	RoundAt        time.Time           `json:"round_at,omitempty"`   // the last round's start
-	RoundFrom      time.Time           `json:"round_from,omitempty"` // the last successful round's start: the next window starts here
+	RoundAt        time.Time           `json:"round_at,omitempty"`     // the last round's start
+	RoundFrom      time.Time           `json:"round_from,omitempty"`   // the last successful round's start: the next window starts here
+	SummaryDay     string              `json:"summary_day,omitempty"`  // the local day of the last summary bubble
+	TeamsWarned    string              `json:"teams_warned,omitempty"` // the local day the pet last said it can't see Teams
 }
 
 const (

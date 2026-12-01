@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 // rounder is a hatched pet whose rounds answer *out ("" fails) and keep their prompts.
 func rounder(t *testing.T) (*harness, *[]string, *string) {
 	h := petted(t)
+	h.s.talk.cur, h.s.talk.queue = nil, nil
 	prompts, out := &[]string{}, new(string)
 	h.s.round = func(ctx context.Context, system, prompt, schema string) ([]byte, error) {
 		if system != roundSystem || schema != roundSchema {
@@ -241,5 +243,158 @@ func TestGotRoundAddsAndAsks(t *testing.T) {
 	h.rounded()
 	if len(st.Commitments) != 14 {
 		t.Errorf("a round added %d, want 10", len(st.Commitments)-4)
+	}
+}
+
+// said is what the pet says about commitments and Teams, the bubble up first; it clears them.
+func said(h *harness) []line {
+	var out []line
+	for _, l := range append([]line{}, h.s.talk.queue...) {
+		out = append(out, l)
+	}
+	if c := h.s.talk.cur; c != nil {
+		out = append([]line{*c}, out...)
+	}
+	out = slices.DeleteFunc(out, func(l line) bool { return !strings.HasPrefix(l.Kind, "commit_") && l.Kind != "teams_off" })
+	h.s.talk.cur, h.s.talk.queue = nil, nil
+	return out
+}
+
+func texts(ls []line) []string {
+	var out []string
+	for _, l := range ls {
+		out = append(out, l.Text)
+	}
+	return out
+}
+
+func TestDueReminderOncePerDay(t *testing.T) {
+	h, _, out := rounder(t)
+	*out = dreamOut(`{"teams":true,"new":[{"what":"Mandar planilha","who":"Ana","due":"2026-11-15","link":"https://teams/1","said":"2026-11-14"}],"evidence":[]}`)
+	h.s.tick()
+	h.rounded()
+	got := said(h)
+	if len(got) != 2 || got[0].Kind != "commit_summary" {
+		t.Fatalf("said %q", texts(got))
+	}
+	if l := got[1]; l.Text != "Atrasado: Mandar planilha (Ana)." || l.URL != "https://teams/1" || !l.Sticky || l.Prio != 2 || l.Chatter {
+		t.Errorf("late %+v", l)
+	}
+	*out = dreamOut(`{"teams":true,"new":[{"what":"Revisar PR","who":"","due":"2026-11-16","link":"https://teams/2","said":"2026-11-16"}],"evidence":[]}`)
+	h.at(h.now.Add(2 * time.Hour))
+	h.s.tick()
+	h.rounded()
+	if got := texts(said(h)); !slices.Equal(got, []string{"Pra hoje: Revisar PR."}) {
+		t.Errorf("same day %q", got)
+	}
+	*out = dreamOut(noneFound)
+	h.at(time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC))
+	h.s.tick()
+	h.rounded()
+	if got := texts(said(h)); len(got) != 3 || got[1] != "Atrasado: Mandar planilha (Ana)." || got[2] != "Atrasado: Revisar PR." {
+		t.Errorf("next day %q", got)
+	}
+}
+
+func TestQuestionBubbleOpensTheEvidence(t *testing.T) {
+	h, _, out := rounder(t)
+	h.s.st.addCommitment("Mandar planilha", "Ana", "2026-11-16", "https://teams/1", "")
+	*out = dreamOut(noneFound)
+	h.s.tick()
+	h.rounded()
+	said(h) // the summary and "Pra hoje"
+	*out = dreamOut(`{"teams":true,"new":[],"evidence":[{"id":1,"text":"segue a planilha","link":"https://teams/10"}]}`)
+	h.at(h.now.Add(2 * time.Hour))
+	h.s.tick()
+	h.rounded()
+	got := said(h)
+	if len(got) != 1 || got[0].Kind != "commit_ask" || got[0].Text != "Parece feito: Mandar planilha (segue a planilha). É isso mesmo?" || got[0].URL != "https://teams/10" {
+		t.Errorf("question %+v", got)
+	}
+}
+
+func TestAtMostThreeBubblesARound(t *testing.T) {
+	h, _, out := rounder(t)
+	for i := range 5 {
+		h.s.st.addCommitment(fmt.Sprintf("Coisa %d", i), "", "2026-11-16", fmt.Sprintf("https://teams/%d", i), "")
+	}
+	*out = dreamOut(noneFound)
+	h.s.tick()
+	h.rounded()
+	if got := texts(said(h)); len(got) != 3 || got[1] != "Pra hoje: Coisa 0." || got[2] != "Pra hoje: Coisa 1." {
+		t.Fatalf("first round %q", got)
+	}
+	for _, c := range h.s.st.Commitments[2:] {
+		if c.Reminded != "" {
+			t.Errorf("#%d reminded without a bubble", c.ID)
+		}
+	}
+	h.at(h.now.Add(2 * time.Hour))
+	h.s.tick()
+	h.rounded()
+	if got := texts(said(h)); !slices.Equal(got, []string{"Pra hoje: Coisa 2.", "Pra hoje: Coisa 3.", "Pra hoje: Coisa 4."}) {
+		t.Errorf("second round %q", got)
+	}
+}
+
+func TestSummaryAfterFirstRoundOfTheDay(t *testing.T) {
+	h, _, out := rounder(t)
+	h.s.st.addCommitment("Mandar planilha", "Ana", "2026-11-15", "https://teams/1", "")
+	h.s.st.addCommitment("Revisar doc", "Bia", "", "https://teams/2", "")
+	h.s.states["claude\x00s1"] = "needs_you"
+	h.s.prs = map[string]string{"https://github.com/o/r/pull/1": "ci_failed", "https://github.com/o/r/pull/2": "approved"}
+	*out = dreamOut(noneFound)
+	h.s.tick()
+	h.rounded()
+	const want = "Resumo do dia — pendências: 2 (pra hoje ou atrasadas: 1) · sessões esperando você: 1 · PRs pra consertar: 1"
+	if got := said(h); len(got) == 0 || got[0].Text != want || got[0].URL != "" {
+		t.Fatalf("summary %q", texts(got))
+	}
+	h.at(h.now.Add(2 * time.Hour))
+	h.s.tick()
+	h.rounded()
+	if got := said(h); len(got) != 0 {
+		t.Errorf("second summary %q", texts(got))
+	}
+	*out = ""
+	next := time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC)
+	h.at(next)
+	h.s.tick()
+	h.rounded()
+	if got := said(h); len(got) != 0 {
+		t.Errorf("a failed round said %q", texts(got))
+	}
+	*out = dreamOut(noneFound)
+	h.at(next.Add(roundEvery))
+	h.s.tick()
+	h.rounded()
+	if got := said(h); len(got) == 0 || got[0].Kind != "commit_summary" {
+		t.Errorf("no summary after the failure %q", texts(got))
+	}
+}
+
+func TestTeamsOffOncePerDay(t *testing.T) {
+	h, _, out := rounder(t)
+	*out = dreamOut(`{"teams":false,"new":[],"evidence":[]}`)
+	h.s.tick()
+	h.rounded()
+	got := said(h)
+	if len(got) != 1 || got[0].Text != "Não consigo ver o Teams: conecte o Microsoft 365 no claude.ai." || !got[0].Sticky {
+		t.Fatalf("said %+v", got)
+	}
+	if !h.s.st.RoundFrom.IsZero() || !h.s.roundFailed.IsZero() {
+		t.Errorf("from %v failed %v", h.s.st.RoundFrom, h.s.roundFailed)
+	}
+	h.at(h.now.Add(2 * time.Hour))
+	h.s.tick()
+	h.rounded()
+	if got := said(h); len(got) != 0 || h.s.st.Rounds != 2 {
+		t.Errorf("same day %q rounds %d", texts(got), h.s.st.Rounds)
+	}
+	h.at(time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC))
+	h.s.tick()
+	h.rounded()
+	if got := said(h); len(got) != 1 || got[0].Kind != "teams_off" {
+		t.Errorf("next day %q", texts(got))
 	}
 }

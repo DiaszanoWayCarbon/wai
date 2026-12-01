@@ -75,7 +75,7 @@ func (st *State) giveEvidence(id int, text, link string) bool {
 	if c.State != "open" || slices.Contains(c.Refused, link) {
 		return false
 	}
-	c.State, c.Evidence = "asking", &Evidence{text, link}
+	c.State, c.Evidence, c.Reminded = "asking", &Evidence{text, link}, "" // the question is a new bubble, even on a day it was reminded
 	return true
 }
 

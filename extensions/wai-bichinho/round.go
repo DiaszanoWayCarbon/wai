@@ -171,6 +171,11 @@ func (s *server) gotRound(r roundResult, now time.Time) {
 		return
 	}
 	if !r.teams {
+		if today := now.Format("2006-01-02"); s.st.TeamsWarned != today {
+			s.st.TeamsWarned = today
+			s.talk.say(line{Kind: "teams_off", Text: "Não consigo ver o Teams: conecte o Microsoft 365 no claude.ai.", Prio: 2, Sticky: true}, now, s.asleep)
+			s.save()
+		}
 		return
 	}
 	added := 0
@@ -184,5 +189,57 @@ func (s *server) gotRound(r roundResult, now time.Time) {
 	}
 	s.st.RoundFrom = r.start
 	s.st.cleanCommitments(now)
+	s.remind(now)
 	s.save()
+}
+
+// remind says the day's summary once, then the asking ones and the ones due today or late, each
+// once a day, at most maxQueue bubbles a round; the rest wait for the next round.
+func (s *server) remind(now time.Time) {
+	today := now.Format("2006-01-02")
+	pending := s.st.pending()
+	var out []line
+	if s.st.SummaryDay != today {
+		s.st.SummaryDay = today
+		due, waiting := 0, 0
+		for _, c := range pending {
+			if c.Due != "" && c.Due <= today {
+				due++
+			}
+		}
+		for _, st := range s.states {
+			if st == "needs_you" {
+				waiting++
+			}
+		}
+		out = append(out, line{Kind: "commit_summary", Text: fmt.Sprintf("Resumo do dia — pendências: %d (pra hoje ou atrasadas: %d) · sessões esperando você: %d · PRs pra consertar: %d",
+			len(pending), due, waiting, s.countPRs(attention))})
+	}
+	for _, c := range pending {
+		if len(out) == maxQueue {
+			break
+		}
+		if c.Reminded == today {
+			continue
+		}
+		who := ""
+		if c.Who != "" {
+			who = " (" + c.Who + ")"
+		}
+		switch {
+		case c.State == "asking":
+			out = append(out, line{Kind: "commit_ask", Text: fmt.Sprintf("Parece feito: %s (%s). É isso mesmo?", c.What, c.Evidence.Text), URL: c.Evidence.Link})
+		case c.Due != "" && c.Due < today:
+			out = append(out, line{Kind: "commit_due", Text: "Atrasado: " + c.What + who + ".", URL: c.Link})
+		case c.Due == today:
+			out = append(out, line{Kind: "commit_due", Text: "Pra hoje: " + c.What + who + ".", URL: c.Link})
+		default:
+			continue
+		}
+		s.st.Commitments[s.st.commitmentAt(c.ID)].Reminded = today
+	}
+	for _, l := range out {
+		l.Text, l.Prio, l.Sticky = cut(l.Text, maxBubble), 2, true
+		s.talk.say(l, now, s.asleep)
+	}
 }
