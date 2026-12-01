@@ -280,7 +280,6 @@ func (p *Pet) Title() string {
 	return p.Name
 }
 
-
 const stageW, stageH = 128, 31
 
 // walk is the pet's place on the stage and where it is going.

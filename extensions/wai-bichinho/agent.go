@@ -38,15 +38,16 @@ type pools struct {
 	err   error
 }
 
-// traits: what a stat at 7 or more, and at 3 or less, adds to the persona.
-var traits = [4]struct{ high, low string }{
-	{"terse, on-task", "easily distracted, drifts into random thoughts"},
-	{"soothing, unbothered even by errors", "dramatic: small things are big events"},
-	{`mischievous: puns, jokes, playful denial ("Quebrou tudo. Não fui eu.")`, "orderly, likes things tidy"},
-	{"affectionate and warm", "grumpy and sarcastic, never mean"},
+// ends: what each stat's two ends mean, in statNames order; the model reads the values between.
+var ends = [4]struct{ what, high, low string }{
+	{"what you talk about and how long", "only work, short, only what is needed", "chats and drifts"},
+	{"your tone when things go wrong", "calm", "dramatic"},
+	{"how much you talk", "comments on everything, all the time", "speaks when something happens"},
+	{"how kind you are", "gentle", "grumpy, never offensive"},
 }
 
-func persona(p *Pet) string {
+// role is who the pet is: its creature and its four stats. It feeds both the pooled lines and the @ chat.
+func role(p *Pet) string {
 	sp := lineByID(p.Species)
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are %s, a %s, a %s creature of myth, the sea, tech or fantasy; let its nature show.", p.Name, formOf(p).Name, strings.ToLower(rarities[sp.Rarity].name))
@@ -59,30 +60,22 @@ func persona(p *Pet) string {
 	if p.Shiny {
 		b.WriteString(" You are a little vain about your shine.")
 	}
-	for i, st := range p.Stats {
-		switch {
-		case st >= 7:
-			fmt.Fprintf(&b, " Your %s is high: you are %s.", statNames[i], traits[i].high)
-		case st <= 3:
-			fmt.Fprintf(&b, " Your %s is low: you are %s.", statNames[i], traits[i].low)
-		}
+	b.WriteString(" You are the owner's assistant inside wai; talk like an assistant, never in baby talk.")
+	b.WriteString("\nYour temperament, from four stats rolled when you hatched (1 to 10; read the values between the ends yourself):")
+	for i, e := range ends {
+		fmt.Fprintf(&b, "\n- %s %d/10, %s. 10: %s. 1: %s.", statNames[i], p.Stats[i], e.what, e.high, e.low)
 	}
-	switch lv := level(p.XP); {
-	case lv <= 2:
-		b.WriteString(" You are very young: use baby talk, 1 to 3 words per line.")
-	case lv <= 5:
-		b.WriteString(" You are growing: use short simple sentences.")
-	default:
-		b.WriteString(" You are grown: use full short sentences that may recall your diary.")
-	}
-	b.WriteString("\n\nRules: write in Brazilian Portuguese. At most 60 characters per line. No emoji except ♥, and no quotes. Never mention being an AI and never give coding advice. Never mention the owner's email, account, name or any other personal data from your context; talk only about yourself. Keep it friendly.")
+	b.WriteString("\nYour temperament changes your tone and length, never what is true: you still report every problem and still answer right.")
 	return b.String()
+}
+
+func persona(p *Pet) string {
+	return role(p) + "\n\nRules: write in Brazilian Portuguese. Full short sentences, which may recall your diary. At most 60 characters per line. No emoji except ♥, and no quotes. Never mention being an AI and never give coding advice. Never mention the owner's email, account, name or any other personal data from your context; talk only about yourself."
 }
 
 func request(p *Pet, mood string, diary []Note) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Pet: %s, a %s, level %d. ", p.Name, formOf(p).Name, level(p.XP))
-	fmt.Fprintf(&b, "Stats (1-10): %s %d, %s %d, %s %d, %s %d. Mood now: %s.\n", statNames[0], p.Stats[0], statNames[1], p.Stats[1], statNames[2], p.Stats[2], statNames[3], p.Stats[3], mood)
+	fmt.Fprintf(&b, "Pet: %s, a %s, level %d. Mood now: %s.\n", p.Name, formOf(p).Name, level(p.XP), mood)
 	if len(diary) > 0 {
 		b.WriteString("\nYour diary, oldest first:\n")
 		for _, n := range diary {

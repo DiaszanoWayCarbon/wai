@@ -15,37 +15,32 @@ func petWith(stats [4]int, xp int) *Pet {
 	return &Pet{Name: "Bolota", Species: "gotinha", Born: t0, XP: xp, Stats: stats}
 }
 
-func TestPersonaFollowsStats(t *testing.T) {
-	p := persona(petWith([4]int{9, 2, 8, 5}, 0))
-	for _, want := range []string{"terse", "dramatic", "mischievous"} {
-		if !strings.Contains(p, want) {
-			t.Errorf("persona lacks %q:\n%s", want, p)
+func TestRoleCarriesEveryStatWithBothEnds(t *testing.T) {
+	r := role(petWith([4]int{1, 5, 10, 7}, 0))
+	for _, want := range []string{"Focus 1/10", "Calm 5/10", "Chaos 10/10", "Charm 7/10",
+		"only work", "drifts", "dramatic", "comments on everything", "speaks when something happens", "gentle", "grumpy", "never offensive",
+		"never what is true"} {
+		if !strings.Contains(r, want) {
+			t.Errorf("role misses %q:\n%s", want, r)
 		}
 	}
-	for _, no := range []string{"affectionate", "grumpy", "distracted", "soothing", "orderly"} {
-		if strings.Contains(p, no) {
-			t.Errorf("persona has %q:\n%s", no, p)
+	for _, xp := range []int{0, 10000} {
+		p := persona(petWith([4]int{5, 5, 5, 5}, xp))
+		if strings.Contains(p, "baby talk:") || strings.Contains(p, "1 to 3 words") {
+			t.Errorf("xp %d persona still has levels' talk: %s", xp, p)
 		}
-	}
-	for _, xp := range []int{0, 625} {
-		if !strings.Contains(persona(petWith([4]int{5, 5, 5, 5}, xp)), "Never mention the owner's email, account, name or any other personal data") {
+		if !strings.Contains(p, "Never mention the owner's email, account, name or any other personal data") {
 			t.Errorf("no privacy rule at xp %d", xp)
 		}
 	}
-	if !strings.Contains(p, "baby talk") || strings.Contains(p, "diary") {
-		t.Errorf("level 1:\n%s", p)
-	}
-	if p6 := persona(petWith([4]int{5, 5, 5, 5}, 625)); !strings.Contains(p6, "diary") || strings.Contains(p6, "baby talk") {
-		t.Errorf("level 6:\n%s", p6)
-	}
 	leg := petWith([4]int{5, 5, 5, 5}, 0)
 	leg.Species = "jormungandr"
-	if !strings.Contains(persona(leg), "legend") || strings.Contains(persona(leg), "shine") {
-		t.Errorf("legendary:\n%s", persona(leg))
+	if !strings.Contains(role(leg), "legend") || strings.Contains(role(leg), "shine") {
+		t.Errorf("legendary:\n%s", role(leg))
 	}
 	leg.Shiny = true
-	if !strings.Contains(persona(leg), "shine") {
-		t.Errorf("shiny:\n%s", persona(leg))
+	if !strings.Contains(role(leg), "shine") {
+		t.Errorf("shiny:\n%s", role(leg))
 	}
 }
 

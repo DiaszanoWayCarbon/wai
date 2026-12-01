@@ -301,3 +301,11 @@ func TestAnswerAfterALongTurn(t *testing.T) {
 		t.Errorf("an answer from before the turn: %q", text)
 	}
 }
+
+func TestBriefCarriesTheRole(t *testing.T) {
+	h := petted(t)
+	b := h.s.brief()
+	if !strings.Contains(b, role(h.s.st.Pet)) || !strings.HasSuffix(b, "The user's message:") {
+		t.Errorf("brief:\n%s", b)
+	}
+}
