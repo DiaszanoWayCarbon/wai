@@ -103,7 +103,8 @@ func schema() string {
 
 // parseLines reads the CLI's JSON: structured_output when present, else the result decoded as JSON.
 // Unknown kinds, empty lines and lines over maxLineLen are dropped.
-func parseLines(out []byte) (map[string][]string, error) {
+// structured is the answer in the CLI's JSON envelope: its structured output, or else its text.
+func structured(out []byte) ([]byte, error) {
 	var env struct {
 		IsError bool            `json:"is_error"`
 		Result  string          `json:"result"`
@@ -115,9 +116,16 @@ func parseLines(out []byte) (map[string][]string, error) {
 	if env.IsError {
 		return nil, errors.New("claude: " + env.Result)
 	}
-	raw := []byte(env.Result)
 	if len(env.Struct) > 0 && string(env.Struct) != "null" {
-		raw = env.Struct
+		return env.Struct, nil
+	}
+	return []byte(env.Result), nil
+}
+
+func parseLines(out []byte) (map[string][]string, error) {
+	raw, err := structured(out)
+	if err != nil {
+		return nil, err
 	}
 	var got map[string][]string
 	if err := json.Unmarshal(raw, &got); err != nil {
@@ -147,7 +155,7 @@ func findClaude() string {
 	return ""
 }
 
-func claudeRunner(bin, dir string) runner {
+func claudeRunner(bin, dir, model string) runner {
 	return func(ctx context.Context, system, prompt, schema string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, bin, "-p", "--safe-mode", "--model", model, "--effort", "low",
 			"--output-format", "json", "--json-schema", schema, "--system-prompt", system,

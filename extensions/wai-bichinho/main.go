@@ -72,12 +72,17 @@ type server struct {
 	genBusy   bool
 	genFailed time.Time
 
+	dream       runner // the digest's; nil until initialize finds claude
+	dreamt      chan dreamResult
+	dg          digest
+	dreamFailed time.Time
+
 	talk   speech
 	asleep bool // last frame's value
 }
 
 func newServer(out io.Writer, now func() time.Time, rng *rand.Rand) *server {
-	return &server{out: out, now: now, rng: rng, gen: make(chan pools, 1), st: newState(), walk: walk{x: (stageW - W) / 2, dir: 1, pause: 6}, states: map[string]string{}, pending: map[int]pendingCall{}, sent: map[string]string{}}
+	return &server{out: out, now: now, rng: rng, gen: make(chan pools, 1), dreamt: make(chan dreamResult, 1), st: newState(), walk: walk{x: (stageW - W) / 2, dir: 1, pause: 6}, states: map[string]string{}, pending: map[int]pendingCall{}, sent: map[string]string{}}
 }
 
 func (s *server) write(v any) {
@@ -460,6 +465,9 @@ func (s *server) render() {
 	if wasAsleep && !asleep {
 		s.say("wake")
 	}
+	if asleep && !wasAsleep {
+		s.fallAsleep(now)
+	}
 	s.talk.next(now)
 	s.syncMention()
 	for _, p := range []struct {
@@ -543,7 +551,8 @@ func (s *server) handle(m message) {
 			}
 		}
 		if s.claude != "" {
-			s.run = claudeRunner(s.claude, dir)
+			s.run = claudeRunner(s.claude, dir, model)
+			s.dream = claudeRunner(s.claude, dir, dreamModel)
 		}
 		s.load()
 		s.lastEvent = s.now()
@@ -722,6 +731,8 @@ func serve(s *server, in io.Reader, frames <-chan time.Time) {
 			s.tick()
 		case p := <-s.gen:
 			s.gotPools(p, s.now())
+		case d := <-s.dreamt:
+			s.gotDream(d, s.now())
 		case b := <-s.bridge:
 			s.bridged(b)
 		}

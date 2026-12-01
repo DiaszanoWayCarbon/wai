@@ -32,6 +32,8 @@ type pendingCall struct {
 	method, text string
 	retry        bool
 	reply        chan<- bridgeReply // a tool call of the pet's session; its answer goes only here
+	dream        bool               // the digest's; text is the session's title
+	key          string             // the digest's read: agent\x00session
 }
 
 func (c *chat) own(agent, session *string) bool {
@@ -158,6 +160,10 @@ func (s *server) chatTurnEnded(reason string) {
 
 // answered takes the reply to one of the pet's calls; an error is a reply too.
 func (s *server) answered(call pendingCall, m message) {
+	if call.dream {
+		s.dreamAnswered(call, m)
+		return
+	}
 	c := &s.chat
 	failed := m.Error != nil
 	switch call.method {

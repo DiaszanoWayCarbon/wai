@@ -163,6 +163,9 @@ type State struct {
 	Diary      []Note              `json:"diary,omitempty"`       // kept across pets
 	Memories   []Memory            `json:"memories,omitempty"`    // kept across pets
 	NextMemory int                 `json:"next_memory,omitempty"` // the last id given; ids are never reused
+	Cursors    map[string]int      `json:"cursors,omitempty"`     // agent\x00session → transcript total at the last digest
+	DreamDay   string              `json:"dream_day,omitempty"`   // the local day Dreams counts
+	Dreams     int                 `json:"dreams,omitempty"`
 }
 
 const (
