@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -266,4 +267,43 @@ func TestHatchRightAfterARunStartsOne(t *testing.T) {
 		t.Fatal("a hatch started no run")
 	}
 	<-s.gen
+}
+
+func TestOldPoolsAreDroppedOnLoad(t *testing.T) {
+	dir := t.TempDir()
+	body := `{"pet":{"name":"Bolota","species":"tatu","born":"2026-11-01T00:00:00Z","stats":[5,5,5,5]},"eggs":0,"seen":{},"lines":{"turn_done":["Nenê fez!"]},"lines_born":"2026-11-01T00:00:00Z","lines_level":1,"lines_at":"2026-11-16T11:59:00Z"}`
+	os.WriteFile(filepath.Join(dir, stateFile), []byte(body), 0o600)
+	h := start(t, dir)
+	if got := h.s.pick("turn_done"); got == "Nenê fez!" {
+		t.Error("old pool still picked")
+	}
+	calls := 0
+	h.s.run = func(ctx context.Context, system, prompt, schema string) ([]byte, error) {
+		calls++
+		return nil, errors.New("x")
+	}
+	h.s.maybeGenerate(h.now)
+	if h.s.genBusy {
+		<-h.s.gen
+	}
+	if calls != 1 {
+		t.Error("old pools did not ask for new ones")
+	}
+}
+
+func TestNewPoolsSurviveAReload(t *testing.T) {
+	dir := t.TempDir()
+	b, _ := json.Marshal(map[string]any{"structured_output": allKinds()})
+	h := start(t, dir)
+	h.s.st.Hatch(seeded(), h.now)
+	h.s.run = func(ctx context.Context, system, prompt, schema string) ([]byte, error) { return b, nil }
+	h.s.maybeGenerate(h.now)
+	h.s.gotPools(<-h.s.gen, h.now)
+	if h.s.st.LinesV != linesVersion {
+		t.Fatalf("LinesV = %d", h.s.st.LinesV)
+	}
+	again := start(t, dir)
+	if got := again.s.pick("turn_done"); got != "da IA turn_done" {
+		t.Errorf("pick after reload = %q", got)
+	}
 }

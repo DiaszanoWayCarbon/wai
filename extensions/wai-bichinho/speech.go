@@ -19,7 +19,6 @@ type line struct {
 const (
 	lineGap    = 250 * time.Millisecond
 	maxQueue   = 3
-	chatterGap = 15 * time.Minute
 	stuckAfter = 30 * time.Second
 	charTime   = 30 * time.Millisecond
 )
@@ -30,7 +29,13 @@ type speech struct {
 	queue   []line
 	nextAt  time.Time
 	chatted time.Time
+	gap     time.Duration // between chatter lines; 0 (no pet yet) means the quietest
 	seq     int
+}
+
+// chatterGap is how long the pet waits between chatter lines: 30 min at Chaos 1, 3 min at 10.
+func chatterGap(chaos int) time.Duration {
+	return time.Duration(30-3*(min(max(chaos, 1), 10)-1)) * time.Minute
 }
 
 func (sp *speech) show(l line, now time.Time) {
@@ -53,7 +58,11 @@ func (sp *speech) say(l line, now time.Time, asleep bool) {
 		}
 	}
 	if l.Chatter {
-		if asleep || now.Sub(sp.chatted) < chatterGap {
+		gap := sp.gap
+		if gap == 0 {
+			gap = chatterGap(1)
+		}
+		if asleep || now.Sub(sp.chatted) < gap {
 			return
 		}
 		sp.chatted = now

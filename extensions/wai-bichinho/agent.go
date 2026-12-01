@@ -25,7 +25,8 @@ const (
 	genBackoff    = 30 * time.Minute
 	genTimeout    = 90 * time.Second
 	maxLineLen    = 80
-	model         = "claude-opus-5-5" // ponytail: Haiku 5.5 ("claude-haiku-5-5") is the cheaper swap
+	model         = "claude-haiku-5-5"
+	linesVersion  = 2 // 2: the assistant persona; 1 (unset) pools are baby talk
 )
 
 // runner runs one Claude request and returns the CLI's stdout.
@@ -208,6 +209,6 @@ func (s *server) gotPools(p pools, now time.Time) {
 		}
 		return
 	}
-	s.st.Lines, s.st.LinesBorn, s.st.LinesLevel, s.st.LinesAt = p.lines, p.born, p.level, now
+	s.st.Lines, s.st.LinesBorn, s.st.LinesLevel, s.st.LinesAt, s.st.LinesV = p.lines, p.born, p.level, now, linesVersion
 	s.save()
 }

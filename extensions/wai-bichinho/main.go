@@ -145,6 +145,9 @@ func (s *server) load() {
 		}
 	}
 	st.Past, st.Seen = past, seen
+	if st.LinesV != linesVersion {
+		st.Lines, st.LinesAt = nil, time.Time{}
+	}
 	s.st = st
 }
 

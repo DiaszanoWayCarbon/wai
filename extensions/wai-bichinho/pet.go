@@ -159,7 +159,8 @@ type State struct {
 	LinesBorn  time.Time           `json:"lines_born,omitempty"`
 	LinesLevel int                 `json:"lines_level,omitempty"`
 	LinesAt    time.Time           `json:"lines_at,omitempty"`
-	Diary      []Note              `json:"diary,omitempty"` // kept across pets
+	LinesV     int                 `json:"lines_v,omitempty"` // linesVersion of the pools; older ones are dropped on load
+	Diary      []Note              `json:"diary,omitempty"`   // kept across pets
 }
 
 const (

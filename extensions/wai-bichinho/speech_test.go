@@ -95,7 +95,7 @@ func TestQueueCapDropsLowest(t *testing.T) {
 }
 
 func TestChatterLimitedAndQuietAsleep(t *testing.T) {
-	var sp speech
+	sp := speech{gap: 15 * time.Minute}
 	sp.say(chatter("a"), t0, false)
 	sp.say(chatter("b"), t0.Add(time.Minute), false)
 	if len(sp.queue) != 1 {
@@ -105,7 +105,7 @@ func TestChatterLimitedAndQuietAsleep(t *testing.T) {
 	if len(sp.queue) != 2 {
 		t.Fatalf("queue = %v", sp.queue)
 	}
-	var sl speech
+	sl := speech{gap: 15 * time.Minute}
 	sl.say(chatter("a"), t0, true)
 	sl.say(n("b", 2), t0, true)
 	if len(sl.queue) != 1 || sl.queue[0].Kind != "b" {
@@ -209,5 +209,13 @@ func TestSamePRDedupesAcrossTexts(t *testing.T) {
 	sp.say(line{Kind: "pr_fix", Text: "y", Prio: 2, Sticky: true, URL: url}, t0, false)
 	if len(sp.queue) != 0 {
 		t.Fatalf("queue = %v", sp.queue)
+	}
+}
+
+func TestChatterGapFollowsChaos(t *testing.T) {
+	for chaos, want := range map[int]time.Duration{1: 30 * time.Minute, 5: 18 * time.Minute, 10: 3 * time.Minute, 0: 30 * time.Minute, 11: 3 * time.Minute} {
+		if got := chatterGap(chaos); got != want {
+			t.Errorf("chatterGap(%d) = %v, want %v", chaos, got, want)
+		}
 	}
 }
