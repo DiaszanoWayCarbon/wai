@@ -77,12 +77,17 @@ type server struct {
 	dg          digest
 	dreamFailed time.Time
 
+	round       runner // the Teams round's; nil until initialize finds claude
+	rounds      chan roundResult
+	roundBusy   bool
+	roundFailed time.Time
+
 	talk   speech
 	asleep bool // last frame's value
 }
 
 func newServer(out io.Writer, now func() time.Time, rng *rand.Rand) *server {
-	return &server{out: out, now: now, rng: rng, gen: make(chan pools, 1), dreamt: make(chan dreamResult, 1), st: newState(), walk: walk{x: (stageW - W) / 2, dir: 1, pause: 6}, states: map[string]string{}, pending: map[int]pendingCall{}, sent: map[string]string{}}
+	return &server{out: out, now: now, rng: rng, gen: make(chan pools, 1), dreamt: make(chan dreamResult, 1), rounds: make(chan roundResult, 1), st: newState(), walk: walk{x: (stageW - W) / 2, dir: 1, pause: 6}, states: map[string]string{}, pending: map[int]pendingCall{}, sent: map[string]string{}}
 }
 
 func (s *server) write(v any) {
@@ -505,6 +510,7 @@ func (s *server) tick() {
 	s.moved = s.st.Pet != nil && s.mood(s.now()) == "idle" && s.walk.step(s.rng)
 	s.ticks++
 	s.maybeGenerate(s.now())
+	s.maybeRound(s.now())
 	s.retryShow()
 	if s.ticks%listEvery == 0 && len(s.states) > 0 {
 		s.request("sessions/list", nil, pendingCall{})
@@ -579,6 +585,7 @@ func (s *server) handle(m message) {
 		if s.claude != "" {
 			s.run = claudeRunner(s.claude, dir, model)
 			s.dream = claudeRunner(s.claude, dir, dreamModel)
+			s.round = roundRunner(s.claude, dir)
 		}
 		s.load()
 		s.lastEvent = s.now()
@@ -759,6 +766,8 @@ func serve(s *server, in io.Reader, frames <-chan time.Time) {
 			s.gotPools(p, s.now())
 		case d := <-s.dreamt:
 			s.gotDream(d, s.now())
+		case r := <-s.rounds:
+			s.gotRound(r, s.now())
 		case b := <-s.bridge:
 			s.bridged(b)
 		}

@@ -169,6 +169,10 @@ type State struct {
 	Chats          []string            `json:"chats,omitempty"`       // the pet's own chat sessions, agent\x00session, the last maxChats
 	Commitments    []Commitment        `json:"commitments,omitempty"` // kept across pets
 	NextCommitment int                 `json:"next_commitment,omitempty"`
+	RoundDay       string              `json:"round_day,omitempty"` // the local day Rounds counts
+	Rounds         int                 `json:"rounds,omitempty"`
+	RoundAt        time.Time           `json:"round_at,omitempty"`   // the last round's start
+	RoundFrom      time.Time           `json:"round_from,omitempty"` // the last successful round's start: the next window starts here
 }
 
 const (
