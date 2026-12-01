@@ -175,6 +175,9 @@ type State struct {
 	RoundFrom      time.Time           `json:"round_from,omitempty"`   // the last successful round's start: the next window starts here
 	SummaryDay     string              `json:"summary_day,omitempty"`  // the local day of the last summary bubble
 	TeamsWarned    string              `json:"teams_warned,omitempty"` // the local day the pet last said it can't see Teams
+	Fixes          []Fix               `json:"fixes,omitempty"`        // kept across pets, the last of each PR, newest last
+	FixDay         string              `json:"fix_day,omitempty"`      // the local day FixesToday counts
+	FixesToday     int                 `json:"fixes_today,omitempty"`
 }
 
 const (

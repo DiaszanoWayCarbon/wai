@@ -35,6 +35,7 @@ type pendingCall struct {
 	reply        chan<- bridgeReply // a tool call of the pet's session; its answer goes only here
 	dream        bool               // the digest's; text is the session's title
 	key          string             // the digest's read: agent\x00session
+	fix          string             // the PR whose fix the call is about
 }
 
 func (c *chat) own(agent, session *string) bool {
@@ -110,8 +111,8 @@ Answer in Brazilian Portuguese.
 Start every answer with one sentence of at most 140 characters that stands on its own; add detail only after a blank line, and only when needed.
 The user's open pull requests:
 %s
-You have wai tools (MCP server "bichinho"): list_sessions, read_session, open_session, prompt_session, show_session, cancel_session, my_prs, recall, remember, forget, list_memories, list_commitments and resolve_commitment.
-For long work, such as fixing a pull request, open a new session with open_session instead of doing it here, so you stay free to answer.
+You have wai tools (MCP server "bichinho"): list_sessions, read_session, open_session, prompt_session, show_session, cancel_session, my_prs, recall, remember, forget, list_memories, list_commitments, resolve_commitment and fix_pr.
+To fix one of the user's pull requests, call fix_pr(url), only when the user asked you to fix that pull request; it opens its own session and reports in a bubble. For other long work, open a new session with open_session instead of doing it here, so you stay free to answer.
 You cannot answer another session's permission requests or questions: tell the user it needs them.
 What you remember about how the user works, kept until they say otherwise:
 %s
@@ -164,6 +165,10 @@ func (s *server) chatTurnEnded(reason string) {
 func (s *server) answered(call pendingCall, m message) {
 	if call.dream {
 		s.dreamAnswered(call, m)
+		return
+	}
+	if call.fix != "" {
+		s.fixAnswered(call, m)
 		return
 	}
 	c := &s.chat

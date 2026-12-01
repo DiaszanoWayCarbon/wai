@@ -54,17 +54,18 @@ type server struct {
 		mood  string
 		until time.Time
 	}
-	frame   int
-	walk    walk
-	moved   bool // the pet walked on the last frame
-	ticks   int
-	reqID   int
-	pending map[int]pendingCall
-	chat    chat
-	mention *string           // the name last sent to mentions/set; nil until the first
-	sent    map[string]string // the last tree sent per panel
-	prs     map[string]string // my open PRs, URL → reason, from wai-waycarbon; nil until its first event
-	bridge  chan bridgeCall   // tool calls from `wai-bichinho mcp`; nil in tests
+	frame    int
+	walk     walk
+	moved    bool // the pet walked on the last frame
+	ticks    int
+	reqID    int
+	pending  map[int]pendingCall
+	fixSince int // the id of the running fix's sessions/open: a list asked before it cannot know the session
+	chat     chat
+	mention  *string           // the name last sent to mentions/set; nil until the first
+	sent     map[string]string // the last tree sent per panel
+	prs      map[string]string // my open PRs, URL → reason, from wai-waycarbon; nil until its first event
+	bridge   chan bridgeCall   // tool calls from `wai-bichinho mcp`; nil in tests
 
 	claude    string // the CLI's path; "" without one
 	run       runner // nil until initialize finds claude

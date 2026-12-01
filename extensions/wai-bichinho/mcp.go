@@ -53,6 +53,8 @@ var tools = []node{
 		"inputSchema": object(node{})},
 	{"name": "resolve_commitment", "description": "Close or reopen a commitment, only on the user's word: done when they did it or confirm the evidence, not_yet when the evidence is wrong (it stays open), drop when it is not a commitment or no longer needed.",
 		"inputSchema": object(node{"id": integer, "answer": node{"type": "string", "enum": []string{"done", "not_yet", "drop"}}}, "id", "answer")},
+	{"name": "fix_pr", "description": "Fix one of the user's pull requests that needs attention, in a new background session; call it only when the user asked you to fix that pull request.",
+		"inputSchema": object(node{"url": str}, "url")},
 }
 
 // runMCP answers MCP requests from in, one at a time, until in ends.

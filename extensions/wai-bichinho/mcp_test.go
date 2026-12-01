@@ -54,7 +54,7 @@ func TestMCPHandshake(t *testing.T) {
 		}
 		names = append(names, tool["name"].(string))
 	}
-	want := []string{"list_sessions", "read_session", "open_session", "prompt_session", "show_session", "cancel_session", "my_prs", "recall", "remember", "forget", "list_memories", "list_commitments", "resolve_commitment"}
+	want := []string{"list_sessions", "read_session", "open_session", "prompt_session", "show_session", "cancel_session", "my_prs", "recall", "remember", "forget", "list_memories", "list_commitments", "resolve_commitment", "fix_pr"}
 	if !reflect.DeepEqual(names, want) {
 		t.Errorf("tools %v", names)
 	}

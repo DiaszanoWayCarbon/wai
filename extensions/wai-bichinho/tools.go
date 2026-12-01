@@ -46,6 +46,10 @@ func (s *server) bridged(b bridgeCall) {
 		b.reply <- r
 		return
 	}
+	if r, ok := s.fixTool(b.Tool, b.Args); ok {
+		b.reply <- r
+		return
+	}
 	method, ok := hostMethod[b.Tool]
 	if !ok {
 		refuse("unknown tool " + b.Tool)
