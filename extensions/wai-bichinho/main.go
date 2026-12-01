@@ -434,6 +434,33 @@ func (s *server) cardTree(now time.Time) node {
 		memKids = []node{{"type": "table", "columns": []node{{"title": "Memory"}, {"title": "Used", "width": 48},
 			{"title": "", "width": 64}, {"title": "", "width": 64}}, "rows": rows}}
 	}
+	todo := s.st.pending()
+	todoKids := []node{text("Nothing pending. It looks in your Teams while you work.", true)}
+	if len(todo) > 0 {
+		today := now.Format("2006-01-02")
+		var rows []node
+		for _, c := range todo {
+			id := strconv.Itoa(c.ID)
+			due := "—"
+			if c.Due < today && c.Due != "" {
+				due = "late"
+			} else if c.Due == today {
+				due = "today"
+			} else if d, err := time.Parse("2006-01-02", c.Due); err == nil {
+				due = d.Format("Jan 2")
+			}
+			what, yes, no := c.What, node{"type": "button", "id": "todo-done-" + id, "label": "Done"},
+				node{"type": "button", "id": "todo-drop-" + id, "label": "Not it",
+					"confirm": node{"title": "Drop this?", "text": c.What, "confirm_label": "Drop"}}
+			if c.State == "asking" {
+				what += " — looks done: " + c.Evidence.Text
+				yes["label"], no = "Yes, done", node{"type": "button", "id": "todo-not_yet-" + id, "label": "Not yet"}
+			}
+			rows = append(rows, node{"cells": []any{what, c.Who, due, yes, no}})
+		}
+		todoKids = []node{{"type": "table", "columns": []node{{"title": "Pending"}, {"title": "Who", "width": 90},
+			{"title": "Due", "width": 56}, {"title": "", "width": 80}, {"title": "", "width": 64}}, "rows": rows}}
+	}
 	born := fmt.Sprintf("%s · born %s", form.Name, p.Born.Local().Format("Jan 2"))
 	if nf, ok := nextForm(p); ok {
 		born += fmt.Sprintf(" · evolves at Lv %d", nf.Level)
@@ -446,6 +473,7 @@ func (s *server) cardTree(now time.Time) node {
 			"Eggs", eggs),
 		{"type": "progress", "value": float64(p.XP-xpFor(lv)) / float64(next-xpFor(lv))},
 		{"type": "row", "children": []node{hatch}},
+		{"type": "section", "id": "s-todo", "title": "Pending", "badge": strconv.Itoa(len(todo)), "children": todoKids},
 		{"type": "section", "id": "s-stats", "title": "Stats", "children": []node{kv(stats...)}},
 		{"type": "section", "id": "s-mem", "title": "Memories", "open": false, "badge": strconv.Itoa(len(mems)), "children": memKids},
 		{"type": "section", "id": "s-name", "title": "Name", "open": false, "children": []node{
@@ -549,6 +577,12 @@ func (s *server) act(action string, values map[string]any) {
 		} else if id, ok := strings.CutPrefix(action, "mem-del-"); ok {
 			if n, err := strconv.Atoi(id); err == nil {
 				s.st.forget(n)
+			}
+		} else if rest, ok := strings.CutPrefix(action, "todo-"); ok {
+			if i := strings.LastIndex(rest, "-"); i > 0 {
+				if n, err := strconv.Atoi(rest[i+1:]); err == nil {
+					s.resolveCommitment(n, rest[:i])
+				}
 			}
 		} else if id, ok := strings.CutPrefix(action, "use-"); ok {
 			if born, err := strconv.ParseInt(id, 10, 64); err == nil && s.st.Use(born, now) {
