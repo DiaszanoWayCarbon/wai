@@ -94,16 +94,26 @@ func (s *server) brief() string {
 		sort.Strings(urls)
 		prs = cmp.Or(strings.Join(urls, "\n"), "none")
 	}
+	var kept []string
+	for _, m := range s.st.sortedMemories() {
+		if m.Pinned {
+			kept = append(kept, "- "+m.Text)
+		}
+	}
+	pinned := cmp.Or(strings.Join(kept, "\n"), "none yet")
 	return role(p) + fmt.Sprintf(`
 You are at level %d and feeling %s: the user's pet and assistant inside wai, an editor for AI agent sessions.
 Answer in Brazilian Portuguese.
 Start every answer with one sentence of at most 140 characters that stands on its own; add detail only after a blank line, and only when needed.
 The user's open pull requests:
 %s
-You have wai tools (MCP server "bichinho"): list_sessions, read_session, open_session, prompt_session, show_session, cancel_session and my_prs.
+You have wai tools (MCP server "bichinho"): list_sessions, read_session, open_session, prompt_session, show_session, cancel_session, my_prs, recall, remember, forget and list_memories.
 For long work, such as fixing a pull request, open a new session with open_session instead of doing it here, so you stay free to answer.
 You cannot answer another session's permission requests or questions: tell the user it needs them.
-The user's message:`, level(p.XP), s.mood(s.now()), prs)
+What you remember about how the user works, kept until they say otherwise:
+%s
+Memory tools: recall(query) before answering anything about how the user works or what they like; remember(text, pinned) when they ask you to remember something ("lembra que…"; pinned for "lembra pra sempre…"); forget(id) only when they ask you to forget something; list_memories when they ask what you know about them. Never remember secrets, tokens, passwords or email addresses.
+The user's message:`, level(p.XP), s.mood(s.now()), prs, pinned)
 }
 
 func (s *server) chatMessage(text string) {

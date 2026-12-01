@@ -41,6 +41,14 @@ var tools = []node{
 		"inputSchema": object(target, "agent", "session")},
 	{"name": "my_prs", "description": "The user's open pull requests that need them (URL and reason), from the wai-waycarbon extension.",
 		"inputSchema": object(node{})},
+	{"name": "recall", "description": "Look up what you know about how the user works; call it before answering anything about their habits or preferences.",
+		"inputSchema": object(node{"query": str}, "query")},
+	{"name": "remember", "description": "Remember something the user asked you to, as one short sentence in Brazilian Portuguese about them; pinned keeps it until they ask you to forget it.",
+		"inputSchema": object(node{"text": str, "pinned": boolean}, "text")},
+	{"name": "forget", "description": "Forget a memory by id; only when the user asks.",
+		"inputSchema": object(node{"id": integer}, "id")},
+	{"name": "list_memories", "description": "Everything you remember about the user, for when they ask what you know.",
+		"inputSchema": object(node{})},
 }
 
 // runMCP answers MCP requests from in, one at a time, until in ends.
