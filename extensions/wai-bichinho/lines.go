@@ -68,6 +68,9 @@ func (s *server) sayURL(kind, url string) {
 				s.talk.gap = chatterGap(p.Stats[2])
 			}
 			if text := s.pick(kind); text != "" {
+				if kind == "pr_fix" && s.st.Pet != nil {
+					text = withOffer(text, mentionName(s.st.Pet))
+				}
 				s.talk.say(line{Kind: kind, Text: text, Prio: k.Prio, Sticky: k.Sticky, Chatter: k.Chatter, URL: url}, s.now(), s.asleep)
 			}
 			return

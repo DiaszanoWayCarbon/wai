@@ -9,7 +9,7 @@ import (
 	"io"
 )
 
-const petVersion = "0.11.0"
+const petVersion = "0.12.0"
 
 func object(props node, required ...string) node {
 	s := node{"type": "object", "properties": props}

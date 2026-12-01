@@ -307,7 +307,7 @@ func TestFirstPRsToFixSpeak(t *testing.T) {
 	h.now = h.now.Add(time.Minute)
 	pr := `{"jsonrpc":"2.0","method":"event/ext","params":{"source":"wai-waycarbon","name":"prs.mine","data":{"prs":[{"url":"https://github.com/o/r/pull/1","reason":"ci_failed"}]}}}`
 	id, text, _ := bubbleOf(h.send(pr))
-	if text != fallback["pr_fix"][0] {
+	if text != withOffer(fallback["pr_fix"][0], mentionName(h.s.st.Pet)) {
 		t.Fatalf("a PR to fix at launch is said: %q", text)
 	}
 	if m := h.s.mood(h.now); m != "alert" || h.now.Before(h.s.flash.until) {
@@ -817,7 +817,7 @@ func TestPRBubbleOpensItsPR(t *testing.T) {
 	h := withHatched(t)
 	msgs := h.send(prsEvent("waiting", "ci_failed"))
 	id, text, _ := bubbleOf(msgs)
-	if text != fallback["pr_fix"][0] || !sticky(msgs) || urlOf(msgs) != pull(2) {
+	if text != withOffer(fallback["pr_fix"][0], mentionName(h.s.st.Pet)) || !sticky(msgs) || urlOf(msgs) != pull(2) {
 		t.Fatalf("the PR to fix, sticky: %q %v %q", text, sticky(msgs), urlOf(msgs))
 	}
 	h.bubbleDone(id)
@@ -836,7 +836,7 @@ func TestUrgentStepsInFrontOfStickyPR(t *testing.T) {
 		t.Fatalf("needs_you waits behind a PR: %q", text)
 	}
 	msgs = h.send(`{"jsonrpc":"2.0","method":"event/session_state","params":{"agent":"claude","session":"s2","state":"idle"}}`)
-	if _, text, _ := bubbleOf(msgs); text != fallback["pr_fix"][0] || urlOf(msgs) != pull(1) {
+	if _, text, _ := bubbleOf(msgs); text != withOffer(fallback["pr_fix"][0], mentionName(h.s.st.Pet)) || urlOf(msgs) != pull(1) {
 		t.Fatalf("the PR comes back: %q %q", text, urlOf(msgs))
 	}
 }

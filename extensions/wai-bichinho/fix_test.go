@@ -1,12 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -461,5 +463,98 @@ func TestDigestSkipsFixSessions(t *testing.T) {
 		if strings.HasSuffix(k, "\x00f0") || strings.HasSuffix(k, "\x00f1") {
 			t.Errorf("cursor %q", k)
 		}
+	}
+}
+
+func TestPrFixOffers(t *testing.T) {
+	h := withHatched(t)
+	offer := " Quer que eu corrija? Me chame no cartão ou com @" + mentionName(h.s.st.Pet) + "."
+	h.send(prsEvent("approved"))
+	h.send(prsEvent("ci_failed"))
+	if l := spoken(h, "pr_fix"); len(l) != 1 || l[0].Text != fallback["pr_fix"][0]+offer {
+		t.Fatalf("offer %+v", l)
+	}
+	h.s.st.Lines = map[string][]string{"pr_fix": {strings.Repeat("é", 140)}}
+	h.send(prsEvent("approved", "conflict"))
+	l := spoken(h, "pr_fix")
+	if len(l) != 1 || l[0].URL != pull(2) {
+		t.Fatalf("lines %+v", l)
+	}
+	if text := l[0].Text; utf8.RuneCountInString(text) != maxBubble || !strings.HasSuffix(text, "é…"+offer) {
+		t.Errorf("long line %d runes: %q", utf8.RuneCountInString(text), text)
+	}
+}
+
+func TestCardFixes(t *testing.T) {
+	h := petted(t)
+	empty := section(t, h, "s-fix")
+	if empty["title"] != "Fixes" || empty["badge"] != "0" {
+		t.Errorf("empty %v", empty)
+	}
+	if k := empty["children"].([]any)[0].(map[string]any); k["text"] != "No PR needs a fix." || k["muted"] != true {
+		t.Errorf("empty text %v", k)
+	}
+	b, _ := json.Marshal(h.s.cardTree(h.now))
+	var tree map[string]any
+	json.Unmarshal(b, &tree)
+	var ids []any
+	for _, k := range tree["children"].([]any) {
+		ids = append(ids, k.(map[string]any)["id"])
+	}
+	if i := slices.Index(ids, any("s-fix")); i < 1 || ids[i-1] != "s-todo" {
+		t.Errorf("sections %v", ids)
+	}
+	const pr5, pr9 = "https://github.com/o/api/pull/5", "https://github.com/o/old/pull/9"
+	h.s.prs = map[string]string{pr812: "ci_failed", pr430: "conflict", pr77: "approved", pr5: "changes_requested"}
+	h.s.st.Fixes = []Fix{
+		{URL: pr77, Agent: "claude", Session: "f7", State: "fixed", Report: "Ajustei o teste.", Started: h.now.Add(-3 * time.Hour)},
+		{URL: pr430, Agent: "claude", Session: "f0", State: "failed", Report: "Não consegui mesclar.", Started: h.now.Add(-2 * time.Hour)},
+		{URL: pr9, State: "cancelled", Started: h.now.Add(-time.Hour)},
+		{URL: pr812, Agent: "claude", Session: "f1", State: "running", Started: h.now},
+	}
+	sec := section(t, h, "s-fix")
+	if sec["badge"] != "3" {
+		t.Errorf("badge %v", sec["badge"])
+	}
+	table := sec["children"].([]any)[0].(map[string]any)
+	if b, _ := json.Marshal(table["columns"]); string(b) != `[{"title":"Pull request","width":120},{"title":"Status"},{"title":"","width":64},{"title":"","width":96}]` {
+		t.Errorf("columns %s", b)
+	}
+	start := func(url, name string) string {
+		return `{"confirm":{"confirm_label":"Fix","text":"A background session fixes ` + name + ` and pushes to its branch. It never merges or deploys.","title":"Fix this PR?"},"id":"fix-start-` + url + `","label":"Fix","type":"button"}`
+	}
+	show := func(url string) string { return `{"id":"fix-show-` + url + `","label":"Open session","type":"button"}` }
+	want := []string{
+		`["inventories#812","fixing…",{"id":"fix-cancel-` + pr812 + `","label":"Cancel","type":"button"},` + show(pr812) + `]`,
+		`["api#5","changes requested",` + start(pr5, "api#5") + `,""]`,
+		`["wai#430","conflict · couldn't fix: Não consegui mesclar.",` + start(pr430, "wai#430") + `,` + show(pr430) + `]`,
+		`["old#9","cancelled","",""]`,
+		`["front#77","fixed: Ajustei o teste.","",` + show(pr77) + `]`,
+	}
+	rows := table["rows"].([]any)
+	if len(rows) != len(want) {
+		t.Fatalf("rows %v", rows)
+	}
+	for i, r := range rows {
+		if b, _ := json.Marshal(r.(map[string]any)["cells"]); string(b) != want[i] {
+			t.Errorf("row %d\n got %s\nwant %s", i, b, want[i])
+		}
+	}
+
+	h.action("fix-start-" + pr5)
+	if l := spoken(h, "fix_refused"); len(l) != 1 || l[0].Text != "já estou corrigindo o PR inventories#812" || l[0].Prio != 2 || l[0].Sticky {
+		t.Errorf("refused %+v", l)
+	}
+	showMsg := find(h.action("fix-show-"+pr430), "sessions/show")
+	if p := paramsOf(showMsg); showMsg == nil || p["agent"] != "claude" || p["session"] != "f0" || h.s.pending[int(showMsg["id"].(float64))].fix != pr430 {
+		t.Fatalf("show %v", showMsg)
+	}
+	h.fail(showMsg)
+	if !h.s.chat.showAt.IsZero() {
+		t.Error("the fix's show retries as the chat's")
+	}
+	h.action("fix-cancel-" + pr812)
+	if find(h.action("fix-start-"+pr5), "sessions/open") == nil || h.s.st.fixing().URL != pr5 {
+		t.Errorf("start %+v", h.s.st.fixing())
 	}
 }

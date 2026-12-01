@@ -475,6 +475,7 @@ func (s *server) cardTree(now time.Time) node {
 		{"type": "progress", "value": float64(p.XP-xpFor(lv)) / float64(next-xpFor(lv))},
 		{"type": "row", "children": []node{hatch}},
 		{"type": "section", "id": "s-todo", "title": "Pending", "badge": strconv.Itoa(len(todo)), "children": todoKids},
+		s.fixSection(),
 		{"type": "section", "id": "s-stats", "title": "Stats", "children": []node{kv(stats...)}},
 		{"type": "section", "id": "s-mem", "title": "Memories", "open": false, "badge": strconv.Itoa(len(mems)), "children": memKids},
 		{"type": "section", "id": "s-name", "title": "Name", "open": false, "children": []node{
@@ -587,6 +588,14 @@ func (s *server) act(action string, values map[string]any) {
 			}
 		} else if url, ok := strings.CutPrefix(action, "fix-cancel-"); ok {
 			s.cancelFix(url)
+		} else if url, ok := strings.CutPrefix(action, "fix-start-"); ok {
+			if err := s.startFix(url); err != nil {
+				s.talk.say(line{Kind: "fix_refused", Text: err.Error(), Prio: 2}, now, s.asleep)
+			}
+		} else if url, ok := strings.CutPrefix(action, "fix-show-"); ok {
+			if f := s.st.fixOf(url); f != nil && f.Session != "" {
+				s.request("sessions/show", node{"agent": f.Agent, "session": f.Session}, pendingCall{fix: url})
+			}
 		} else if id, ok := strings.CutPrefix(action, "use-"); ok {
 			if born, err := strconv.ParseInt(id, 10, 64); err == nil && s.st.Use(born, now) {
 				s.note("switched to " + s.st.Pet.Name)

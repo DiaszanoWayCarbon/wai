@@ -233,7 +233,7 @@ func TestCardPending(t *testing.T) {
 	for _, k := range tree["children"].([]any) {
 		ids = append(ids, k.(map[string]any)["id"])
 	}
-	if i := slices.Index(ids, any("s-todo")); i < 0 || i+1 >= len(ids) || ids[i+1] != "s-stats" {
+	if i := slices.Index(ids, any("s-todo")); i < 0 || i+1 >= len(ids) || ids[i+1] != "s-fix" {
 		t.Errorf("sections %v", ids)
 	}
 	st := &h.s.st
