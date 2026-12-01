@@ -78,33 +78,33 @@ sha256 = "aecd5ab4762464d4d8dc2aaab524fbc803e4ff02ac4fd7f9766614b53005ba7e"
 [[extensions]]
 id = "wai-bichinho"
 name = "Bichinho"
-version = "0.8.0"
+version = "0.9.0"
 description = "A small pet that walks in a dock at the foot of the sidebar, grows with your agents' finished turns, evolves, talks in a personality Claude writes from its stats, and answers @<name> in a background session, acting in wai through tools of its own"
 repository = "https://github.com/Guilbritto/wai"
 
 [extensions.packages.darwin-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-bichinho-v0.8.0/wai-bichinho-0.8.0-darwin-arm64.tar.gz"
-sha256 = "f5c370e4e67cef43202401c5ee2544f7503fe11122144714477d923759095433"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-bichinho-v0.9.0/wai-bichinho-0.9.0-darwin-arm64.tar.gz"
+sha256 = "dfbd9aadb750be4bf760c8e0178dade4f56b5db620598dc74da6b742d435dd49"
 
 [extensions.packages.darwin-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-bichinho-v0.8.0/wai-bichinho-0.8.0-darwin-x64.tar.gz"
-sha256 = "f86064c524f2746e373d606dddc7fa6258f9332e304b4aaef99ce3078f8bbd41"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-bichinho-v0.9.0/wai-bichinho-0.9.0-darwin-x64.tar.gz"
+sha256 = "e5a0e0c5addaa22aa563839913d25927609d619fea1aeb104fcd6371ac85c462"
 
 [extensions.packages.linux-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-bichinho-v0.8.0/wai-bichinho-0.8.0-linux-arm64.tar.gz"
-sha256 = "891493e80ac67bdc53135fb48e017106400c45f29be3e84637844babbb1957c0"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-bichinho-v0.9.0/wai-bichinho-0.9.0-linux-arm64.tar.gz"
+sha256 = "5623fdbade47e6462e0e3734e14f8dd322d531751fb0f9978928806aa619085a"
 
 [extensions.packages.linux-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-bichinho-v0.8.0/wai-bichinho-0.8.0-linux-x64.tar.gz"
-sha256 = "a55c799b375fddaa45b2e53a005636858f287ef8eee45e49b900fecab092b481"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-bichinho-v0.9.0/wai-bichinho-0.9.0-linux-x64.tar.gz"
+sha256 = "54c42fb82b71f884f8debb87d547bb575f083a3b047e0191e9e9deb7a741aef2"
 
 [extensions.packages.windows-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-bichinho-v0.8.0/wai-bichinho-0.8.0-windows-arm64.tar.gz"
-sha256 = "714641e422de0e1a7d69337dffa8d6156b7923316ea24175ab60306a1f98577c"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-bichinho-v0.9.0/wai-bichinho-0.9.0-windows-arm64.tar.gz"
+sha256 = "7dc412ca0f63ed995e84d2fccd4a39cc0a8c7e9110539182921659415c238f46"
 
 [extensions.packages.windows-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-bichinho-v0.8.0/wai-bichinho-0.8.0-windows-x64.tar.gz"
-sha256 = "50cd411db4a3bc1426386120243307da58aa261ab09c7e4efa10ec796ccbdce1"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-bichinho-v0.9.0/wai-bichinho-0.9.0-windows-x64.tar.gz"
+sha256 = "b7794140a72f2160417332b9a92c35a97b4f4394fdc0d04b2626ae4326d131e4"
 
 [[extensions]]
 id = "wai-navegador"
