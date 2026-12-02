@@ -1,6 +1,6 @@
 //! Every theme wai can draw: the bundled one, `<user dir>/themes/*.json` and the themes
 //! extensions contribute. Each file is a gpui-kit theme set; a theme may carry a `"wai"` object
-//! with wai's own colors (`colors.rs`).
+//! with wai's own colors (`colors.rs`). A Zed theme file is translated first (`zed.rs`).
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -9,6 +9,8 @@ use gpui_kit::SharedString;
 use gpui_kit::component::{ThemeConfig, ThemeMode, ThemeSet};
 use gpui_kit::{App, Global};
 use serde_json::{Map, Value};
+
+use super::zed;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Source {
@@ -66,11 +68,22 @@ impl ThemeCatalog {
         let Some(raw) = value.get("themes").and_then(Value::as_array) else {
             return notices.push(skipped("not a theme set".into()));
         };
-        let set: ThemeSet = match serde_json::from_value(value.clone()) {
+        // A Zed theme set becomes a gpui-kit one; `raw` stays aligned with `set.themes`.
+        let raw: Vec<Value> = raw
+            .iter()
+            .map(|t| {
+                if zed::is_zed(t) {
+                    zed::translate(t)
+                } else {
+                    t.clone()
+                }
+            })
+            .collect();
+        let set: ThemeSet = match serde_json::from_value(serde_json::json!({ "themes": raw })) {
             Ok(s) => s,
             Err(e) => return notices.push(skipped(e.to_string())),
         };
-        for (mut config, raw) in set.themes.into_iter().zip(raw) {
+        for (mut config, raw) in set.themes.into_iter().zip(&raw) {
             if self.themes.iter().any(|t| t.config.name == config.name) {
                 notices.push(format!(
                     "Skipped theme \"{}\" from {path}: a theme with that name is already loaded.",
@@ -283,5 +296,44 @@ mod tests {
         assert!(catalog.find("Out", ThemeMode::Dark).is_none());
         assert_eq!(notices.len(), 2, "{notices:?}");
         assert!(notices[1].ends_with("o.json: outside the extension folder."));
+    }
+
+    const ZED: &str = r##"{"name":"Zed set","themes":[
+        {"name":"Zed Dark","appearance":"dark","wai":{"boreal":"#00ff00"},"style":{
+            "background":"#12345633","editor.background":"#202020ff","text":"#eeeeeeff",
+            "text.accent":"#ff8800ff","border":null,"editor.line_number":"acb0be30","terminal.ansi.red":"#ff0000ff",
+            "players":[{"cursor":"#00ffffff","selection":"#00ffff33"}],
+            "syntax":{"keyword":{"color":"#ff00ffff"}}}},
+        {"name":"Zed Light","appearance":"light","style":{"background":"#ffffffff"}}]}"##;
+
+    #[test]
+    fn zed_theme_files_load_as_gpui_kit_themes() {
+        let dir = user_dir();
+        std::fs::write(dir.path().join("themes/z.json"), ZED).unwrap();
+        let (catalog, notices) = load(BUNDLED, Some(dir.path()), &[]);
+        assert!(notices.is_empty(), "{notices:?}");
+        let dark = catalog.find("Zed Dark", ThemeMode::Dark).unwrap();
+        assert_eq!(dark.wai["boreal"], "#00ff00");
+        let json = serde_json::to_value(&*dark.config).unwrap();
+        let colors = &json["colors"];
+        // translucent window background falls back to the editor's
+        assert_eq!(colors["background"], "#202020ff");
+        assert_eq!(colors["foreground"], "#eeeeeeff");
+        assert_eq!(colors["primary.background"], "#ff8800ff");
+        assert_eq!(colors["base.red"], "#ff0000ff");
+        assert_eq!(colors["caret"], "#00ffffff");
+        assert!(colors.get("border").is_none_or(|b| b.is_null()));
+        assert!(json["highlight"].to_string().contains("#ff00ffff"));
+        assert!(catalog.find("Zed Light", ThemeMode::Light).is_some());
+    }
+
+    #[test]
+    fn gpui_kit_files_are_not_translated() {
+        assert!(!zed::is_zed(
+            &serde_json::json!({"name":"x","mode":"dark","colors":{},"style":{}})
+        ));
+        assert!(zed::is_zed(
+            &serde_json::json!({"appearance":"dark","style":{}})
+        ));
     }
 }

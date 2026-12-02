@@ -5,6 +5,7 @@ pub(crate) mod catalog;
 pub(crate) mod colors;
 pub(crate) mod fonts;
 pub(crate) mod overrides;
+mod zed;
 
 use std::path::{Path, PathBuf};
 
