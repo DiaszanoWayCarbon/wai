@@ -1107,9 +1107,9 @@ pub(crate) mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let config = tmp.path().join("config");
         let manifest = "id = \"opener\"\nname = \"Opener\"\nversion = \"1.0.0\"\n\
-            permissions = [\"process\", \"sessions:control\"]\n\
+            permissions = [\"process\", \"sessions:read\", \"sessions:control\"]\n\
             [process]\ncommand = \"bin/run\"\n";
-        let calls = r#"--call 'sessions/open {"agent": "fake", "prompt": "go", "send": true, "background": true}'"#;
+        let calls = r#"--call 'sessions/open {"agent": "fake", "prompt": "go", "send": true, "background": true}' --call sessions/list --serial"#;
         install(tmp.path(), &config, manifest, calls, "");
         let (workspace, cx) = workspace_at(&config, fake_settings(""), cx);
         let log = log_path(tmp.path(), "opener");
@@ -1128,6 +1128,44 @@ pub(crate) mod tests {
         workspace.read_with(cx, |w, _| {
             assert_eq!(w.panes.len(), panes, "no pane added");
             assert!(w.panes.iter().all(|p| p.session().is_none()), "in no pane");
+            assert!(w.is_hidden(&session));
+            assert_eq!(w.visible_sessions().count(), 0, "not in the sidebar");
+        });
+        assert_eq!(reply(&log, 2, cx)["result"][0]["hidden"], json!(true));
+    }
+
+    /// `sessions/show` brings a hidden session into the sidebar and a pane.
+    #[gpui_kit::test]
+    fn sessions_show_unhides_a_hidden_session(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let manifest = "id = \"opener\"\nname = \"Opener\"\nversion = \"1.0.0\"\n\
+            permissions = [\"process\", \"sessions:read\", \"sessions:control\"]\n\
+            [process]\ncommand = \"bin/run\"\n";
+        let calls = r#"--call 'sessions/open {"agent": "fake", "prompt": "go", "send": true, "background": true}' --call 'sessions/show {"agent": "fake", "session": "fake-1"}' --call sessions/list --serial"#;
+        install(tmp.path(), &config, manifest, calls, "");
+        let (workspace, cx) = workspace_at(&config, fake_settings(""), cx);
+        let log = log_path(tmp.path(), "opener");
+
+        let list = reply(&log, 3, cx);
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        workspace.read_with(cx, |w, _| {
+            assert!(!w.is_hidden(&session));
+            assert_eq!(w.visible_sessions().count(), 1);
+            assert!(w.panes.iter().any(|p| p.session() == Some(&session)));
+        });
+        assert_eq!(list["result"][0]["hidden"], json!(false));
+    }
+
+    /// A session the owner starts is never hidden.
+    #[gpui_kit::test]
+    fn user_sessions_are_never_hidden(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx, fake_settings(""));
+        cx.executor().allow_parking();
+        let s = start_now(&workspace, cx);
+        workspace.read_with(cx, |w, _| {
+            assert!(!w.is_hidden(&s));
+            assert_eq!(w.visible_sessions().count(), 1);
         });
     }
 
@@ -1215,7 +1253,7 @@ pub(crate) mod tests {
 
         assert_eq!(
             reply(&log, 1, cx)["result"],
-            json!([{"agent": "fake", "session": "fake-1", "title": null, "state": "idle"}])
+            json!([{"agent": "fake", "session": "fake-1", "title": null, "state": "idle", "hidden": false}])
         );
         wait_until(cx, "the extension's turn", |cx| {
             matches!(items(&session, cx).last(), Some(ChatItem::Agent { .. }))
@@ -2203,7 +2241,7 @@ pub(crate) mod tests {
         menu_item("bottombar", "X item", cx);
         assert!(label(("bottombar-item", 0usize), cx).is_none());
         assert!(label(("tab-panel", 0usize), cx).is_some());
-        let hidden = workspace.read_with(cx, |w, _| w.hidden.clone());
+        let hidden = workspace.read_with(cx, |w, _| w.hidden_items.clone());
         assert!(hidden.contains("bars#x") && !hidden.contains("bars/x"));
     }
 

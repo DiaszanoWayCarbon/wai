@@ -291,6 +291,9 @@ pub struct Workspace {
     early: HashMap<(String, String), Vec<SessionEvent>>,
     /// The last session each extension opened: its next one takes that one's pane (R57).
     ext_sessions: HashMap<ExtId, EntityId>,
+    /// The sessions an extension opened in the background and the owner has not been shown: out
+    /// of the sidebar, the topbar counts and notifications. Each maps to its opener.
+    pub(crate) hidden: HashMap<EntityId, ExtId>,
     /// The sessions' changed transcript items, sent to extensions at most 10 times a second.
     feed: Feed<EntityId>,
     /// Where the open sessions, the project and the terminal's visibility are kept between runs;
@@ -319,7 +322,7 @@ pub struct Workspace {
     /// The Sessions panel's Open section is folded; kept in `state.json`.
     pub(crate) open_folded: bool,
     /// The bar items the user hid, and the rail's order; kept in `state.json`.
-    pub(crate) hidden: BTreeSet<String>,
+    pub(crate) hidden_items: BTreeSet<String>,
     pub(crate) rail_order: Vec<String>,
     /// Ids of the Claude sessions at 1M (see `context_meta`); kept in `state.json`.
     pub(crate) long_context: BTreeSet<String>,
@@ -521,6 +524,7 @@ impl Workspace {
             starting: HashMap::new(),
             early: HashMap::new(),
             ext_sessions: HashMap::new(),
+            hidden: HashMap::new(),
             feed: Feed::default(),
             modes_seen: remembered
                 .as_ref()
@@ -546,7 +550,7 @@ impl Workspace {
                     .clean_on_escape()
             }),
             open_folded: false,
-            hidden: BTreeSet::new(),
+            hidden_items: BTreeSet::new(),
             long_context: BTreeSet::new(),
             rail_order: Vec::new(),
             approved,
@@ -977,7 +981,7 @@ impl Workspace {
         self.sidebar_hidden = state.sidebar_hidden;
         self.main_closed = state.main_closed && !state.sidebar_hidden;
         self.open_folded = state.open_folded;
-        self.hidden = state.hidden;
+        self.hidden_items = state.hidden;
         self.rail_order = state.rail_order;
         if let Some(ix) = state.shown_area.filter(|&ix| ix < self.work_areas.len()) {
             self.focused_pane = self.lay_out_area(ix, None, cx);
@@ -1135,7 +1139,7 @@ impl Workspace {
             open_files: open_files.collect(),
             active_file,
             open_folded: self.open_folded,
-            hidden: self.hidden.clone(),
+            hidden: self.hidden_items.clone(),
             long_context: self.long_context.clone(),
             rail_order: self.rail_order.clone(),
         };
@@ -1389,7 +1393,9 @@ impl Workspace {
                 _ => {}
             }
             let model = &session.read(cx).model;
-            if let Some(kind) = should_notify(event, &model.state, window.is_window_active()) {
+            if !this.is_hidden(session)
+                && let Some(kind) = should_notify(event, &model.state, window.is_window_active())
+            {
                 let (title, body) = notify::message(kind, model);
                 notify::notify(&title, &body);
             }
@@ -1444,7 +1450,18 @@ impl Workspace {
 
     /// The Agents tab follows the open sessions.
     pub(crate) fn sync_agents(&self, cx: &mut Context<Self>) {
-        self.agents.update(cx, |a, cx| a.set(&self.sessions, cx));
+        let visible: Vec<_> = self.visible_sessions().cloned().collect();
+        self.agents.update(cx, |a, cx| a.set(&visible, cx));
+    }
+
+    /// Whether an extension opened `session` in the background and it was not shown yet.
+    pub(crate) fn is_hidden(&self, session: &Entity<ChatSession>) -> bool {
+        self.hidden.contains_key(&session.entity_id())
+    }
+
+    /// The open sessions the owner sees: all but the hidden ones, in order.
+    pub(crate) fn visible_sessions(&self) -> impl Iterator<Item = &Entity<ChatSession>> {
+        self.sessions.iter().filter(|s| !self.is_hidden(s))
     }
 
     /// Focuses pane `ix`: its prompt box, or the workspace when it has no session.
@@ -1974,12 +1991,14 @@ impl Workspace {
         match call {
             ExtEvent::ListSessions { reply } => {
                 let sessions = self.sessions.iter().map(|session| {
+                    let hidden = self.is_hidden(session);
                     let s = session.read(cx);
                     json!({
                         "agent": s.agent,
                         "session": s.id,
                         "title": s.model.named_title(),
                         "state": state_name(s.status()),
+                        "hidden": hidden,
                     })
                 });
                 reply.send(Ok(sessions.collect()));
@@ -2035,6 +2054,10 @@ impl Workspace {
                 reply,
             } => match self.session(&agent, &session, cx) {
                 Some(s) => {
+                    if self.hidden.remove(&s.entity_id()).is_some() {
+                        self.sync_agents(cx);
+                        self.save_state(cx);
+                    }
                     self.show(s, false, window, cx);
                     reply.send(Ok(serde_json::Value::Null));
                 }
@@ -2315,6 +2338,9 @@ impl Workspace {
                             reply.send(Ok(json!({"agent": agent, "session": id})));
                         }
                         if let Some(ext) = ext {
+                            if background {
+                                this.hidden.insert(session.entity_id(), ext.clone());
+                            }
                             this.ext_sessions.insert(ext, session.entity_id());
                         }
                         Pane::Session(session)
@@ -2415,6 +2441,7 @@ impl Workspace {
         self.ended.insert(id.clone(), std::time::Instant::now());
         self.close_in_agent(agent, id, cx);
         self.sessions.retain(|s| s != session);
+        self.hidden.remove(&session.entity_id());
         self.ungroup(&session.read(cx).id);
         self.sync_agents(cx);
         match self.panes.iter().position(|p| p.session() == Some(session)) {

@@ -46,7 +46,7 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let dark = theme.is_dark();
-        let (working, needs_you) = (self.sessions.iter()).fold((0, 0), |(w, n), session| {
+        let (working, needs_you) = (self.visible_sessions()).fold((0, 0), |(w, n), session| {
             match session.read(cx).status() {
                 TurnState::Working => (w + 1, n),
                 TurnState::NeedsYou => (w, n + 1),
@@ -86,7 +86,7 @@ impl Workspace {
         });
         let items = self.bar_items(Bar::Top, cx);
         let drawn = (items.iter())
-            .filter(|i| drawn(i, &self.hidden))
+            .filter(|i| drawn(i, &self.hidden_items))
             .take(TOP_ITEMS);
         let ext_items: Vec<_> = drawn
             .enumerate()
@@ -193,7 +193,7 @@ impl Workspace {
             own.push(("wai.agents-toggle", "Agents panel"));
         }
         let entries = hide_entries(&own, &items);
-        let (hidden, workspace) = (self.hidden.clone(), cx.entity().downgrade());
+        let (hidden, workspace) = (self.hidden_items.clone(), cx.entity().downgrade());
 
         let bar = h_flex()
             .id("topbar")

@@ -465,7 +465,7 @@ impl Workspace {
                 .test_support()
             });
         let items = self.bar_items(Bar::Bottom, cx);
-        let ext_items: Vec<_> = (items.iter().filter(|i| drawn(i, &self.hidden)))
+        let ext_items: Vec<_> = (items.iter().filter(|i| drawn(i, &self.hidden_items)))
             .enumerate()
             .map(|(ix, item)| ext_item(item, false, ("bottombar-item", ix), cx))
             .collect();
@@ -496,7 +496,7 @@ impl Workspace {
             ],
             &items,
         );
-        let (hidden, workspace) = (self.hidden.clone(), cx.entity().downgrade());
+        let (hidden, workspace) = (self.hidden_items.clone(), cx.entity().downgrade());
         let theme = cx.theme();
         h_flex()
             .id("bottombar")
@@ -557,13 +557,13 @@ impl Workspace {
     }
 
     pub(crate) fn shown(&self, key: &str) -> bool {
-        !self.hidden.contains(key)
+        !self.hidden_items.contains(key)
     }
 
     /// Hiding the selected sidebar tab shows the sessions; a main panel's pane stays open.
     pub(crate) fn toggle_hidden(&mut self, key: &str, cx: &mut Context<Self>) {
-        if !self.hidden.remove(key) {
-            self.hidden.insert(key.to_string());
+        if !self.hidden_items.remove(key) {
+            self.hidden_items.insert(key.to_string());
             if self.tab_key(self.sidebar_tab, cx).as_deref() == Some(key) {
                 self.sidebar_tab = SidebarTab::Sessions;
             }

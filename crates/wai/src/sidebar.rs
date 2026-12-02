@@ -335,7 +335,7 @@ impl Workspace {
     pub(crate) fn render_rail(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let panels = self.ext_host.read(cx).rail_panels();
-        let needs_you = (self.sessions.iter())
+        let needs_you = (self.visible_sessions())
             .filter(|s| matches!(s.read(cx).status(), TurnState::NeedsYou))
             .count();
         let ring = theme.ring;
@@ -561,7 +561,7 @@ impl Workspace {
                 )
             })
             .collect();
-        let (hidden, workspace) = (self.hidden.clone(), cx.entity().downgrade());
+        let (hidden, workspace) = (self.hidden_items.clone(), cx.entity().downgrade());
         let foot = |id: &'static str, label: &'static str, name: Lucide, open: Option<Section>| {
             item(id.into(), label.into(), false)
                 .role(Role::Button)
@@ -630,7 +630,9 @@ impl Workspace {
         let members = |group: Option<usize>| {
             (self.sessions.iter().enumerate()).filter(move |(_, session)| {
                 let id = &session.read(cx).id;
-                self.group_of(id) == group && (group.is_some() || self.area_of(id).is_none())
+                !self.is_hidden(session)
+                    && self.group_of(id) == group
+                    && (group.is_some() || self.area_of(id).is_none())
             })
         };
         let drafts: Vec<_> = (self.drafts.iter().enumerate())

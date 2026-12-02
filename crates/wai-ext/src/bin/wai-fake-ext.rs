@@ -23,6 +23,7 @@
 //!   notification titled `after`.
 //! - `--call <method>[ <params>]` (repeatable): after `initialize`, call each method with its JSON
 //!   params (default `{}`), with ids from 1.
+//! - `--serial`: send the `--call`s one at a time, each after the reply to the one before.
 //! - `--notification <method>[ <params>]` (repeatable): after `initialize`, send each as a
 //!   notification (no id), before the `--call`s.
 //! - `--on-action <method>[ <params>]` (repeatable): the n-th `item/action` makes the n-th
@@ -172,7 +173,8 @@ fn main() {
                     let params: Value = serde_json::from_str(params).unwrap();
                     send(json!({"jsonrpc": "2.0", "method": method, "params": params}));
                 }
-                for (ix, c) in values("--call").iter().enumerate() {
+                let take = if flag("--serial") { 1 } else { usize::MAX };
+                for (ix, c) in values("--call").iter().take(take).enumerate() {
                     call(ix + 1, c);
                 }
                 if flag("--exit") {
@@ -205,7 +207,15 @@ fn main() {
                     send(render(sample(&last, reset)));
                 }
             }
-            None => report("reply", line),
+            None => {
+                report("reply", line);
+                let next = msg["id"].as_u64().map_or(0, |id| id as usize);
+                if flag("--serial")
+                    && let Some(c) = values("--call").get(next)
+                {
+                    call(next + 1, c);
+                }
+            }
         }
     }
 }
