@@ -62,11 +62,12 @@ type server struct {
 	pending         map[int]pendingCall
 	fixSince        int // the id of the running fix's sessions/open: a list asked before it cannot know the session
 	chat            chat
-	asks, remembers int               // make the card's input ids ask-<n> and remember-<n>: a new id is the only way to clear a submitted field
-	mention         *string           // the name last sent to mentions/set; nil until the first
-	sent            map[string]string // the last tree sent per panel
-	prs             map[string]string // my open PRs, URL → reason, from wai-waycarbon; nil until its first event
-	bridge          chan bridgeCall   // tool calls from `wai-familiar mcp`; nil in tests
+	asks, remembers int                    // make the card's input ids ask-<n> and remember-<n>: a new id is the only way to clear a submitted field
+	mention         *string                // the name last sent to mentions/set; nil until the first
+	sent            map[string]string      // the last tree sent per panel
+	prs             map[string]string      // my open PRs, URL → reason, from wai-waycarbon; nil until its first event
+	bridge          chan bridgeCall        // tool calls from `wai-familiar mcp`; nil in tests
+	saves           map[string]saveWaiting // save_env_vars calls waiting for wai-waycarbon's result, by id
 
 	claude    string // the CLI's path; "" without one
 	run       runner // nil until initialize finds claude
@@ -421,6 +422,7 @@ func (s *server) tick() {
 	s.maybeGenerate(s.now())
 	s.maybeRound(s.now())
 	s.retryShow()
+	s.expireSaves()
 	if s.ticks%listEvery == 0 && (len(s.states) > 0 || s.st.fixing() != nil) {
 		s.request("sessions/list", nil, pendingCall{})
 	}
@@ -640,15 +642,24 @@ func (s *server) handle(m message) {
 	case "event/ext":
 		var p struct {
 			Source, Name string
-			Data         struct {
-				PRs []struct{ URL, Reason string }
-			}
+			Data         json.RawMessage
 		}
-		if json.Unmarshal(m.Params, &p) != nil || p.Source != "wai-waycarbon" || p.Name != "prs.mine" {
+		if json.Unmarshal(m.Params, &p) != nil || p.Source != "wai-waycarbon" {
 			return
 		}
-		s.gotPRs(p.Data.PRs)
-		s.render()
+		switch p.Name {
+		case "prs.mine":
+			var d struct {
+				PRs []struct{ URL, Reason string }
+			}
+			if json.Unmarshal(p.Data, &d) != nil {
+				return
+			}
+			s.gotPRs(d.PRs)
+			s.render()
+		case "envvars.save_result":
+			s.gotSaveResult(p.Data)
+		}
 	case "mention/message":
 		var p struct{ Text string }
 		json.Unmarshal(m.Params, &p)

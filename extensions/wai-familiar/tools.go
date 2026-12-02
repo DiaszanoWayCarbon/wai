@@ -21,6 +21,10 @@ var hostMethod = map[string]string{
 // b.reply by id, before the chat sees it. No tool answers a permission or a question.
 func (s *server) bridged(b bridgeCall) {
 	refuse := func(why string) { b.reply <- bridgeReply{Error: why} }
+	if b.Tool == "save_env_vars" {
+		s.saveEnvVars(b.Args, b.reply)
+		return
+	}
 	if b.Tool == "my_prs" {
 		if s.prs == nil {
 			refuse("not known yet: the wai-waycarbon extension has not sent your PRs")
