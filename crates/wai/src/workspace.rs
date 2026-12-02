@@ -2087,6 +2087,11 @@ impl Workspace {
                 }
                 None => reply.send(Err(format!("No session {agent} {session}"))),
             },
+            ExtEvent::CloseSession {
+                agent,
+                session,
+                reply,
+            } => reply.send(self.close_hidden(&ext, &agent, &session, window, cx)),
             ExtEvent::AnswerPermission {
                 agent,
                 session,
@@ -2157,6 +2162,32 @@ impl Workspace {
     ) -> Result<serde_json::Value, String> {
         self.open_session(agent, session, cx)?.read(cx).stop();
         Ok(serde_json::Value::Null)
+    }
+
+    /// `sessions/close`: ends a hidden, idle session `ext` opened.
+    fn close_hidden(
+        &mut self,
+        ext: &ExtId,
+        agent: &str,
+        session: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<serde_json::Value, String> {
+        let Some(s) = self.session(agent, session, cx) else {
+            return Err(format!("No session {agent} {session}"));
+        };
+        match self.hidden.get(&s.entity_id()) {
+            Some(opener) if opener != ext => Err(format!(
+                "Session {agent} {session} was not opened by {}",
+                ext.as_str()
+            )),
+            None => Err(format!("Session {agent} {session} is not hidden")),
+            Some(_) if s.read(cx).busy() => Err(format!("Session {agent} {session} is busy")),
+            Some(_) => {
+                self.end_session(&s, window, cx);
+                Ok(serde_json::Value::Null)
+            }
+        }
     }
 
     /// `permission/answer`, as a click on the option: the first answer wins (HOST-05, HOST-07).

@@ -673,6 +673,7 @@ impl ExtHost {
             | ExtEvent::ReadSession { .. }
             | ExtEvent::CancelSession { .. }
             | ExtEvent::ShowSession { .. }
+            | ExtEvent::CloseSession { .. }
             | ExtEvent::AnswerPermission { .. }
             | ExtEvent::AnswerQuestion { .. }
             | ExtEvent::OpenPanel { .. }) => {
@@ -1191,6 +1192,92 @@ pub(crate) mod tests {
         workspace.update(cx, |w, cx| w.save_state(cx));
         let saved = wai_settings::AppState::load(&path).open_sessions;
         assert_eq!(saved[0].hidden_by.as_deref(), Some("opener"));
+    }
+
+    /// `sessions/close` ends a hidden, idle session its opener made.
+    #[gpui_kit::test]
+    fn sessions_close_ends_a_hidden_idle_session(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        // Unsent: the open's reply does not wait for a turn, and a turn in flight is busy.
+        let calls = r#"--call 'sessions/open {"agent": "fake", "prompt": "go", "background": true}' --call 'sessions/close {"agent": "fake", "session": "fake-1"}' --call sessions/list --serial"#;
+        install(tmp.path(), &config, BG_OPENER, calls, "");
+        let (workspace, cx) = workspace_at(&config, fake_settings(""), cx);
+        let log = log_path(tmp.path(), "opener");
+
+        assert_eq!(reply(&log, 2, cx)["result"], Value::Null);
+        assert_eq!(reply(&log, 3, cx)["result"], json!([]));
+        workspace.read_with(cx, |w, _| assert!(w.sessions.is_empty()));
+    }
+
+    /// Another extension, or one without `sessions:control`, closes nothing.
+    #[gpui_kit::test]
+    fn sessions_close_refuses_what_is_not_its_own(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install(tmp.path(), &config, BG_OPENER, OPEN_HIDDEN, "");
+        let (workspace, cx) = workspace_at(&config, fake_settings(""), cx);
+        reply(&log_path(tmp.path(), "opener"), 1, cx);
+
+        let close = r#"--call 'sessions/close {"agent": "fake", "session": "fake-1"}'"#;
+        install(
+            tmp.path(),
+            &config,
+            &BG_OPENER.replace("opener", "other"),
+            close,
+            "",
+        );
+        let bare = "id = \"bare\"\nname = \"Bare\"\nversion = \"1.0.0\"\n\
+            permissions = [\"process\"]\n[process]\ncommand = \"bin/run\"\n";
+        install(tmp.path(), &config, bare, close, "");
+        workspace.update(cx, |w, cx| w.start_extensions(cx));
+
+        assert_eq!(
+            reply(&log_path(tmp.path(), "other"), 1, cx)["error"]["message"],
+            "Session fake fake-1 was not opened by other"
+        );
+        assert_eq!(
+            reply(&log_path(tmp.path(), "bare"), 1, cx)["error"],
+            json!({"code": -32001, "message": "Permission denied: sessions:control"})
+        );
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| assert_eq!(w.sessions.len(), 1));
+    }
+
+    /// A session the owner was shown is not the extension's to close.
+    #[gpui_kit::test]
+    fn sessions_close_refuses_a_shown_session(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let calls = format!(
+            r#"{OPEN_HIDDEN} --call 'sessions/show {{"agent": "fake", "session": "fake-1"}}' --call 'sessions/close {{"agent": "fake", "session": "fake-1"}}' --serial"#
+        );
+        install(tmp.path(), &config, BG_OPENER, &calls, "");
+        let (workspace, cx) = workspace_at(&config, fake_settings(""), cx);
+
+        assert_eq!(
+            reply(&log_path(tmp.path(), "opener"), 3, cx)["error"]["message"],
+            "Session fake fake-1 is not hidden"
+        );
+        workspace.read_with(cx, |w, _| assert_eq!(w.sessions.len(), 1));
+    }
+
+    /// A session mid-turn (here, waiting on a permission) is not closed.
+    #[gpui_kit::test]
+    fn sessions_close_refuses_a_busy_session(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let calls = format!(
+            r#"{OPEN_HIDDEN} --call 'sessions/close {{"agent": "fake", "session": "fake-1"}}' --serial"#
+        );
+        install(tmp.path(), &config, BG_OPENER, &calls, "");
+        let (workspace, cx) = workspace_at(&config, fake_settings("--ask-permission"), cx);
+
+        assert_eq!(
+            reply(&log_path(tmp.path(), "opener"), 2, cx)["error"]["message"],
+            "Session fake fake-1 is busy"
+        );
+        workspace.read_with(cx, |w, _| assert_eq!(w.sessions.len(), 1));
     }
 
     /// Its opener off or gone, a hidden session is the owner's to see.

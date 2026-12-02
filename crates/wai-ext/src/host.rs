@@ -110,6 +110,12 @@ pub enum ExtEvent {
         session: String,
         reply: Reply,
     },
+    /// `sessions/close`: close a hidden, idle session the extension opened.
+    CloseSession {
+        agent: String,
+        session: String,
+        reply: Reply,
+    },
     /// `permission/answer`: answer a pending permission request with one of its options.
     AnswerPermission {
         agent: String,
@@ -775,6 +781,15 @@ impl Ext {
                 need(Permission::SessionsControl)?;
                 let p: SessionParams = params_of(params)?;
                 Call::Deferred(ExtEvent::ShowSession {
+                    agent: p.agent,
+                    session: p.session,
+                    reply: reply(),
+                })
+            }
+            "sessions/close" => {
+                need(Permission::SessionsControl)?;
+                let p: SessionParams = params_of(params)?;
+                Call::Deferred(ExtEvent::CloseSession {
                     agent: p.agent,
                     session: p.session,
                     reply: reply(),
