@@ -249,6 +249,13 @@ impl ExtHost {
         self.enabled.iter().any(|i| i.manifest.id == *id)
     }
 
+    /// Whether `id` is enabled and declares an `api` of at least `min`.
+    pub fn api_at_least(&self, id: &ExtId, min: (u32, u32)) -> bool {
+        (self.enabled.iter())
+            .find(|i| i.manifest.id == *id)
+            .is_some_and(|i| i.manifest.api >= Some(min))
+    }
+
     /// Kills its process now, on this thread; its contributions go (uninstall).
     pub fn stop(&mut self, id: &ExtId, cx: &mut Context<Self>) {
         self.running.remove(id);
@@ -1112,7 +1119,7 @@ pub(crate) mod tests {
     fn sessions_open_in_background(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
         let config = tmp.path().join("config");
-        let manifest = "id = \"opener\"\nname = \"Opener\"\nversion = \"1.0.0\"\n\
+        let manifest = "id = \"opener\"\nname = \"Opener\"\nversion = \"1.0.0\"\napi = \"1.16\"\n\
             permissions = [\"process\", \"sessions:read\", \"sessions:control\"]\n\
             [process]\ncommand = \"bin/run\"\n";
         let calls = r#"--call 'sessions/open {"agent": "fake", "prompt": "go", "send": true, "background": true}' --call sessions/list --serial"#;
@@ -1140,12 +1147,35 @@ pub(crate) mod tests {
         assert_eq!(reply(&log, 2, cx)["result"][0]["hidden"], json!(true));
     }
 
+    /// Before API 1.16 a `background` session is opened without focus but stays visible.
+    #[gpui_kit::test]
+    fn sessions_open_in_background_is_visible_before_api_1_16(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let manifest = "id = \"opener\"\nname = \"Opener\"\nversion = \"1.0.0\"\napi = \"1.15\"\n\
+            permissions = [\"process\", \"sessions:read\", \"sessions:control\"]\n\
+            [process]\ncommand = \"bin/run\"\n";
+        let calls = r#"--call 'sessions/open {"agent": "fake", "prompt": "go", "send": true, "background": true}' --call sessions/list --serial"#;
+        install(tmp.path(), &config, manifest, calls, "");
+        let (workspace, cx) = workspace_at(&config, fake_settings(""), cx);
+        let log = log_path(tmp.path(), "opener");
+        assert_eq!(
+            reply(&log, 1, cx)["result"],
+            json!({"agent": "fake", "session": "fake-1"})
+        );
+        workspace.read_with(cx, |w, _| {
+            assert!(!w.is_hidden(&w.sessions[0]));
+            assert_eq!(w.visible_sessions().count(), 1);
+        });
+        assert_eq!(reply(&log, 2, cx)["result"][0]["hidden"], json!(false));
+    }
+
     /// `sessions/show` brings a hidden session into the sidebar and a pane.
     #[gpui_kit::test]
     fn sessions_show_unhides_a_hidden_session(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
         let config = tmp.path().join("config");
-        let manifest = "id = \"opener\"\nname = \"Opener\"\nversion = \"1.0.0\"\n\
+        let manifest = "id = \"opener\"\nname = \"Opener\"\nversion = \"1.0.0\"\napi = \"1.16\"\n\
             permissions = [\"process\", \"sessions:read\", \"sessions:control\"]\n\
             [process]\ncommand = \"bin/run\"\n";
         let calls = r#"--call 'sessions/open {"agent": "fake", "prompt": "go", "send": true, "background": true}' --call 'sessions/show {"agent": "fake", "session": "fake-1"}' --call sessions/list --serial"#;
@@ -1163,7 +1193,7 @@ pub(crate) mod tests {
         assert_eq!(list["result"][0]["hidden"], json!(false));
     }
 
-    const BG_OPENER: &str = "id = \"opener\"\nname = \"Opener\"\nversion = \"1.0.0\"\n\
+    const BG_OPENER: &str = "id = \"opener\"\nname = \"Opener\"\nversion = \"1.0.0\"\napi = \"1.16\"\n\
         permissions = [\"process\", \"sessions:read\", \"sessions:control\"]\n\
         [process]\ncommand = \"bin/run\"\n";
     const OPEN_HIDDEN: &str = r#"--call 'sessions/open {"agent": "fake", "prompt": "go", "send": true, "background": true}'"#;
@@ -1396,7 +1426,7 @@ pub(crate) mod tests {
     fn sessions_list_and_prompt(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
         let config = tmp.path().join("config");
-        let manifest = "id = \"driver\"\nname = \"Driver\"\nversion = \"1.0.0\"\n\
+        let manifest = "id = \"driver\"\nname = \"Driver\"\nversion = \"1.0.0\"\napi = \"1.16\"\n\
             permissions = [\"process\", \"sessions:read\", \"sessions:control\"]\n\
             [process]\ncommand = \"bin/run\"\n";
         let calls = r#"--call sessions/list --call 'sessions/prompt {"agent": "fake", "session": "fake-1", "text": "from the extension"}'"#;

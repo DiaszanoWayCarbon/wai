@@ -202,7 +202,7 @@ When an enabled extension with `[process]` and the `process` permission starts (
 **`sessions/open`** starts a session with `agent`, or with the user's default agent.
 - **The prompt:** `prompt` is filled in and not sent, unless `send` is `true`.
 - **Pane and focus:** the session never takes the keyboard focus or the focused pane, and never replaces a session the user started. It goes to the pane of your previous session, else an empty pane, else a new pane while there are fewer than four. When there is no room, it opens only in the sidebar's Open list.
-- **Background:** with `background` (API 1.11) the session takes no pane: it opens in the open list only, as when no pane is free. From API 1.16 the session is also hidden until `sessions/show`: a hidden session is left out of the sidebar, its counts and the Agents view, and sends no notification. It survives restarts while its opener is installed and enabled; otherwise wai unhides it.
+- **Background:** with `background` (API 1.11) the session takes no pane: it opens in the open list only, as when no pane is free. From API 1.16 (the extension's manifest must declare `api = "1.16"` or later) the session is also hidden until `sessions/show`; an older extension's background session stays visible: a hidden session is left out of the sidebar, its counts and the Agents view, and sends no notification. It survives restarts while its opener is installed and enabled; otherwise wai unhides it.
 - **Limits:**
   - at most **one every 2 seconds** per extension, or `Too many sessions opened; try again later`;
   - `No agent named <agent>` for an unknown agent;
@@ -211,7 +211,7 @@ When an enabled extension with `[process]` and the `process` permission starts (
 
 **`sessions/prompt`** sends `text` to the session if it is idle. Otherwise the prompt is dropped (logged), and the result is still `null`.
 
-**`sessions/show`** (API 1.11) does what a click on the session's row in the open list does: it shows the session in the focused pane and focuses it. It counts with `panel/open`: at most one of the two per 2 s. If the session is not open, the error is `No session <agent> <session>`.
+**`sessions/show`** (API 1.11) does what a click on the session's row in the open list does: it shows the session in the focused pane and focuses it. Any extension with `sessions:control` can show another extension's hidden session: `show` is not limited to the opener (`sessions/close` is). It counts with `panel/open`: at most one of the two per 2 s. If the session is not open, the error is `No session <agent> <session>`.
 
 **`sessions/close`** (API 1.16) closes a session you opened with `background` that is still hidden and idle, and answers `null`. Errors: `No session <agent> <session>`; `Session <agent> <session> was not opened by <ext>`; `Session <agent> <session> is not hidden` (it was shown); `Session <agent> <session> is busy` (a turn is running or waits on the user).
 

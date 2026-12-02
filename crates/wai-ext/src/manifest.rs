@@ -29,6 +29,8 @@ impl ExtId {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Manifest {
+    /// The declared `api` as (major, minor); none when the manifest has none.
+    pub api: Option<(u32, u32)>,
     pub id: ExtId,
     pub name: String,
     pub version: String,
@@ -275,7 +277,6 @@ pub enum ManifestError {
 struct RawManifest {
     /// Checked before this strict parse, in `check_api`.
     #[serde(default)]
-    #[allow(dead_code)]
     api: Option<String>,
     id: String,
     name: String,
@@ -550,6 +551,7 @@ pub fn parse_manifest(text: &str, _ext_dir: &Path) -> Result<Manifest, ManifestE
     }
 
     Ok(Manifest {
+        api: raw.api.as_deref().and_then(api_version),
         id,
         name: raw.name,
         version: raw.version,

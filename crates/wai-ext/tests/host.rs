@@ -19,6 +19,7 @@ fn run(limit: Duration, test: impl Future<Output = ()>) {
 /// The fake extension `fake` in `dir`, with panel `main`, run with `args`.
 fn installed(dir: &Path, args: &[&str], granted: Vec<Permission>) -> Installed {
     let manifest = Manifest {
+        api: None,
         id: ExtId::new("fake").unwrap(),
         name: "Fake".into(),
         version: "1.0.0".into(),

@@ -39,7 +39,7 @@ use crate::chat::{
     TurnState, signed_out,
 };
 use crate::editor::{self, EditorPane, Emptied, FileEditor, Saved, TabsChanged, recovery};
-use crate::ext_host::{ExtHost, ExtMention, PanelIcon, SessionCall};
+use crate::ext_host::{ExtHost, ExtMention, ExtStatus, PanelIcon, SessionCall};
 use crate::ext_panel::ExtPanel;
 use crate::ext_sessions::{self, Feed};
 use crate::extensions_view::{ExtensionsView, InstallPlugin};
@@ -1470,12 +1470,19 @@ impl Workspace {
         self.hidden.contains_key(&session.entity_id())
     }
 
-    /// A session hidden by an extension that is gone or disabled would stay hidden for good:
+    /// A session hidden by an extension that is gone, disabled, failed or crashed would stay hidden for good:
     /// the owner sees it again.
     pub(crate) fn unhide_orphans(&mut self, cx: &mut Context<Self>) {
         let host = self.ext_host.read(cx);
         let before = self.hidden.len();
-        self.hidden.retain(|_, opener| host.is_enabled(opener));
+        let stopped = |opener: &ExtId| {
+            matches!(
+                host.status(opener),
+                Some(ExtStatus::Failed(_) | ExtStatus::Crashed(_))
+            )
+        };
+        self.hidden
+            .retain(|_, opener| host.is_enabled(opener) && !stopped(opener));
         if self.hidden.len() != before {
             self.sync_agents(cx);
             self.save_state(cx);
@@ -2393,7 +2400,9 @@ impl Workspace {
                             reply.send(Ok(json!({"agent": agent, "session": id})));
                         }
                         if let Some(ext) = ext {
-                            if background {
+                            // API 1.16 hides; an older extension's background session stays visible.
+                            let hides = this.ext_host.read(cx).api_at_least(&ext, (1, 16));
+                            if background && hides {
                                 this.hidden.insert(session.entity_id(), ext.clone());
                             }
                             this.ext_sessions.insert(ext, session.entity_id());
@@ -3614,7 +3623,7 @@ impl Workspace {
             .justify_center()
             .gap_3()
             // The start hint only while no session is open; then an empty pane stays blank.
-            .when(self.sessions.is_empty(), |el| {
+            .when(self.visible_sessions().next().is_none(), |el| {
                 el.child(img(BRAND.clone()).size(px(48.)).rounded(px(12.)))
                     .child(
                         div()
@@ -5720,6 +5729,7 @@ pub(crate) mod tests {
     fn launch_hidden<'a>(
         opener: Option<&str>,
         installed: bool,
+        flags: &str,
         cx: &'a mut TestAppContext,
     ) -> (
         Entity<Workspace>,
@@ -5730,9 +5740,9 @@ pub(crate) mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let config = tmp.path().join("config");
         if installed {
-            let manifest = "id = \"opener\"\nname = \"Opener\"\nversion = \"1.0.0\"\n\
+            let manifest = "id = \"opener\"\nname = \"Opener\"\nversion = \"1.0.0\"\napi = \"1.16\"\n\
                 permissions = [\"process\"]\n[process]\ncommand = \"bin/run\"\n";
-            crate::ext_host::tests::install(tmp.path(), &config, manifest, "", "");
+            crate::ext_host::tests::install(tmp.path(), &config, manifest, flags, "");
         }
         let path = tmp.path().join("state.json");
         let mut session = saved("fake", "abc", super::MAX_PANES);
@@ -5754,7 +5764,7 @@ pub(crate) mod tests {
     /// A session hidden by an enabled extension stays hidden after a restart.
     #[gpui_kit::test]
     fn restore_keeps_hidden_sessions_of_an_enabled_opener(cx: &mut TestAppContext) {
-        let (workspace, cx, _tmp) = launch_hidden(Some("opener"), true, cx);
+        let (workspace, cx, _tmp) = launch_hidden(Some("opener"), true, "", cx);
         workspace.read_with(cx, |w, _| {
             assert_eq!(w.sessions.len(), 1);
             assert!(w.is_hidden(&w.sessions[0]));
@@ -5765,12 +5775,34 @@ pub(crate) mod tests {
     /// Its opener removed meanwhile: nothing could ever show it, so it is visible.
     #[gpui_kit::test]
     fn restore_unhides_sessions_of_a_missing_opener(cx: &mut TestAppContext) {
-        let (workspace, cx, _tmp) = launch_hidden(Some("gone"), false, cx);
+        let (workspace, cx, _tmp) = launch_hidden(Some("gone"), false, "", cx);
         workspace.read_with(cx, |w, _| {
             assert_eq!(w.sessions.len(), 1);
             assert!(!w.is_hidden(&w.sessions[0]));
             assert_eq!(w.visible_sessions().count(), 1);
         });
+    }
+
+    /// Its opener crashed meanwhile: nothing could show it, so it is visible.
+    #[gpui_kit::test]
+    fn crashed_opener_unhides_its_sessions(cx: &mut TestAppContext) {
+        let (workspace, cx, _tmp) = launch_hidden(Some("opener"), true, "--crash", cx);
+        wait_until(cx, "the session shows", |cx| {
+            workspace.read_with(cx, |w, _| w.visible_sessions().count() == 1)
+        });
+    }
+
+    /// With only a hidden session open, an empty pane still offers to start one.
+    #[gpui_kit::test]
+    fn empty_pane_hint_ignores_hidden_sessions(cx: &mut TestAppContext) {
+        use crate::sidebar::tests::label;
+        let (workspace, cx, _tmp) = launch_hidden(Some("opener"), true, "", cx);
+        workspace.update(cx, |w, cx| {
+            assert!(w.is_hidden(&w.sessions[0]));
+            w.panes = vec![Pane::Empty(None)];
+            cx.notify();
+        });
+        assert!(label(("new-session", 0usize), cx).is_some());
     }
 
     /// A session of an agent the settings do not have (a broken file at launch, a pending
