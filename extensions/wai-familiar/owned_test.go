@@ -244,3 +244,60 @@ func TestListRefreshesOwnedState(t *testing.T) {
 		t.Error("the done idle session is not closed")
 	}
 }
+
+func TestCloseRefusedAsNotHiddenMarksShown(t *testing.T) {
+	for _, msg := range []string{"Session claude t1 is not hidden", "Session claude t1 was not opened by wai-familiar"} {
+		h := task(t)
+		h.s.st.Owned[0].Done, h.s.st.Owned[0].State = true, "idle"
+		msgs, _ := h.bridged("close_session", `{"agent":"claude","session":"t1"}`)
+		h.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%v,"error":{"code":-32000,"message":%q}}`, find(msgs, "sessions/close")["id"], msg))
+		if o := h.s.st.Owned[0]; !o.Shown {
+			t.Fatalf("%s: owned %+v", msg, o)
+		}
+		h.s.tidyOwned()
+		if find(h.drain(), "sessions/close") != nil {
+			t.Errorf("%s: retried", msg)
+		}
+	}
+}
+
+func TestListHiddenFalseMarksShown(t *testing.T) {
+	h := petted(t)
+	h.s.st.Owned = []Owned{{Agent: "claude", Session: "t1", Kind: "task", State: "idle", Done: true}}
+	h.s.answered(pendingCall{id: 5, method: "sessions/list"}, message{Result: []byte(`[{"agent":"claude","session":"t1","state":"idle","hidden":false}]`)})
+	if !h.s.st.Owned[0].Shown || find(h.drain(), "sessions/close") != nil {
+		t.Errorf("owned %+v", h.s.st.Owned)
+	}
+}
+
+func TestListFlipsRestoredWorkingToIdleAndTipsTheCap(t *testing.T) {
+	h := petted(t)
+	var rows []string
+	for i := 0; i < 6; i++ {
+		state := "idle"
+		if i == 3 {
+			state = "working" // restored from pet.json, its turn ended while wai was down
+		}
+		h.s.st.Owned = append(h.s.st.Owned, Owned{Agent: "claude", Session: fmt.Sprint("t", i), Kind: "task", State: state, Opened: h.now.Add(time.Duration(i) * time.Minute)})
+		rows = append(rows, fmt.Sprintf(`{"agent":"claude","session":"t%d","state":"idle","hidden":true}`, i))
+	}
+	h.s.st.Owned[0].State = "working"
+	h.s.answered(pendingCall{id: 5, method: "sessions/list"}, message{Result: []byte("[" + strings.Join(rows, ",") + "]")})
+	var closes []string
+	for _, m := range h.drain() {
+		if m["method"] == "sessions/close" {
+			closes = append(closes, paramsOf(m)["session"].(string))
+		}
+	}
+	if !reflect.DeepEqual(closes, []string{"t0"}) {
+		t.Errorf("closed %v", closes)
+	}
+}
+
+func TestOwnedTaskNeedsRaisesOnlyItsOwnBubble(t *testing.T) {
+	h := task(t)
+	h.event("event/session_state", `{"agent":"claude","session":"t1","state":"needs_you"}`)
+	if l := spoken(h, "needs_you"); len(l) != 0 {
+		t.Errorf("generic bubble %+v", l)
+	}
+}

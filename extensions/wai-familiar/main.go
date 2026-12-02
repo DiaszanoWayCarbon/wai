@@ -679,7 +679,7 @@ func (s *server) handle(m message) {
 		if p.State != nil {
 			s.ownedState(p.Agent, p.Session, *p.State)
 		}
-		if s.chat.own(p.Agent, p.Session) {
+		if s.chat.own(p.Agent, p.Session) || s.ownedPtr(p.Agent, p.Session) != nil && !s.fixOwn(p.Agent, p.Session) {
 			return
 		}
 		if s.fixOwn(p.Agent, p.Session) {

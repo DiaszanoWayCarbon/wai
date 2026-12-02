@@ -24,7 +24,10 @@ type Owned struct {
 
 const maxIdleOwned = 5
 
-type listRow struct{ Agent, Session, State *string }
+type listRow struct {
+	Agent, Session, State *string
+	Hidden                *bool
+}
 
 func (o *Owned) key() string { return o.Agent + "\x00" + o.Session }
 
@@ -133,9 +136,10 @@ func (s *server) ownedEnded(agent, session *string) {
 
 // ownedListed prunes the owned sessions a list that should know them misses, and refreshes the others' state.
 func (s *server) ownedListed(callID int, rows []listRow) {
-	listed := map[string]string{}
+	listed, hidden := map[string]string{}, map[string]bool{}
 	for _, r := range rows {
 		if k := key(r.Agent, r.Session); k != "" {
+			hidden[k] = r.Hidden != nil && !*r.Hidden
 			listed[k] = ""
 			if r.State != nil {
 				listed[k] = *r.State
@@ -147,6 +151,9 @@ func (s *server) ownedListed(callID int, rows []listRow) {
 		if state, ok := listed[o.key()]; ok {
 			if state != "" {
 				o.State = state
+			}
+			if hidden[o.key()] {
+				o.Shown = true // the owner showed it
 			}
 		} else if o.since < callID {
 			s.ownedRemove(o)
@@ -191,8 +198,12 @@ func (s *server) ownedAnswered(call pendingCall, m message) {
 			Message string `json:"message"`
 		}
 		json.Unmarshal(m.Error, &e)
-		if strings.HasPrefix(e.Message, "No session") {
+		switch {
+		case strings.HasPrefix(e.Message, "No session"):
 			s.ownedRemove(o)
+		case strings.HasSuffix(e.Message, "is not hidden") || strings.Contains(e.Message, "was not opened by"):
+			o.Shown = true // not ours to close: stop trying
+			s.save()
 		}
 	case "sessions/show":
 		if m.Error == nil {
