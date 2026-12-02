@@ -264,3 +264,9 @@ func (s *server) ownedBridged(call pendingCall, m message) {
 		s.ownedAnswered(call, m)
 	}
 }
+
+// isTask is whether agent/session is a task the Familiar owns: its waits have their own bubble.
+func (s *server) isTask(agent, session *string) bool {
+	o := s.ownedPtr(agent, session)
+	return o != nil && o.Kind == "task"
+}
