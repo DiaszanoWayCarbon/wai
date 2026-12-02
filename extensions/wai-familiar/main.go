@@ -54,18 +54,19 @@ type server struct {
 		mood  string
 		until time.Time
 	}
-	frame    int
-	walk     walk
-	moved    bool // the pet walked on the last frame
-	ticks    int
-	reqID    int
-	pending  map[int]pendingCall
-	fixSince int // the id of the running fix's sessions/open: a list asked before it cannot know the session
-	chat     chat
-	mention  *string           // the name last sent to mentions/set; nil until the first
-	sent     map[string]string // the last tree sent per panel
-	prs      map[string]string // my open PRs, URL → reason, from wai-waycarbon; nil until its first event
-	bridge   chan bridgeCall   // tool calls from `wai-familiar mcp`; nil in tests
+	frame           int
+	walk            walk
+	moved           bool // the pet walked on the last frame
+	ticks           int
+	reqID           int
+	pending         map[int]pendingCall
+	fixSince        int // the id of the running fix's sessions/open: a list asked before it cannot know the session
+	chat            chat
+	asks, remembers int               // make the card's input ids ask-<n> and remember-<n>: a new id is the only way to clear a submitted field
+	mention         *string           // the name last sent to mentions/set; nil until the first
+	sent            map[string]string // the last tree sent per panel
+	prs             map[string]string // my open PRs, URL → reason, from wai-waycarbon; nil until its first event
+	bridge          chan bridgeCall   // tool calls from `wai-familiar mcp`; nil in tests
 
 	claude    string // the CLI's path; "" without one
 	run       runner // nil until initialize finds claude
@@ -374,142 +375,6 @@ func (s *server) dockTree(now time.Time) node {
 	return node{"type": "column", "children": kids}
 }
 
-func (s *server) cardTree(now time.Time) node {
-	text := func(t string, muted bool) node { return node{"type": "text", "text": t, "muted": muted} }
-	kv := func(pairs ...string) node {
-		var items []node
-		for i := 0; i+1 < len(pairs); i += 2 {
-			items = append(items, node{"key": pairs[i], "value": pairs[i+1]})
-		}
-		return node{"type": "kv", "items": items}
-	}
-	hatch := node{"type": "button", "id": "hatch", "label": "Hatch an egg", "disabled": s.st.Eggs == 0}
-	if item := s.hatchItem(""); item["confirm"] != nil {
-		hatch["confirm"] = item["confirm"]
-	}
-	p := s.st.Pet
-	if p == nil {
-		return node{"type": "column", "children": []node{
-			pixels(sprite("ovo", "idle", 0, false, 0), 3, ""),
-			text("An egg. Hatch it to meet your pet: it may be common, or very rare.", true),
-			hatch,
-		}}
-	}
-	form := formOf(p)
-	r := rarities[lineByID(p.Species).Rarity]
-	head := []node{{"type": "text", "text": p.Name}, {"type": "badge", "text": r.name, "tone": r.tone}}
-	if p.Shiny {
-		head = append(head, node{"type": "badge", "text": "✦ Shiny", "tone": "warning"})
-	}
-	lv := level(p.XP)
-	next := xpFor(lv + 1)
-	toEgg := turnsPerEgg - s.st.Turns%turnsPerEgg
-	eggs := fmt.Sprintf("%d (next in %d turns)", s.st.Eggs, toEgg)
-	if s.st.Eggs >= maxEggs {
-		eggs = fmt.Sprintf("%d (full)", s.st.Eggs)
-	}
-	var stats []string
-	for i, n := range statNames {
-		stats = append(stats, n, fmt.Sprintf("%s %d", strings.Repeat("●", p.Stats[i])+strings.Repeat("○", 10-p.Stats[i]), p.Stats[i]))
-	}
-	var dexRows []node
-	seen, no := 0, 0
-	for _, l := range dex {
-		r := rarities[l.Rarity]
-		for _, f := range l.Forms {
-			no++
-			name := fmt.Sprintf("#%03d ???", no)
-			if shiny, ok := s.st.Seen[f.ID]; ok {
-				seen++
-				name = fmt.Sprintf("#%03d %s", no, f.Name)
-				if shiny {
-					name += " ✦"
-				}
-			}
-			dexRows = append(dexRows, node{"cells": []any{name, node{"type": "badge", "text": r.name, "tone": r.tone}}})
-		}
-	}
-	var pastRows []node
-	for _, q := range s.st.Past {
-		pastRows = append(pastRows, node{"cells": []any{q.Title(), formOf(&q).Name, strconv.Itoa(level(q.XP)),
-			node{"type": "button", "id": "use-" + strconv.FormatInt(q.Born.UnixNano(), 10), "label": "Use"}}})
-	}
-	mems := s.st.sortedMemories()
-	memKids := []node{text("Nothing yet. It learns while it sleeps, or ask @"+mentionName(p)+" to remember something.", true)}
-	if len(mems) > 0 {
-		var rows []node
-		for _, m := range mems {
-			id := strconv.Itoa(m.ID)
-			pin := map[bool]string{true: "Unpin", false: "Pin"}[m.Pinned]
-			rows = append(rows, node{"cells": []any{m.Text, strconv.Itoa(m.Uses),
-				node{"type": "button", "id": "mem-pin-" + id, "label": pin},
-				node{"type": "button", "id": "mem-del-" + id, "label": "Forget",
-					"confirm": node{"title": "Forget this?", "text": m.Text, "confirm_label": "Forget"}}}})
-		}
-		memKids = []node{{"type": "table", "columns": []node{{"title": "Memory"}, {"title": "Used", "width": 48},
-			{"title": "", "width": 64}, {"title": "", "width": 64}}, "rows": rows}}
-	}
-	todo := s.st.pending()
-	todoKids := []node{text("Nothing pending. It looks in your Teams while you work.", true)}
-	if len(todo) > 0 {
-		today := now.Format("2006-01-02")
-		var rows []node
-		for _, c := range todo {
-			id := strconv.Itoa(c.ID)
-			due := "—"
-			if c.Due < today && c.Due != "" {
-				due = "late"
-			} else if c.Due == today {
-				due = "today"
-			} else if d, err := time.Parse("2006-01-02", c.Due); err == nil {
-				due = d.Format("Jan 2")
-			}
-			what, yes, no := c.What, node{"type": "button", "id": "todo-done-" + id, "label": "Done"},
-				node{"type": "button", "id": "todo-drop-" + id, "label": "Not it",
-					"confirm": node{"title": "Drop this?", "text": c.What, "confirm_label": "Drop"}}
-			if c.State == "asking" {
-				what += " — looks done: " + c.Evidence.Text
-				yes["label"], no = "Yes, done", node{"type": "button", "id": "todo-not_yet-" + id, "label": "Not yet"}
-			}
-			rows = append(rows, node{"cells": []any{what, c.Who, due, yes, no}})
-		}
-		todoKids = []node{{"type": "table", "columns": []node{{"title": "Pending"}, {"title": "Who", "width": 90},
-			{"title": "Due", "width": 56}, {"title": "", "width": 80}, {"title": "", "width": 64}}, "rows": rows}}
-	}
-	born := fmt.Sprintf("%s · born %s", form.Name, p.Born.Local().Format("Jan 2"))
-	if nf, ok := nextForm(p); ok {
-		born += fmt.Sprintf(" · evolves at Lv %d", nf.Level)
-	}
-	kids := []node{
-		pixels(sprite(form.ID, "idle", 0, p.Shiny, 0), 3, ""),
-		{"type": "row", "children": head},
-		text(born, true),
-		kv("Level", fmt.Sprintf("%d (%d/%d xp)", lv, p.XP, next),
-			"Eggs", eggs),
-		{"type": "progress", "value": float64(p.XP-xpFor(lv)) / float64(next-xpFor(lv))},
-		{"type": "row", "children": []node{hatch}},
-		{"type": "section", "id": "s-todo", "title": "Pending", "badge": strconv.Itoa(len(todo)), "children": todoKids},
-		s.fixSection(),
-		{"type": "section", "id": "s-stats", "title": "Stats", "children": []node{kv(stats...)}},
-		{"type": "section", "id": "s-mem", "title": "Memories", "open": false, "badge": strconv.Itoa(len(mems)), "children": memKids},
-		{"type": "section", "id": "s-name", "title": "Name", "open": false, "children": []node{
-			{"type": "row", "children": []node{
-				{"type": "input", "id": "name", "placeholder": "New name"},
-				{"type": "button", "id": "rename", "label": "Rename"},
-			}},
-		}},
-		{"type": "section", "id": "s-dex", "title": "Collection", "badge": fmt.Sprintf("%d/%d", seen, no), "children": []node{
-			{"type": "table", "columns": []node{{"title": "Form"}, {"title": "Rarity", "width": 110}}, "rows": dexRows},
-		}},
-	}
-	if len(pastRows) > 0 {
-		kids = append(kids, node{"type": "section", "id": "s-past", "title": "Your pets", "badge": strconv.Itoa(len(pastRows)), "children": []node{
-			{"type": "table", "columns": []node{{"title": "Pet"}, {"title": "Form"}, {"title": "Lv", "width": 40}, {"title": "", "width": 64}}, "rows": pastRows},
-		}})
-	}
-	return node{"type": "column", "children": kids}
-}
-
 // render sends each panel whose tree changed.
 func (s *server) render() {
 	if !s.ready {
@@ -575,6 +440,8 @@ func (s *server) act(action string, values map[string]any) {
 			s.react("surprise")
 			s.say("hatch")
 		}
+	case "chat-show":
+		s.request("sessions/show", node{"agent": s.chat.agent, "session": s.chat.session}, pendingCall{})
 	case "rename":
 		name, _ := values["name"].(string)
 		if name = strings.TrimSpace(name); p != nil && name != "" {
@@ -584,7 +451,26 @@ func (s *server) act(action string, values map[string]any) {
 			p.Name = name
 		}
 	default:
-		if id, ok := strings.CutPrefix(action, "mem-pin-"); ok {
+		if _, ok := strings.CutPrefix(action, "ask-"); ok {
+			if q, _ := values[action].(string); strings.TrimSpace(q) != "" {
+				s.chatMessage(strings.TrimSpace(q))
+				s.asks++
+			}
+		} else if _, ok := strings.CutPrefix(action, "remember-"); ok {
+			if t, _ := values[action].(string); strings.TrimSpace(t) != "" {
+				if _, err := s.st.remember(t, false, "owner", now); err != nil {
+					s.talk.say(line{Kind: "memory_refused", Text: "não guardei: " + err.Error(), Prio: 2}, now, s.asleep)
+				}
+				s.remembers++
+			}
+		} else if session, ok := strings.CutPrefix(action, "owned-show-"); ok {
+			for _, o := range s.st.Owned {
+				if o.Session == session {
+					s.request("sessions/show", node{"agent": o.Agent, "session": o.Session}, pendingCall{owned: o.key()})
+					break
+				}
+			}
+		} else if id, ok := strings.CutPrefix(action, "mem-pin-"); ok {
 			if n, err := strconv.Atoi(id); err == nil {
 				if i := s.st.memoryAt(n); i >= 0 {
 					s.st.pin(n, !s.st.Memories[i].Pinned)

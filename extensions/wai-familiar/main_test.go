@@ -564,18 +564,6 @@ func TestEvolveSpeaks(t *testing.T) {
 	}
 }
 
-func TestCardShowsTheNextEvolution(t *testing.T) {
-	h := start(t, t.TempDir())
-	h.action("hatch")
-	for id, want := range map[string]bool{"gosma": true, "gosmao": false} {
-		h.s.st.Pet.Species, h.s.st.Pet.XP = "gotinha", xpFor(map[string]int{"gosma": 5, "gosmao": 15}[id])
-		b, _ := json.Marshal(h.s.cardTree(h.now))
-		if got := strings.Contains(string(b), "evolves at Lv"); got != want {
-			t.Errorf("%s card evolves text: %v", id, got)
-		}
-	}
-}
-
 func TestWalkStaysOnStage(t *testing.T) {
 	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
 	s := newServer(&bytes.Buffer{}, func() time.Time { return now }, seeded())
@@ -735,7 +723,7 @@ func TestPetsTable(t *testing.T) {
 	h.action("hatch")
 	old := h.s.st.Past[0]
 	b, _ := json.Marshal(h.s.cardTree(h.now))
-	for _, want := range []string{`"id":"s-past"`, `"title":"Your pets"`, `{"title":"Pet"},{"title":"Form"},{"title":"Lv","width":40},{"title":"","width":64}`,
+	for _, want := range []string{`"id":"s-past"`, `"title":"Past familiars"`, `{"title":"Familiar"},{"title":"Form"},{"title":"Lv","width":40},{"title":"","width":64}`,
 		fmt.Sprintf(`{"id":"use-%d","label":"Use","type":"button"}`, old.Born.UnixNano())} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("card lacks %s\n%s", want, b)

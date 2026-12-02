@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -293,57 +292,3 @@ func withOffer(pick, name string) string {
 }
 
 var reasonLabels = map[string]string{"ci_failed": "CI failed", "conflict": "conflict", "changes_requested": "changes requested"}
-
-// status is an ended fix's status in the card.
-func (f *Fix) status() string {
-	switch f.State {
-	case "fixed":
-		return "fixed: " + f.Report
-	case "failed":
-		return "couldn't fix: " + f.Report
-	}
-	return f.State
-}
-
-// fixSection is the card's Fixes: the running fix, the PRs needing attention by URL, then the other ended fixes, newest first.
-func (s *server) fixSection() node {
-	button := func(id, label string) node { return node{"type": "button", "id": id, "label": label} }
-	show := func(f *Fix) any {
-		if f == nil || f.Session == "" {
-			return ""
-		}
-		return button("fix-show-"+f.URL, "Open session")
-	}
-	var rows []node
-	run := s.st.fixing()
-	if run != nil {
-		rows = append(rows, node{"cells": []any{prName(run.URL), "fixing…", button("fix-cancel-"+run.URL, "Cancel"), show(run)}})
-	}
-	var urls []string
-	for url, reason := range s.prs {
-		if attention(reason) && (run == nil || url != run.URL) {
-			urls = append(urls, url)
-		}
-	}
-	slices.Sort(urls)
-	for _, url := range urls {
-		status, f := reasonLabels[s.prs[url]], s.st.fixOf(url)
-		if f != nil {
-			status += " · " + f.status()
-		}
-		start := button("fix-start-"+url, "Fix")
-		start["confirm"] = node{"title": "Fix this PR?", "text": "A background session fixes " + prName(url) + " and pushes to its branch. It never merges or deploys.", "confirm_label": "Fix"}
-		rows = append(rows, node{"cells": []any{prName(url), status, start, show(f)}})
-	}
-	ended := slices.DeleteFunc(slices.Clone(s.st.Fixes), func(f Fix) bool { return f.State == "running" || attention(s.prs[f.URL]) })
-	slices.SortStableFunc(ended, func(a, b Fix) int { return b.Started.Compare(a.Started) })
-	for i := range ended {
-		rows = append(rows, node{"cells": []any{prName(ended[i].URL), ended[i].status(), "", show(&ended[i])}})
-	}
-	kids := []node{{"type": "text", "text": "No PR needs a fix.", "muted": true}}
-	if len(rows) > 0 {
-		kids = []node{{"type": "table", "columns": []node{{"title": "Pull request", "width": 120}, {"title": "Status"},
-			{"title": "", "width": 64}, {"title": "", "width": 96}}, "rows": rows}}
-	}
-	return node{"type": "section", "id": "s-fix", "title": "Fixes", "badge": strconv.Itoa(s.countPRs(attention)), "children": kids}
-}

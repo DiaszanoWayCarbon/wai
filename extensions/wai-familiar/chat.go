@@ -25,7 +25,8 @@ type chat struct {
 	from           int    // the session's item count before the turn in flight
 	request        string // the permission or question its session waits on
 	showAt         time.Time
-	since          int // the id of the call that opened the session
+	since          int                   // the id of the call that opened the session
+	last           struct{ Q, A string } // the last question and its full answer, for the card; not saved
 }
 
 type pendingCall struct {
@@ -144,6 +145,7 @@ func (s *server) chatSend(text string) {
 		prompt = s.brief() + "\n\n" + text
 	}
 	c.busy = true
+	c.last.Q, c.last.A = text, ""
 	s.talk.say(line{Kind: "chat_wait", Text: "…", Prio: 3, Sticky: true}, s.now(), s.asleep)
 	if c.session == "" {
 		s.request("sessions/open", node{"background": true, "prompt": prompt, "send": true}, pendingCall{})
@@ -258,6 +260,7 @@ func (s *server) chatAnswer(items []struct{ Kind, Text string }, first int) {
 	now := s.now()
 	for i := len(items) - 1; i >= 0 && first+i >= s.chat.from; i-- {
 		if items[i].Kind == "agent" && items[i].Text != "" {
+			s.chat.last.A = items[i].Text
 			text, rest := firstLine(items[i].Text)
 			s.talk.say(line{Kind: "chat_answer", Text: text, Prio: 3, Sticky: true, More: rest}, now, s.asleep)
 			s.chatNext()
