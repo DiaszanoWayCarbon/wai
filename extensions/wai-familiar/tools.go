@@ -14,6 +14,7 @@ var hostMethod = map[string]string{
 	"prompt_session": "sessions/prompt",
 	"show_session":   "sessions/show",
 	"cancel_session": "sessions/cancel",
+	"close_session":  "sessions/close",
 }
 
 // bridged makes a tool call of the pet's session on wai. handle routes wai's answer back to
@@ -61,11 +62,13 @@ func (s *server) bridged(b bridgeCall) {
 		args = map[string]any{}
 	}
 	var params any = args
+	pc := pendingCall{reply: b.reply}
 	switch method {
 	case "sessions/list":
 		params = nil
 	case "sessions/open":
 		args["background"] = true // the user sees it only through show_session
+		pc.text, _ = args["prompt"].(string)
 	default:
 		agent, _ := args["agent"].(string)
 		session, _ := args["session"].(string)
@@ -78,8 +81,14 @@ func (s *server) bridged(b bridgeCall) {
 			refuse("that is your own session: answer here instead")
 			return
 		}
+		if o := s.st.ownedOf(agent, session); o != nil && (method == "sessions/show" || method == "sessions/close") {
+			pc.owned = o.key()
+		} else if method == "sessions/close" {
+			refuse("you can close only the sessions you opened")
+			return
+		}
 	}
-	s.request(method, params, pendingCall{reply: b.reply})
+	s.request(method, params, pc)
 }
 
 // bridgedAnswer is wai's answer to a bridged call, as the tool's reply.

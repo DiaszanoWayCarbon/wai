@@ -39,6 +39,8 @@ var tools = []node{
 		"inputSchema": object(target, "agent", "session")},
 	{"name": "cancel_session", "description": "Cancel the turn a wai session is running.",
 		"inputSchema": object(target, "agent", "session")},
+	{"name": "close_session", "description": "Close a wai session you opened, once its result was reported to the user; never one the user is looking at.",
+		"inputSchema": object(target, "agent", "session")},
 	{"name": "my_prs", "description": "The user's open pull requests that need them (URL and reason), from the wai-waycarbon extension.",
 		"inputSchema": object(node{})},
 	{"name": "recall", "description": "Look up what you know about how the user works; call it before answering anything about their habits or preferences.",

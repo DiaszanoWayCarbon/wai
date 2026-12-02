@@ -16,6 +16,7 @@ type line struct {
 	Show       bool   // a click shows the session that waits on the user
 	More       string // the rest of an answer; a click says its next part
 	Commit     int    // the commitment a reminder is about; 0 for none
+	Key        string // the session a task_needs click shows, agent\x00session
 }
 
 const (
@@ -49,7 +50,7 @@ func (sp *speech) show(l line, now time.Time) {
 func (sp *speech) say(l line, now time.Time, asleep bool) {
 	// A PR's line is said once per PR, whatever text it picked.
 	same := func(q line) bool {
-		return q.URL == l.URL && (q.Text == l.Text || l.URL != "" && q.Kind == l.Kind)
+		return q.URL == l.URL && q.Key == l.Key && (q.Text == l.Text || l.URL != "" && q.Kind == l.Kind)
 	}
 	if sp.cur != nil && same(*sp.cur) {
 		return

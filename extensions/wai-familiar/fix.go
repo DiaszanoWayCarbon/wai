@@ -112,6 +112,7 @@ func (s *server) fixAnswered(call pendingCall, m message) {
 			if ok {
 				s.st.addFixSession(r.Agent, r.Session)
 				s.request("sessions/cancel", node{"agent": r.Agent, "session": r.Session}, pendingCall{fix: call.fix})
+				s.ownedOpened(call.id, r.Agent, r.Session, "fix", prName(call.fix)).Done = true
 				s.save()
 			}
 			return
@@ -127,8 +128,16 @@ func (s *server) fixAnswered(call pendingCall, m message) {
 		}
 		s.st.FixesToday++
 		s.fixSince = call.id
+		s.ownedOpened(call.id, r.Agent, r.Session, "fix", prName(f.URL))
 		s.note("started fixing PR " + prName(f.URL))
 		s.save()
+	case "sessions/show":
+		if f != nil && !failed {
+			if o := s.st.ownedOf(f.Agent, f.Session); o != nil {
+				o.Shown = true
+				s.save()
+			}
+		}
 	case "sessions/read":
 		if f == nil || f.State != "running" {
 			return
@@ -241,6 +250,9 @@ func (st *State) fixSession(agent, session string) bool {
 // endFix ends the fix, with its report bubble when bubble is set.
 func (s *server) endFix(f *Fix, state, report string, bubble bool) {
 	f.State, f.Report = state, report
+	if o := s.st.ownedOf(f.Agent, f.Session); bubble && o != nil {
+		o.Done = true
+	}
 	name := prName(f.URL)
 	s.talk.drop(func(l line) bool { return l.Kind == "fix_needs" })
 	switch state {
@@ -257,6 +269,7 @@ func (s *server) endFix(f *Fix, state, report string, bubble bool) {
 		s.talk.say(line{Kind: "fix_done", Text: cut(fmt.Sprintf(text, name, report), maxBubble), Prio: 3, Sticky: true, URL: f.URL}, s.now(), s.asleep)
 	}
 	s.save()
+	s.tidyOwned()
 }
 
 // fixTool answers fix_pr from the pet's session; false for any other tool.

@@ -36,6 +36,7 @@ type pendingCall struct {
 	dream        bool               // the digest's; text is the session's title
 	key          string             // the digest's read: agent\x00session
 	fix          string             // the PR whose fix the call is about
+	owned        string             // the owned session the call is about: agent\x00session
 }
 
 func (c *chat) own(agent, session *string) bool {
@@ -110,8 +111,9 @@ Answer in Brazilian Portuguese.
 Start every answer with one sentence of at most 140 characters that stands on its own; add detail only after a blank line, and only when needed.
 The user's open pull requests:
 %s
-You have wai tools (MCP server "familiar"): list_sessions, read_session, open_session, prompt_session, show_session, cancel_session, my_prs, recall, remember, forget, list_memories, list_commitments, resolve_commitment and fix_pr.
+You have wai tools (MCP server "familiar"): list_sessions, read_session, open_session, prompt_session, show_session, cancel_session, close_session, my_prs, recall, remember, forget, list_memories, list_commitments, resolve_commitment and fix_pr.
 To fix one of the user's pull requests, call fix_pr(url), only when the user asked you to fix that pull request; it opens its own session and reports in a bubble. For other long work, open a new session with open_session instead of doing it here, so you stay free to answer.
+Close a session with close_session only if you opened it and its result was already reported to the user; never close one the user is looking at.
 Your sessions stay in the background and you talk to the user only through your bubble: call show_session only when the user asks to see a session.
 You cannot answer another session's permission requests or questions: tell the user it needs them.
 What you remember about how the user works, kept until they say otherwise:
@@ -171,11 +173,15 @@ func (s *server) answered(call pendingCall, m message) {
 		s.fixAnswered(call, m)
 		return
 	}
+	if call.owned != "" {
+		s.ownedAnswered(call, m)
+		return
+	}
 	c := &s.chat
 	failed := m.Error != nil
 	switch call.method {
 	case "sessions/list":
-		var list []struct{ Agent, Session, State *string }
+		var list []listRow
 		if json.Unmarshal(m.Result, &list) != nil || m.Result == nil {
 			return
 		}
@@ -199,6 +205,7 @@ func (s *server) answered(call pendingCall, m message) {
 			s.chatGone()
 		}
 		s.fixListed(call.id, fixAlive, fixNow)
+		s.ownedListed(call.id, list)
 	case "sessions/open":
 		var r struct{ Agent, Session string }
 		if failed || json.Unmarshal(m.Result, &r) != nil || r.Session == "" {
@@ -311,6 +318,10 @@ func (s *server) clicked(id string) {
 		return
 	}
 	if !c.Show {
+		return
+	}
+	if c.Kind == "task_needs" {
+		s.request("sessions/show", node{"agent": strings.SplitN(c.Key, "\x00", 2)[0], "session": strings.SplitN(c.Key, "\x00", 2)[1]}, pendingCall{owned: c.Key})
 		return
 	}
 	if c.Kind == "fix_needs" {

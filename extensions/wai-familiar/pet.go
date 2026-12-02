@@ -178,6 +178,7 @@ type State struct {
 	Fixes          []Fix               `json:"fixes,omitempty"`        // kept across pets, the last of each PR, newest last
 	FixDay         string              `json:"fix_day,omitempty"`      // the local day FixesToday counts
 	FixesToday     int                 `json:"fixes_today,omitempty"`
+	Owned          []Owned             `json:"owned,omitempty"`        // the fix and task sessions the Familiar opened and has not closed
 	FixSessions    []string            `json:"fix_sessions,omitempty"` // every session a fix opened, agent\x00session, the last maxFixes; the digest skips them
 }
 

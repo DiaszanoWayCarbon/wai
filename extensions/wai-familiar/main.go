@@ -676,6 +676,9 @@ func (s *server) handle(m message) {
 			Agent, Session, State *string
 		}
 		json.Unmarshal(m.Params, &p)
+		if p.State != nil {
+			s.ownedState(p.Agent, p.Session, *p.State)
+		}
 		if s.chat.own(p.Agent, p.Session) {
 			return
 		}
@@ -703,6 +706,7 @@ func (s *server) handle(m message) {
 			Reason         string
 		}
 		json.Unmarshal(m.Params, &p)
+		s.ownedEnded(p.Agent, p.Session)
 		if s.chat.own(p.Agent, p.Session) {
 			s.chatTurnEnded(p.Reason)
 			s.render()
@@ -772,6 +776,9 @@ func (s *server) handle(m message) {
 			Message        string
 		}
 		json.Unmarshal(m.Params, &p)
+		if s.ownedNeeds(p.Agent, p.Session, p.Request, cmp.Or(p.Title, p.Message)) {
+			s.render()
+		}
 		if s.chat.own(p.Agent, p.Session) {
 			s.chatNeeds(p.Request, cmp.Or(p.Title, p.Message))
 			s.render()
@@ -782,6 +789,9 @@ func (s *server) handle(m message) {
 			Request        string
 		}
 		json.Unmarshal(m.Params, &p)
+		if s.ownedResolved(p.Agent, p.Session, p.Request) {
+			s.render()
+		}
 		if s.chat.own(p.Agent, p.Session) {
 			s.chatResolved(p.Request)
 			s.render()
@@ -795,6 +805,7 @@ func (s *server) handle(m message) {
 		}
 		delete(s.pending, id)
 		if call.reply != nil {
+			s.ownedBridged(call, m)
 			call.reply <- bridgedAnswer(m)
 			return
 		}
