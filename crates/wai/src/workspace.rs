@@ -5726,6 +5726,7 @@ pub(crate) mod tests {
     }
 
     /// A state whose one session is hidden by `opener`, with `installed` extensions: launched.
+    #[cfg(unix)]
     fn launch_hidden<'a>(
         opener: Option<&str>,
         installed: bool,
@@ -5762,6 +5763,7 @@ pub(crate) mod tests {
     }
 
     /// A session hidden by an enabled extension stays hidden after a restart.
+    #[cfg(unix)]
     #[gpui_kit::test]
     fn restore_keeps_hidden_sessions_of_an_enabled_opener(cx: &mut TestAppContext) {
         let (workspace, cx, _tmp) = launch_hidden(Some("opener"), true, "", cx);
@@ -5773,6 +5775,7 @@ pub(crate) mod tests {
     }
 
     /// Its opener removed meanwhile: nothing could ever show it, so it is visible.
+    #[cfg(unix)]
     #[gpui_kit::test]
     fn restore_unhides_sessions_of_a_missing_opener(cx: &mut TestAppContext) {
         let (workspace, cx, _tmp) = launch_hidden(Some("gone"), false, "", cx);
@@ -5784,6 +5787,7 @@ pub(crate) mod tests {
     }
 
     /// Its opener crashed meanwhile: nothing could show it, so it is visible.
+    #[cfg(unix)]
     #[gpui_kit::test]
     fn crashed_opener_unhides_its_sessions(cx: &mut TestAppContext) {
         let (workspace, cx, _tmp) = launch_hidden(Some("opener"), true, "--crash", cx);
@@ -5793,6 +5797,7 @@ pub(crate) mod tests {
     }
 
     /// With only a hidden session open, an empty pane still offers to start one.
+    #[cfg(unix)]
     #[gpui_kit::test]
     fn empty_pane_hint_ignores_hidden_sessions(cx: &mut TestAppContext) {
         use crate::sidebar::tests::label;
