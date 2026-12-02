@@ -436,6 +436,7 @@ impl Workspace {
             }
             this.close_gone_panels(&live, window, cx);
             this.sync_contributions(cx);
+            this.unhide_orphans(cx);
             let mentions = host.read(cx).mentions();
             if mentions != this.ext_mentions {
                 this.ext_mentions = mentions.clone();
@@ -964,6 +965,10 @@ impl Workspace {
             if let Some(slot @ None) = panes.get_mut(saved.pane) {
                 *slot = Some(session.clone());
             }
+            let opener = saved.hidden_by.as_deref().and_then(|e| ExtId::new(e).ok());
+            if let Some(opener) = opener.filter(|e| self.ext_host.read(cx).is_enabled(e)) {
+                self.hidden.insert(session.entity_id(), opener);
+            }
             session.update(cx, |s, cx| {
                 s.model.name = saved.name;
                 s.load(true, window, cx)
@@ -987,6 +992,7 @@ impl Workspace {
             self.focused_pane = self.lay_out_area(ix, None, cx);
         }
         self.focus_pane(self.focused_pane, window, cx);
+        self.unhide_orphans(cx);
         self.save_state(cx);
         let (files, active) = match state.project.as_deref() == Some(self.project.as_path()) {
             true => (state.open_files, state.active_file),
@@ -1102,6 +1108,10 @@ impl Workspace {
                 cwd: s.cwd.clone(),
                 pane: pane(session).unwrap_or(MAX_PANES),
                 name: s.model.name.clone(),
+                hidden_by: self
+                    .hidden
+                    .get(&session.entity_id())
+                    .map(|e| e.as_str().to_string()),
             }
         });
         let unrestored = self.unrestored.iter().cloned();
@@ -1331,6 +1341,7 @@ impl Workspace {
                 // Its pane keeps the notice; the next launch does not try again.
                 ChatEvent::RestoreFailed => {
                     this.sessions.retain(|s| s != session);
+                    this.hidden.remove(&session.entity_id());
                     this.ungroup(&session.read(cx).id);
                     this.sync_agents(cx);
                     this.save_state(cx);
@@ -1457,6 +1468,19 @@ impl Workspace {
     /// Whether an extension opened `session` in the background and it was not shown yet.
     pub(crate) fn is_hidden(&self, session: &Entity<ChatSession>) -> bool {
         self.hidden.contains_key(&session.entity_id())
+    }
+
+    /// A session hidden by an extension that is gone or disabled would stay hidden for good:
+    /// the owner sees it again.
+    pub(crate) fn unhide_orphans(&mut self, cx: &mut Context<Self>) {
+        let host = self.ext_host.read(cx);
+        let before = self.hidden.len();
+        self.hidden.retain(|_, opener| host.is_enabled(opener));
+        if self.hidden.len() != before {
+            self.sync_agents(cx);
+            self.save_state(cx);
+            cx.notify();
+        }
     }
 
     /// The open sessions the owner sees: all but the hidden ones, in order.
@@ -5555,6 +5579,7 @@ pub(crate) mod tests {
             cwd: std::env::temp_dir(),
             pane,
             name: None,
+            hidden_by: None,
         }
     }
 
@@ -5592,6 +5617,7 @@ pub(crate) mod tests {
                 cwd: canonical(&std::env::temp_dir()),
                 pane: 0,
                 name: None,
+                hidden_by: None,
             }]
         );
         assert_eq!(state.project, Some(canonical(&std::env::temp_dir())));
@@ -5657,6 +5683,63 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(notify::sent(), []);
+    }
+
+    /// A state whose one session is hidden by `opener`, with `installed` extensions: launched.
+    fn launch_hidden<'a>(
+        opener: Option<&str>,
+        installed: bool,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<Workspace>,
+        &'a mut VisualTestContext,
+        tempfile::TempDir,
+    ) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        if installed {
+            let manifest = "id = \"opener\"\nname = \"Opener\"\nversion = \"1.0.0\"\n\
+                permissions = [\"process\"]\n[process]\ncommand = \"bin/run\"\n";
+            crate::ext_host::tests::install(tmp.path(), &config, manifest, "", "");
+        }
+        let path = tmp.path().join("state.json");
+        let mut session = saved("fake", "abc", super::MAX_PANES);
+        session.hidden_by = opener.map(str::to_string);
+        let state = AppState {
+            open_sessions: vec![session],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(path));
+        workspace.update(cx, |w, cx| {
+            w.user_dir = config;
+            w.start_extensions(cx);
+        });
+        launch(&workspace, cx);
+        (workspace, cx, tmp)
+    }
+
+    /// A session hidden by an enabled extension stays hidden after a restart.
+    #[gpui_kit::test]
+    fn restore_keeps_hidden_sessions_of_an_enabled_opener(cx: &mut TestAppContext) {
+        let (workspace, cx, _tmp) = launch_hidden(Some("opener"), true, cx);
+        workspace.read_with(cx, |w, _| {
+            assert_eq!(w.sessions.len(), 1);
+            assert!(w.is_hidden(&w.sessions[0]));
+            assert_eq!(w.visible_sessions().count(), 0);
+        });
+    }
+
+    /// Its opener removed meanwhile: nothing could ever show it, so it is visible.
+    #[gpui_kit::test]
+    fn restore_unhides_sessions_of_a_missing_opener(cx: &mut TestAppContext) {
+        let (workspace, cx, _tmp) = launch_hidden(Some("gone"), false, cx);
+        workspace.read_with(cx, |w, _| {
+            assert_eq!(w.sessions.len(), 1);
+            assert!(!w.is_hidden(&w.sessions[0]));
+            assert_eq!(w.visible_sessions().count(), 1);
+        });
     }
 
     /// A session of an agent the settings do not have (a broken file at launch, a pending

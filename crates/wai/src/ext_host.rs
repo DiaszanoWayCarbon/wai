@@ -244,6 +244,11 @@ impl ExtHost {
         cx.notify();
     }
 
+    /// Whether `id` is installed and enabled.
+    pub fn is_enabled(&self, id: &ExtId) -> bool {
+        self.enabled.iter().any(|i| i.manifest.id == *id)
+    }
+
     /// Kills its process now, on this thread; its contributions go (uninstall).
     pub fn stop(&mut self, id: &ExtId, cx: &mut Context<Self>) {
         self.running.remove(id);
@@ -726,7 +731,7 @@ pub(crate) mod tests {
 
     use super::{PanelIcon, panel_icon};
     use crate::chat::{ChatItem, ChatSession, TurnState};
-    use crate::workspace::tests::{fake_settings, gated, open, start_now, wait_until};
+    use crate::workspace::tests::{fake_settings, gated, open, open_at, start_now, wait_until};
     use crate::workspace::{Pane, Workspace};
 
     /// A binary of this workspace, next to the test binary's `deps/`.
@@ -1155,6 +1160,74 @@ pub(crate) mod tests {
             assert!(w.panes.iter().any(|p| p.session() == Some(&session)));
         });
         assert_eq!(list["result"][0]["hidden"], json!(false));
+    }
+
+    const BG_OPENER: &str = "id = \"opener\"\nname = \"Opener\"\nversion = \"1.0.0\"\n\
+        permissions = [\"process\", \"sessions:read\", \"sessions:control\"]\n\
+        [process]\ncommand = \"bin/run\"\n";
+    const OPEN_HIDDEN: &str = r#"--call 'sessions/open {"agent": "fake", "prompt": "go", "send": true, "background": true}'"#;
+
+    /// The hidden flag is saved with the extension that set it.
+    #[gpui_kit::test]
+    fn hidden_flag_is_saved_with_its_opener(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install(tmp.path(), &config, BG_OPENER, OPEN_HIDDEN, "");
+        let path = tmp.path().join("state.json");
+        cx.executor().allow_parking();
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(path.clone()));
+        crate::workspace::tests::launch(&workspace, cx);
+        while crate::workspace::tests::question(&workspace, cx).is_some() {
+            crate::workspace::tests::click("approval-allow", cx);
+        }
+        workspace.update(cx, |w, cx| {
+            w.user_dir = config;
+            w.start_extensions(cx);
+        });
+        reply(&log_path(tmp.path(), "opener"), 1, cx);
+        wait_until(cx, "the session", |cx| {
+            workspace.read_with(cx, |w, _| w.sessions.len() == 1)
+        });
+        workspace.update(cx, |w, cx| w.save_state(cx));
+        let saved = wai_settings::AppState::load(&path).open_sessions;
+        assert_eq!(saved[0].hidden_by.as_deref(), Some("opener"));
+    }
+
+    /// Its opener off or gone, a hidden session is the owner's to see.
+    #[gpui_kit::test]
+    fn disabling_the_opener_unhides_its_sessions(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install(tmp.path(), &config, BG_OPENER, OPEN_HIDDEN, "");
+        let (workspace, cx) = workspace_at(&config, fake_settings(""), cx);
+        reply(&log_path(tmp.path(), "opener"), 1, cx);
+        assert_eq!(
+            workspace.read_with(cx, |w, _| w.visible_sessions().count()),
+            0
+        );
+        disable_first(&workspace, cx);
+        wait_until(cx, "the session shows", |cx| {
+            workspace.read_with(cx, |w, _| w.visible_sessions().count() == 1)
+        });
+    }
+
+    #[gpui_kit::test]
+    fn uninstalling_the_opener_unhides_its_sessions(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install(tmp.path(), &config, BG_OPENER, OPEN_HIDDEN, "");
+        let (workspace, cx) = workspace_at(&config, fake_settings(""), cx);
+        reply(&log_path(tmp.path(), "opener"), 1, cx);
+        assert_eq!(
+            workspace.read_with(cx, |w, _| w.visible_sessions().count()),
+            0
+        );
+        let id = ExtId::new("opener").unwrap();
+        let host = workspace.read_with(cx, |w, _| w.ext_host.clone());
+        host.update(cx, |h, cx| h.stop(&id, cx));
+        wait_until(cx, "the session shows", |cx| {
+            workspace.read_with(cx, |w, _| w.visible_sessions().count() == 1)
+        });
     }
 
     /// A session the owner starts is never hidden.

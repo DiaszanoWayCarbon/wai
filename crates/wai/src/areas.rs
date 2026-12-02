@@ -604,6 +604,7 @@ mod tests {
             cwd: std::env::temp_dir(),
             pane,
             name: None,
+            hidden_by: None,
         };
         let panes: Vec<String> = ["a", "gone", "b"].map(String::from).into();
         let state = AppState {

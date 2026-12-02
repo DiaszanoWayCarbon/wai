@@ -4196,6 +4196,7 @@ mod tests {
                 cwd: root.clone(),
                 pane: 0,
                 name: None,
+                hidden_by: None,
             }],
             ..AppState::default()
         };
@@ -4391,6 +4392,7 @@ mod tests {
                 cwd: sup.clone(),
                 pane: 0,
                 name: None,
+                hidden_by: None,
             }],
             ..AppState::default()
         };

@@ -645,6 +645,9 @@ pub struct OpenSession {
     /// The user's name for the session; `None` shows the agent's title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The extension that opened it in the background; the session stays hidden while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_by: Option<String>,
 }
 
 impl Default for AppState {
@@ -1144,6 +1147,16 @@ mod tests {
     }
 
     #[test]
+    fn open_session_without_hidden_by_loads() {
+        let old =
+            r#"{"open_sessions": [{"agent": "a", "session_id": "s", "cwd": "/x", "pane": 0}]}"#;
+        let state: AppState = serde_json::from_str(old).unwrap();
+        assert_eq!(state.open_sessions[0].hidden_by, None);
+        let json = serde_json::to_string(&state.open_sessions[0]).unwrap();
+        assert!(!json.contains("hidden_by"), "{json}");
+    }
+
+    #[test]
     fn state_roundtrip_and_corrupt_falls_back() {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("wai").join("state.json");
@@ -1155,6 +1168,7 @@ mod tests {
                 cwd: "/tmp/proj".into(),
                 pane: 1,
                 name: Some("Mine".into()),
+                hidden_by: None,
             }],
             terminal_visible: true,
             sidebar_width: 300.0,
