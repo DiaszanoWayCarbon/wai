@@ -93,7 +93,23 @@ func (s *server) headTree() node {
 	}}}}
 }
 
-func (s *server) needsTree() (node, int) {
+// dueLabel is a commitment's due day as the card shows it: late, today or a short date.
+func dueLabel(due string, now time.Time) string {
+	today := now.Format("2006-01-02")
+	switch d, err := time.Parse("2006-01-02", due); {
+	case due == "":
+		return ""
+	case due < today:
+		return "late"
+	case due == today:
+		return "today"
+	case err == nil:
+		return d.Format("Jan 2")
+	}
+	return due
+}
+
+func (s *server) needsTree(now time.Time) (node, int) {
 	var items []node
 	if s.st.fixing() == nil {
 		var urls []string
@@ -123,7 +139,7 @@ func (s *server) needsTree() (node, int) {
 		if u := webLink(c.Link); u != "" {
 			acts = append(acts, link(u))
 		}
-		items = append(items, item(what, strings.TrimSpace(c.Who+" "+c.Due), acts...))
+		items = append(items, item(what, strings.TrimSpace(c.Who+" "+dueLabel(c.Due, now)), acts...))
 	}
 	for _, o := range s.st.Owned {
 		if o.Waiting != "" {
@@ -171,7 +187,7 @@ func (s *server) answerTree() node {
 
 func (s *server) nowTab(now time.Time, name string) ([]node, int) {
 	var kids []node
-	needs, n := s.needsTree()
+	needs, n := s.needsTree(now)
 	for _, k := range []node{needs, s.workingTree(), s.answerTree()} {
 		if k != nil {
 			kids = append(kids, k)
@@ -248,7 +264,7 @@ func (s *server) creatureTab() []node {
 		}
 		var rows []string
 		for i, n := range statNames {
-			pips := (p.Stats[i] + 1) / 2
+			pips := min(max((p.Stats[i]+1)/2, 0), 5)
 			hint := ends[i].low
 			if p.Stats[i] > 5 {
 				hint = ends[i].high

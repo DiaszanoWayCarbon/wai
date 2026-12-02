@@ -136,10 +136,10 @@ func (s *server) ownedEnded(agent, session *string) {
 
 // ownedListed prunes the owned sessions a list that should know them misses, and refreshes the others' state.
 func (s *server) ownedListed(callID int, rows []listRow) {
-	listed, hidden := map[string]string{}, map[string]bool{}
+	listed, shown := map[string]string{}, map[string]bool{}
 	for _, r := range rows {
 		if k := key(r.Agent, r.Session); k != "" {
-			hidden[k] = r.Hidden != nil && !*r.Hidden
+			shown[k] = r.Hidden != nil && !*r.Hidden
 			listed[k] = ""
 			if r.State != nil {
 				listed[k] = *r.State
@@ -152,7 +152,7 @@ func (s *server) ownedListed(callID int, rows []listRow) {
 			if state != "" {
 				o.State = state
 			}
-			if hidden[o.key()] {
+			if shown[o.key()] {
 				o.Shown = true // the owner showed it
 			}
 		} else if o.since < callID {

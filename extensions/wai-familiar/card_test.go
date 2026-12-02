@@ -387,3 +387,20 @@ func TestCardMemoryActions(t *testing.T) {
 		t.Error("delete not saved")
 	}
 }
+
+func TestCardDueLabels(t *testing.T) {
+	h := petted(t)
+	st := &h.s.st
+	st.addCommitment("Late", "A", "2026-11-10", "https://teams/1", "")
+	st.addCommitment("Today", "B", "2026-11-16", "https://teams/2", "")
+	st.addCommitment("Future", "C", "2026-11-20", "https://teams/3", "")
+	st.addCommitment("None", "D", "", "https://teams/4", "")
+	got := strings.Join(textsOf(byID(t, h.card(), "needs")), "|")
+	for _, want := range []string{"A late", "B today", "C Nov 20"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q missing from %q", want, got)
+		}
+	}
+	h.s.st.Pet.Stats[0] = 12
+	h.card() // a stat above 10 must not panic
+}
