@@ -33,9 +33,6 @@ func (s *server) saveEnvVars(args json.RawMessage, reply chan<- bridgeReply) {
 	crand.Read(b)
 	id := hex.EncodeToString(b)
 	s.call("events/emit", node{"name": "envvars.save", "data": node{"id": id, "env": a.Env, "service": a.Service, "values": a.Values, "why": a.Why}})
-	if s.saves == nil {
-		s.saves = map[string]saveWaiting{}
-	}
 	s.saves[id] = saveWaiting{reply, s.now().Add(saveWait)}
 }
 

@@ -90,7 +90,7 @@ type server struct {
 }
 
 func newServer(out io.Writer, now func() time.Time, rng *rand.Rand) *server {
-	return &server{out: out, now: now, rng: rng, gen: make(chan pools, 1), dreamt: make(chan dreamResult, 1), rounds: make(chan roundResult, 1), st: newState(), walk: walk{x: (stageW - W) / 2, dir: 1, pause: 6}, states: map[string]string{}, pending: map[int]pendingCall{}, sent: map[string]string{}}
+	return &server{out: out, now: now, rng: rng, gen: make(chan pools, 1), dreamt: make(chan dreamResult, 1), rounds: make(chan roundResult, 1), st: newState(), walk: walk{x: (stageW - W) / 2, dir: 1, pause: 6}, states: map[string]string{}, pending: map[int]pendingCall{}, saves: map[string]saveWaiting{}, sent: map[string]string{}}
 }
 
 func (s *server) write(v any) {
