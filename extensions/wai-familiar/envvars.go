@@ -24,7 +24,10 @@ func (s *server) saveEnvVars(args json.RawMessage, reply chan<- bridgeReply) {
 		Values       map[string]string
 		Why          string
 	}
-	json.Unmarshal(args, &a)
+	if json.Unmarshal(args, &a) != nil {
+		reply <- bridgeReply{Error: "values must be strings"}
+		return
+	}
 	if a.Env == "" || a.Service == "" || len(a.Values) == 0 {
 		reply <- bridgeReply{Error: "env, service and values are required"}
 		return

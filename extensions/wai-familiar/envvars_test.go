@@ -113,3 +113,14 @@ func TestSaveEnvVarsNeedsArguments(t *testing.T) {
 		t.Errorf("reply %+v", r)
 	}
 }
+
+func TestSaveEnvVarsRefusesNonStringValues(t *testing.T) {
+	h := petted(t)
+	msgs, reply := h.bridged("save_env_vars", `{"env":"stg","service":"inventories","values":{"A":"x","PORT":5432}}`)
+	if find(msgs, "events/emit") != nil {
+		t.Errorf("emitted %v", msgs)
+	}
+	if r := got(t, reply); r.Error != "values must be strings" {
+		t.Errorf("reply %+v", r)
+	}
+}
