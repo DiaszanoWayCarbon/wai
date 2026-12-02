@@ -148,7 +148,7 @@ func TestVersionMatchesTheManifest(t *testing.T) {
 }
 
 // The whole path in one process: serve's loop starts the bridge at initialize, a tool call from
-// `wai-bichinho mcp` (callPet) becomes a host request, and wai's answer goes back to the tool.
+// `wai-familiar mcp` (callPet) becomes a host request, and wai's answer goes back to the tool.
 func TestToolCallThroughTheRunningPet(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("WAI_EXT_INSTANCE", "w1")

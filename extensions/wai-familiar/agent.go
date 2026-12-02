@@ -76,7 +76,7 @@ func persona(p *Pet) string {
 
 func request(p *Pet, mood string, diary []Note) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Pet: %s, a %s, level %d. Mood now: %s.\n", p.Name, formOf(p).Name, level(p.XP), mood)
+	fmt.Fprintf(&b, "Familiar: %s, a %s, level %d. Mood now: %s.\n", p.Name, formOf(p).Name, level(p.XP), mood)
 	if len(diary) > 0 {
 		b.WriteString("\nYour diary, oldest first:\n")
 		for _, n := range diary {
@@ -213,7 +213,7 @@ func (s *server) gotPools(p pools, now time.Time) {
 	if p.err != nil || len(p.lines) == 0 {
 		s.genFailed = now
 		if p.err != nil {
-			fmt.Fprintln(os.Stderr, "wai-bichinho: lines:", p.err)
+			fmt.Fprintln(os.Stderr, "wai-familiar: lines:", p.err)
 		}
 		return
 	}

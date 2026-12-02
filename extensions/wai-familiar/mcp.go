@@ -1,6 +1,6 @@
 package main
 
-// `wai-bichinho mcp`: an MCP server over stdio for the pet's own session. Each tool call goes to
+// `wai-familiar mcp`: an MCP server over stdio for the pet's own session. Each tool call goes to
 // the running pet through the bridge.
 
 import (
@@ -9,7 +9,7 @@ import (
 	"io"
 )
 
-const petVersion = "0.12.1"
+const petVersion = "0.13.0"
 
 func object(props node, required ...string) node {
 	s := node{"type": "object", "properties": props}
@@ -81,7 +81,7 @@ func runMCP(in io.Reader, out io.Writer, call func(tool string, args json.RawMes
 			answer["result"] = node{
 				"protocolVersion": p.ProtocolVersion,
 				"capabilities":    node{"tools": node{}},
-				"serverInfo":      node{"name": "wai-bichinho", "version": petVersion},
+				"serverInfo":      node{"name": "wai-familiar", "version": petVersion},
 			}
 		case "ping":
 			answer["result"] = node{}

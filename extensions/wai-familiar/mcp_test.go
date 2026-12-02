@@ -43,7 +43,7 @@ func TestMCPHandshake(t *testing.T) {
 	init := got[0]["result"].(map[string]any)
 	info := init["serverInfo"].(map[string]any)
 	caps := init["capabilities"].(map[string]any)
-	if init["protocolVersion"] != "2025-06-18" || info["name"] != "wai-bichinho" || info["version"] != petVersion || caps["tools"] == nil {
+	if init["protocolVersion"] != "2025-06-18" || info["name"] != "wai-familiar" || info["version"] != petVersion || caps["tools"] == nil {
 		t.Errorf("initialize %v", init)
 	}
 	var names []string

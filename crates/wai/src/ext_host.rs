@@ -2309,16 +2309,16 @@ pub(crate) mod tests {
         assert!(body.size.height > px(0.), "{body:?}");
     }
 
-    /// The real wai-bichinho, built with `go`, walks its pixel pet in the sidebar's foot.
+    /// The real wai-familiar, built with `go`, walks its pixel pet in the sidebar's foot.
     #[cfg(unix)]
     #[gpui_kit::test]
-    fn bichinho_walks_in_the_sidebar_foot(cx: &mut TestAppContext) {
+    fn familiar_walks_in_the_sidebar_foot(cx: &mut TestAppContext) {
         use gpui_kit::{px, size};
         use wai_ext::PanelLocation;
         use wai_ext::panel::Node;
 
         let tmp = tempfile::tempdir().unwrap();
-        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/wai-bichinho");
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/wai-familiar");
         let src = tmp.path().join("src");
         std::fs::create_dir_all(&src).unwrap();
         for entry in std::fs::read_dir(&from).unwrap().flatten() {
@@ -2329,11 +2329,11 @@ pub(crate) mod tests {
             }
         }
         let built = std::process::Command::new("go")
-            .args(["build", "-o", "bin/wai-bichinho", "."])
+            .args(["build", "-o", "bin/wai-familiar", "."])
             .current_dir(&src)
             .status();
         if !built.is_ok_and(|s| s.success()) {
-            eprintln!("SKIPPED: `go build` is unavailable, so wai-bichinho cannot be built");
+            eprintln!("SKIPPED: `go build` is unavailable, so wai-familiar cannot be built");
             return;
         }
         let config = tmp.path().join("config");

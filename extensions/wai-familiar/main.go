@@ -1,4 +1,4 @@
-// wai-bichinho: a wai extension (line-delimited JSON-RPC 2.0 on stdio) that keeps a small pet in a
+// wai-familiar: a wai extension (line-delimited JSON-RPC 2.0 on stdio) that keeps a small pet in a
 // dock at the foot of the sidebar. It hatches from an egg at a rarity, grows on your agents' finished turns and
 // reacts to the focused session.
 package main
@@ -65,7 +65,7 @@ type server struct {
 	mention  *string           // the name last sent to mentions/set; nil until the first
 	sent     map[string]string // the last tree sent per panel
 	prs      map[string]string // my open PRs, URL → reason, from wai-waycarbon; nil until its first event
-	bridge   chan bridgeCall   // tool calls from `wai-bichinho mcp`; nil in tests
+	bridge   chan bridgeCall   // tool calls from `wai-familiar mcp`; nil in tests
 
 	claude    string // the CLI's path; "" without one
 	run       runner // nil until initialize finds claude
@@ -107,6 +107,20 @@ func key(agent, session *string) string {
 	return *agent + "\x00" + *session
 }
 
+// migrate copies Bichinho's pet.json into dir when dir has none. It never moves or deletes the old file.
+func migrate(dir string) {
+	if _, err := os.Stat(filepath.Join(dir, stateFile)); err == nil {
+		return
+	}
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(dir), "wai-bichinho", stateFile))
+	if err != nil {
+		return
+	}
+	if err := os.WriteFile(filepath.Join(dir, stateFile), b, 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, "wai-familiar: cannot carry Bichinho's data over:", err)
+	}
+}
+
 func (s *server) load() {
 	b, err := os.ReadFile(s.path)
 	if err != nil {
@@ -114,7 +128,7 @@ func (s *server) load() {
 	}
 	var st State
 	if err := json.Unmarshal(b, &st); err != nil {
-		fmt.Fprintln(os.Stderr, "wai-bichinho: cannot read", s.path+":", err)
+		fmt.Fprintln(os.Stderr, "wai-familiar: cannot read", s.path+":", err)
 		return
 	}
 	if st.Seen == nil {
@@ -170,11 +184,11 @@ func (s *server) save() {
 	b, _ := json.MarshalIndent(s.st, "", "  ")
 	tmp := s.path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		fmt.Fprintln(os.Stderr, "wai-bichinho: cannot save:", err)
+		fmt.Fprintln(os.Stderr, "wai-familiar: cannot save:", err)
 		return
 	}
 	if err := os.Rename(tmp, s.path); err != nil {
-		fmt.Fprintln(os.Stderr, "wai-bichinho: cannot save:", err)
+		fmt.Fprintln(os.Stderr, "wai-familiar: cannot save:", err)
 	}
 }
 
@@ -625,7 +639,7 @@ func (s *server) handle(m message) {
 		s.path = filepath.Join(dir, stateFile)
 		if s.bridge != nil {
 			if _, err := listen(dir, os.Getenv("WAI_EXT_INSTANCE"), s.bridge); err != nil {
-				fmt.Fprintf(os.Stderr, "wai-bichinho: bridge: %v\n", err)
+				fmt.Fprintf(os.Stderr, "wai-familiar: bridge: %v\n", err)
 			}
 		}
 		if s.claude != "" {
@@ -633,6 +647,7 @@ func (s *server) handle(m message) {
 			s.dream = claudeRunner(s.claude, dir, dreamModel)
 			s.round = roundRunner(s.claude, dir)
 		}
+		migrate(dir)
 		s.load()
 		s.lastEvent = s.now()
 		s.ready = true

@@ -220,8 +220,8 @@ fn first_party_manifests_validate() {
     assert_eq!(rotinas.process.unwrap().command, "bin/wai-rotinas");
     assert_eq!(rotinas.contributes.panels[0].id, "rotinas");
 
-    // wai-bichinho: a pet in the sidebar's foot, and its card in the sidebar.
-    let pet = read("wai-bichinho");
+    // wai-familiar: a pet in the sidebar's foot, and its card in the sidebar.
+    let pet = read("wai-familiar");
     assert_eq!(
         pet.permissions,
         [
@@ -253,8 +253,8 @@ fn first_party_manifests_validate() {
             tools.args.as_slice()
         ),
         (
-            "bichinho",
-            "bin/wai-bichinho",
+            "familiar",
+            "bin/wai-familiar",
             ["mcp".to_string()].as_slice()
         )
     );

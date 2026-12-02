@@ -1,6 +1,6 @@
 package main
 
-// The bridge between `wai-bichinho mcp` (started by the agent for the pet's own session) and the
+// The bridge between `wai-familiar mcp` (started by the agent for the pet's own session) and the
 // running pet, which alone may call wai. The pet listens on 127.0.0.1 and writes the port and a
 // random token to a file only the user can read, named by WAI_EXT_INSTANCE so two wai windows do
 // not overwrite each other's.
@@ -45,7 +45,7 @@ type bridgeRequest struct {
 	Args  json.RawMessage `json:"args,omitempty"`
 }
 
-var errNoPet = errors.New("the pet is not running: open wai with the Bichinho enabled")
+var errNoPet = errors.New("the pet is not running: open wai with the Familiar enabled")
 
 // ponytail: one file per wai launch per window, never removed; sweep old ones if they pile up.
 func bridgeFile(dir, instance string) string {

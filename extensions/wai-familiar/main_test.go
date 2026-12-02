@@ -897,3 +897,45 @@ func TestCareIsGone(t *testing.T) {
 		t.Error("switching to a stored pet failed")
 	}
 }
+
+// writePet stores a pet called name in dir/pet.json.
+func writePet(t *testing.T, dir, name string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"pet":{"name":"` + name + `","species":"gotinha","xp":10}}`
+	if err := os.WriteFile(filepath.Join(dir, stateFile), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMigratesBichinhoData(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "extension-data")
+	old, dir := filepath.Join(root, "wai-bichinho"), filepath.Join(root, "wai-familiar")
+	writePet(t, old, "Smaug")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h := start(t, dir)
+	if h.s.st.Pet == nil || h.s.st.Pet.Name != "Smaug" {
+		t.Errorf("pet not carried over: %+v", h.s.st.Pet)
+	}
+	if _, err := os.Stat(filepath.Join(dir, stateFile)); err != nil {
+		t.Errorf("no pet.json in the familiar folder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(old, stateFile)); err != nil {
+		t.Errorf("the old pet.json was removed: %v", err)
+	}
+}
+
+func TestMigrationKeepsFamiliarData(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "extension-data")
+	old, dir := filepath.Join(root, "wai-bichinho"), filepath.Join(root, "wai-familiar")
+	writePet(t, old, "Smaug")
+	writePet(t, dir, "Fafnir")
+	h := start(t, dir)
+	if h.s.st.Pet == nil || h.s.st.Pet.Name != "Fafnir" {
+		t.Errorf("the familiar's own pet was replaced: %+v", h.s.st.Pet)
+	}
+}

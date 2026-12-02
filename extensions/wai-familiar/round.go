@@ -55,7 +55,7 @@ func roundRunner(bin, dir string) runner {
 }
 
 var roundSystem = `First load your tools with one ToolSearch call, query "select:` + strings.Join(teamsAllowed()[1:], ",") + `". ` +
-	`You keep track of the owner's commitments for their pet assistant inside wai. You may only read the owner's Microsoft Teams with the tools you are given; never write, send or react. ` +
+	`You keep track of the owner's commitments for their familiar inside wai. You may only read the owner's Microsoft Teams with the tools you are given; never write, send or react. ` +
 	`Call get_me to know who the owner is, then read the owner's own messages in Teams chats and channels inside the window (chat_message_search with the owner as sender and the window's dates). ` +
 	`A commitment is something the owner promised or arranged with someone: "te mando amanhã", "fica comigo", "marquei com o Bruno". ` +
 	`Return each new one as what (one short line in Brazilian Portuguese, at most 80 characters, never the message body), who (the person or the chat), due (YYYY-MM-DD when a date is said or implied, else ""), link (the message's web link, else its id) and said (the message's date, YYYY-MM-DD). Skip ones whose link is known. ` +
@@ -169,7 +169,7 @@ func (s *server) gotRound(r roundResult, now time.Time) {
 	switch today := now.Format("2006-01-02"); {
 	case r.err != nil:
 		s.roundFailed = now
-		fmt.Fprintln(os.Stderr, "wai-bichinho: round:", r.err)
+		fmt.Fprintln(os.Stderr, "wai-familiar: round:", r.err)
 	case !r.teams:
 		if s.st.TeamsWarned != today {
 			s.st.TeamsWarned = today

@@ -24,7 +24,7 @@ const (
 	maxDreamAdds  = 10
 )
 
-const dreamSystem = "You keep the memory of how the owner works, for their pet assistant inside wai, an editor for AI agent sessions. You get what changed in the owner's sessions since last time and the memories you already have, each with its id. Return as new memories the habits and preferences that show how the owner works: how they branch, commit, review, test and release, which repositories and tools they use, how they answer permissions. Each new memory is one short sentence in Brazilian Portuguese, at most 120 characters, about the owner, true beyond today: never a one-off task, never what an agent did on its own. Never store secrets, tokens, passwords, keys, email addresses, phone numbers, people's names or any other personal data, even when the owner pasted them. If a new memory says the same as an existing one, return that id to reinforce instead. Return the ids of existing memories this input confirms. When nothing shows how the owner works, return empty lists. At most 10 new memories."
+const dreamSystem = "You keep the memory of how the owner works, for their familiar inside wai, an editor for AI agent sessions. You get what changed in the owner's sessions since last time and the memories you already have, each with its id. Return as new memories the habits and preferences that show how the owner works: how they branch, commit, review, test and release, which repositories and tools they use, how they answer permissions. Each new memory is one short sentence in Brazilian Portuguese, at most 120 characters, about the owner, true beyond today: never a one-off task, never what an agent did on its own. Never store secrets, tokens, passwords, keys, email addresses, phone numbers, people's names or any other personal data, even when the owner pasted them. If a new memory says the same as an existing one, return that id to reinforce instead. Return the ids of existing memories this input confirms. When nothing shows how the owner works, return empty lists. At most 10 new memories."
 
 const dreamSchema = `{"type":"object","properties":{"add":{"type":"array","items":{"type":"string"}},"reinforce":{"type":"array","items":{"type":"integer"}}},"required":["add","reinforce"],"additionalProperties":false}`
 
@@ -215,7 +215,7 @@ func (s *server) gotDream(d dreamResult, now time.Time) {
 	s.dg.busy = false
 	if d.err != nil {
 		s.dreamFailed = now
-		fmt.Fprintln(os.Stderr, "wai-bichinho: dream:", d.err)
+		fmt.Fprintln(os.Stderr, "wai-familiar: dream:", d.err)
 		return
 	}
 	for _, id := range d.reinforce {

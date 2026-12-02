@@ -1,15 +1,19 @@
-# wai-bichinho
+# wai-familiar (formerly Bichinho)
 
 A small pet that walks in a dock at the foot of the sidebar. It hatches from an egg, grows with your agents' finished turns, reacts to the focused session, and talks like an assistant with a temperament rolled from its stats.
 
 ## Build and install
 
 ```sh
-cd extensions/wai-bichinho
-go build -o bin/wai-bichinho .
+cd extensions/wai-familiar
+go build -o bin/wai-familiar .
 ```
 
-Then in wai: Extensions, install from folder, pick this folder, and review the consent (`process`, `panels`, `sessions:read`, `sessions:content`, `sessions:control`, `mentions`, `events:wai-waycarbon`). It needs a wai with extension API 1.13.
+Then in wai: Extensions, install from folder, pick this folder, and review the consent (`process`, `panels`, `sessions:read`, `sessions:content`, `sessions:control`, `mentions`, `events:wai-waycarbon`). It needs a wai with extension API 1.16.
+
+## Moving over from Bichinho
+
+Install Familiar, then remove Bichinho. On its first start Familiar copies `pet.json` from Bichinho's data folder (`<config>/extension-data/wai-bichinho/`) when it has none of its own; the old file is left in place. Bichinho's hidden sessions reappear in the sidebar once it is removed.
 
 ## Playing
 
@@ -32,7 +36,7 @@ Then in wai: Extensions, install from folder, pick this folder, and review the c
 
 Type `@<name> <message>` in any prompt box (a pet called Bolota Jr answers to `@BolotaJr`). The bubble shows "…" while it thinks, then the answer's first sentence; a click says the next part of the answer, and closes the bubble after the last. Its sessions stay in the background: it shows one only when you ask (`@<name> abre a sessão`), or when you click its bubble asking for you because the session needs a permission or an answer. It answers up to 5 waiting messages one at a time.
 
-In its session it has wai tools (MCP server `bichinho`): it lists, reads, opens, prompts, shows and cancels sessions, knows your PRs from wai-waycarbon, keeps its memories with `recall`, `remember`, `forget` and `list_memories`, your commitments with `list_commitments` and `resolve_commitment` (only on your word), and fixes one of your PRs with `fix_pr`, only when you ask. For other long work it opens a new session. It never answers another session's permissions or questions, and it cannot prompt or cancel its own. Only the pet's session gets these tools, never yours. They need a wai with extension API 1.15 and an agent that takes MCP servers, such as Claude Code or Codex.
+In its session it has wai tools (MCP server `familiar`): it lists, reads, opens, prompts, shows and cancels sessions, knows your PRs from wai-waycarbon, keeps its memories with `recall`, `remember`, `forget` and `list_memories`, your commitments with `list_commitments` and `resolve_commitment` (only on your word), and fixes one of your PRs with `fix_pr`, only when you ask. For other long work it opens a new session. It never answers another session's permissions or questions, and it cannot prompt or cancel its own. Only the pet's session gets these tools, never yours. They need a wai with extension API 1.16 and an agent that takes MCP servers, such as Claude Code or Codex.
 
 **Agent and privacy.** What you send with `@` goes to your default agent, in a background session the pet opens and reuses; the session runs with your agent's rights and asks for permissions as your own sessions do. It also gets the pet's name, form, level and mood, and the URLs and states of your open PRs when wai-waycarbon is installed. Its tools reach the running pet over a port on 127.0.0.1, guarded by a random token in a file in its data folder that only you can read.
 
@@ -48,4 +52,4 @@ The pet walks in the dock at the foot of the sidebar, so it only shows while the
 
 Pets from 0.3.x keep working: their old species become the closest line of the new dex (Tatu to Gotinha, Sapo to Larvinha, and so on). Pets of the lines 0.5.0 replaced become their successors: Monstro da ferrugem to Kobold, Verme púrpura to Beholder, Sleipnir to Fada, Tarrasque to Tiamat and Singularidade to Goblin.
 
-State lives in `pet.json` in the extension's data folder (`<config>/extension-data/wai-bichinho/`).
+State lives in `pet.json` in the extension's data folder (`<config>/extension-data/wai-familiar/`).

@@ -33,7 +33,7 @@ var fixTasks = map[string]string{
 	"changes_requested": "the changes the reviewers requested (read the review comments with gh).",
 }
 
-const fixText = `You are fixing one of the owner's GitHub pull requests, for their pet assistant inside wai. The owner said yes to this fix.
+const fixText = `You are fixing one of the owner's GitHub pull requests, for their familiar inside wai. The owner said yes to this fix.
 Pull request: %s (%s)
 Why it needs attention: %s
 1. Find the owner's local clone of this repository (use gh to learn the repository and the PR's branch). If there is none, clone it into a temporary folder.
@@ -42,7 +42,7 @@ Why it needs attention: %s
 4. Run the repository's tests.
 5. Commit following the repository's conventions and the owner's instructions, and push to the PR's own branch.
 6. Remove the worktree.
-Never merge, deploy, force-push, delete a branch or remove a feature. When one of them seems needed, or the fix is unclear, stop and explain instead. Do not use the bichinho tools.
+Never merge, deploy, force-push, delete a branch or remove a feature. When one of them seems needed, or the fix is unclear, stop and explain instead. Do not use the familiar tools.
 End with a short report in Brazilian Portuguese. Its first line says what you did in one sentence of at most 120 characters; start it with "Não consegui" when you could not fix it, or with "Parei" when you stopped to ask the owner.`
 
 func fixPrompt(url, reason string) string {

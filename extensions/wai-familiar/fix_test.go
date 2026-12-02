@@ -57,7 +57,7 @@ func TestPrName(t *testing.T) {
 
 func TestFixPromptSaysTheRules(t *testing.T) {
 	p := fixPrompt(pr812, "ci_failed")
-	for _, want := range []string{pr812, "inventories#812", "gh pr checks", "git worktree", "Never merge, deploy, force-push, delete a branch or remove a feature", "stop and explain", "Do not use the bichinho tools", "Não consegui", "Parei"} {
+	for _, want := range []string{pr812, "inventories#812", "gh pr checks", "git worktree", "Never merge, deploy, force-push, delete a branch or remove a feature", "stop and explain", "Do not use the familiar tools", "Não consegui", "Parei"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("misses %q in:\n%s", want, p)
 		}
