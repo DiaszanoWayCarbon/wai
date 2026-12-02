@@ -302,3 +302,88 @@ func TestCardCreature(t *testing.T) {
 		t.Errorf("past %s", b)
 	}
 }
+
+func TestCardTodoActions(t *testing.T) {
+	h := petted(t)
+	st := &h.s.st
+	st.addCommitment("Mandar planilha", "Ana", "", "https://teams/1", "")
+	st.giveEvidence(1, "segue a planilha", "https://teams/10")
+	st.addCommitment("Revisar PR", "Bruno", "2026-11-16", "https://teams/2", "")
+	st.addCommitment("Ligar pro Caio", "Caio", "", "https://teams/3", "")
+	needs := byID(t, h.card(), "needs")
+	if got, want := buttons(needs), []string{"todo-done-1", "todo-not_yet-1", "todo-done-2", "todo-drop-2", "todo-done-3", "todo-drop-3"}; !slices.Equal(got, want) {
+		t.Errorf("buttons %v, want %v", got, want)
+	}
+	h.action("todo-not_yet-1")
+	h.action("todo-done-2")
+	h.action("todo-drop-3")
+	raw, _ := os.ReadFile(h.s.path)
+	var disk State
+	json.Unmarshal(raw, &disk)
+	for i, want := range []string{"open", "done", "dropped"} {
+		if c := disk.Commitments[i]; c.State != want {
+			t.Errorf("#%d on disk %s, want %s", c.ID, c.State, want)
+		}
+	}
+	if c := disk.Commitments[0]; !slices.Equal(c.Refused, []string{"https://teams/10"}) {
+		t.Errorf("refused %v", c.Refused)
+	}
+	if tree := h.card(); hasID(tree, "todo-done-2") || hasID(tree, "todo-drop-3") || !hasID(tree, "todo-done-1") {
+		t.Error("the card still offers closed commitments")
+	}
+}
+
+func TestCardFixActions(t *testing.T) {
+	const pr5, pr77 = "https://github.com/o/api/pull/5", "https://github.com/o/front/pull/77"
+	h := petted(t)
+	h.s.prs = map[string]string{pr812: "ci_failed", pr430: "conflict", pr77: "approved", pr5: "changes_requested"}
+	h.s.st.Fixes = []Fix{
+		{URL: pr430, Agent: "claude", Session: "f0", State: "failed", Report: "Não consegui mesclar.", Started: h.now.Add(-2 * time.Hour)},
+		{URL: pr812, Agent: "claude", Session: "f1", State: "running", Started: h.now},
+	}
+	h.action("fix-start-" + pr5)
+	if l := spoken(h, "fix_refused"); len(l) != 1 || l[0].Text != "já estou corrigindo o PR inventories#812" || l[0].Prio != 2 || l[0].Sticky {
+		t.Errorf("refused %+v", l)
+	}
+	showMsg := find(h.action("fix-show-"+pr430), "sessions/show")
+	if p := paramsOf(showMsg); showMsg == nil || p["agent"] != "claude" || p["session"] != "f0" || h.s.pending[int(showMsg["id"].(float64))].fix != pr430 {
+		t.Fatalf("show %v", showMsg)
+	}
+	h.fail(showMsg)
+	if !h.s.chat.showAt.IsZero() {
+		t.Error("the fix's show retries as the chat's")
+	}
+	h.action("fix-cancel-" + pr812)
+	if h.s.st.fixing() != nil {
+		t.Error("fix-cancel left the fix running")
+	}
+	byID(t, h.card(), "fix-start-"+pr5)
+	if find(h.action("fix-start-"+pr5), "sessions/open") == nil || h.s.st.fixing() == nil || h.s.st.fixing().URL != pr5 {
+		t.Errorf("start %+v", h.s.st.fixing())
+	}
+}
+
+func TestCardMemoryActions(t *testing.T) {
+	h := petted(t)
+	st := &h.s.st
+	st.remember("Trabalha no wai à noite", false, "observed", h.now)
+	st.remember("Usa o GitHub CLI", false, "observed", h.now)
+	byID(t, h.card(), "mem-pin-2")
+	h.action("mem-pin-2")
+	if !st.Memories[1].Pinned {
+		t.Error("mem-pin-2 did not pin")
+	}
+	byID(t, h.card(), "pinned")
+	h.action("mem-pin-2")
+	if st.Memories[1].Pinned {
+		t.Error("mem-pin-2 did not unpin")
+	}
+	h.action("mem-del-1")
+	if l := byID(t, h.card(), "learned"); l["title"] != "Learned 1" || st.memoryAt(1) >= 0 {
+		t.Errorf("after delete %v", l)
+	}
+	raw, _ := os.ReadFile(h.s.path)
+	if strings.Contains(string(raw), "Trabalha no wai") {
+		t.Error("delete not saved")
+	}
+}
