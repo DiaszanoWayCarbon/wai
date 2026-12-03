@@ -68,3 +68,35 @@ Each agent session can have its own browser, a real Chromium inside wai, in a pa
 ## Out of scope
 
 Tabs inside a session's browser, browser extensions, downloads UI, mobile emulation, element picker, Windows/Linux, restoring browser pages across runs.
+
+## S0 results
+
+Measured 2026-12-03 on this Mac (arm64, debug build, CEF 158.0.0). This session had no Screen Recording or Accessibility permission, so the spike was driven in process (cargo feature `shot`, `SPIKE_STEPS`: GPUI `dispatch_event`/`dispatch_keystroke`, frames saved with `render_to_image`), and page state was checked over CDP. The owner has not checked a visible window yet.
+
+| Measure | Result |
+|---|---|
+| Framework size | 340 MB (`Chromium Embedded Framework.framework`) |
+| `.app` size | 343 MB (debug binaries) |
+| Zipped (`ditto`) | 160 MB, under the updater's 512 MiB cap |
+| Launch to first paint | 2.4–3.2 s cold, 0.26–1.3 s warm |
+| Paints per second | 0 idle; one per wheel event while scrolling (~7/s at the driver's 150 ms step), ~2/s with a blinking caret. The 60 fps ceiling was not measured |
+| Total RSS, one page | 926 MB summed over 7 processes (main 333 MB; shared framework pages counted in every process) |
+| Playwright MCP 0.0.84 | Pass. `mcp-check.mjs`: snapshot, navigate to example.org, snapshot, then a click lands on iana.org. No `Target.createBrowserContext` error when it attaches to the existing page |
+| Rendering | example.com is crisp at 2x (a 1200×801 window gives a 2400×1602 frame). A 700×500 resize gives a 1400×1000 frame and the page reflows |
+| Input | Click navigates. Typed keys land with or without a prior click, and a click places the caret. The wheel scrolls in the right direction. `target=_blank` loads in the same view. ⌘Q exits 0 with the page focused |
+| Quit | ⌘Q and SIGTERM leave no helper processes (SIGTERM takes up to ~5 s) |
+
+**What failed or felt off**
+- Select popups (`PaintElementType::POPUP`) are not drawn.
+- Only single-UTF-16-unit text is sent: no IME or composed input.
+- Cursors don't change, and drag and drop is not wired.
+- Playwright's `browser_click` takes `target` (not `ref`).
+- CDP also lists a `chrome-extension://…/background.js` service worker target. The S2 proxy must hide it from the agent.
+- Correction to Decisions: CEF checks only `CrAppProtocol`/`CrAppControlProtocol`. `CefAppProtocol` was dropped, because the framework never references it.
+
+**Risks**
+1. CEF on `GPUIApplication` with the external pump: **closed**. It initializes, renders, takes input and shuts down cleanly.
+2. Playwright over CDP: **mostly closed**. Attaching, snapshots, navigation and clicks work. New-page and browser-context creation were not exercised and stay open for S2.
+3. OSR input fidelity: **open**. The basics work; popups, IME, cursors and drag and drop are still S1 and later.
+4. Bundle size and signing: size **known** (160 MB zipped). Signing nested helpers in CI is **open** (S5).
+5. Take Control vs agent timeouts: **open** (S3).
