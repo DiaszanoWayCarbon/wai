@@ -1,0 +1,70 @@
+# Native browser (embedded Chromium) — design
+
+Date: 2026-12-03. Status: approved direction, S0 spike next.
+
+Mockup: `design/browser/browser.html` (untracked; copied from `/tmp/wai-mockups/browser/`). Three states: the agent tests in the browser, you take control, DevTools docked.
+
+## Goal
+
+Each agent session can have its own browser, a real Chromium inside wai, in a pane beside the session. The agent drives it with Playwright's tools; you watch live, take control (type a password, click around) and give it back; DevTools sits in the same pane, and the agent reads the same console.
+
+## Decisions
+
+| Topic | Decision | Why |
+|---|---|---|
+| Engine | Full Chromium via CEF, crate `cef` (tauri-apps/cef-rs) `=158.0.0` (Chromium 158), embedded in the bundle | Owner's choice (2026-12-03) over a CDP screencast of the system Chrome: smoother interaction, wai owns the browser |
+| Rendering | Off-screen rendering (OSR). S0 starts with `on_paint` (CPU BGRA) into a GPUI image; S1 moves to `on_accelerated_paint` (IOSurface copied into a CVPixelBuffer for GPUI's `surface()`) | A windowed CEF NSView would sit over GPUI's Metal layer: no clipping, popups under it, manual resize sync |
+| Event loop | `external_message_pump`; `on_schedule_message_pump_work` schedules `do_message_loop_work` on GPUI's main thread | `multi_threaded_message_loop` is not available on macOS |
+| NSApplication | At startup, before GPUI runs, add CEF's `CrAppProtocol`/`CrAppControlProtocol`/`CefAppProtocol` methods (`isHandlingSendEvent`, `setHandlingSendEvent:`) and a `sendEvent:` wrapper to the runtime class `GPUIApplication` (registered by gpui-fast in a `#[ctor]`, no `sendEvent:` of its own) | No fork of gpui-fast |
+| Processes | One helper binary `wai-browser-helper`, copied into the five helper apps (`wai Helper`, `(GPU)`, `(Renderer)`, `(Plugin)`, `(Alerts)`) under `Contents/Frameworks`, next to `Chromium Embedded Framework.framework` | CEF's macOS layout; cef-rs `bundle-cef-app` shows it |
+| Isolation | One browser per session, each with its own in-memory `RequestContext` (no cache path): own cookies and logins, gone when the session closes | The owner asked for "each session its own browser"; no profile lock between sessions |
+| Agent control | wai passes each session a Playwright MCP server pointed at a per-session CDP proxy: `npx --prefix=/ -y @playwright/mcp@0.0.84 --cdp-endpoint ws://127.0.0.1:<port>/<token>`. The proxy (Orca's model) shows the agent only its session's page and can hold its commands | Reuses Playwright's tools; the proxy is what scopes and pauses |
+| Take Control | The proxy holds the agent's input commands (and answers nothing) until Give Back; your mouse and keyboard go to the page | Mockup states 1 and 2 |
+| DevTools | A second OSR browser showing the CEF inspector frontend for the page, docked at the bottom of the browser pane | Mockup state 3 |
+| Platform | macOS arm64 only. Everything is `#[cfg(target_os = "macos")]` and behind the cargo feature `browser` on `wai` (off until S5) | CI and Windows build unchanged until packaging lands |
+| wai-navegador | Superseded once S2 ships: sessions get the native browser's MCP instead; the extension is deprecated in the index | One browser story |
+
+## UI (from the mockup, mapped to code)
+
+- **Toolbar:** a capsule button "Show/Hide Browser ⌘⇧B" after Terminal (`topbar.rs`, action `ToggleBrowser` in `app.rs`, binding `secondary-shift-b`, free today).
+- **Pane:** `Pane::Browser(Entity<BrowserPane>)` beside the session (`workspace.rs`, same "push beside if < `MAX_PANES`" pattern as `editor_pane`). Head: "Browser" + a tag with the session title + ×. Bar: back, forward, reload, address, DevTools (⌥⌘I), more.
+- **Control strip:** "Claude is controlling this page [Take Control]" while the agent holds it; "You have control. Claude is waiting [Give Back to Claude]" while you do. The agent's name comes from the session.
+- **Activity capsule:** "Claude is testing in the browser" / "You have the browser, Claude is waiting".
+- **Status bar:** item `wai.browser`, "Browser N pages" (open browser pages across sessions), next to usage (`bars.rs`).
+- **Sidebar:** a globe mark on rows of sessions that have a browser (`sidebar.rs` `open_row`).
+- **Transcript:** the agent's browser tool calls already render as tool calls; no change.
+- Browser panes are not restored between runs (like extension panes).
+
+## Lifecycle
+
+- CEF initializes once per wai process, lazily, the first time a browser is needed (not at launch: no cost for sessions without a browser). It shuts down in the existing `on_app_quit` hook.
+- A session's browser is created when you open its pane or when its agent first connects to the proxy; it closes with the session.
+- The proxy listens on `127.0.0.1:0`, one random token per session; a wrong token is refused at the WebSocket upgrade.
+
+## Packaging (S5)
+
+- The framework and helpers go into the bundle; size to be measured in S0 (CEF minimal archive is ~140 MB compressed). The updater's 512 MiB download cap (`update/download.rs`) holds.
+- CI fetches the CEF distribution once per version (cached) with `export-cef-dir`, sets `CEF_PATH`, and signs the helpers with the app's identity.
+
+## Slices
+
+| Slice | Delivers | Done when |
+|---|---|---|
+| **S0 spike** | Crate `wai-browser`; CEF runs inside a GPUI window; a page renders and takes mouse, wheel and keys; Playwright MCP drives it over CDP; dev `.app` with helpers | The spike app shows example.com, scrolls and clicks; `mcp-check` navigates and snapshots it; numbers recorded (bundle size, cold start, memory, frame rate). **Owner decides go/no-go** |
+| S1 pane | `Pane::Browser`, ⌘⇧B, address bar, per-session context, accelerated paint, status item, globe | You browse localhost in a pane beside a session; two sessions keep separate logins |
+| S2 agent | Per-session CDP proxy + Playwright MCP passed to sessions; control strip and activity text | The fake agent receives the server; a real Claude session navigates and clicks in its own pane only |
+| S3 control | Take Control / Give Back | While you hold it, the agent's actions wait and resume after Give Back |
+| S4 DevTools | Inspector docked in the pane | Console errors show in the pane and the agent's `console_messages` sees them |
+| S5 ship | Bundle, CI, signing, feature on by default, navegador deprecated | A released wai has the browser; the updater installs it |
+
+## Risks
+
+1. CEF conformance on `GPUIApplication` and the external pump (S0 proves or kills it).
+2. Playwright over CDP on CEF: `Target.createBrowserContext` and new-page creation may fail; the proxy may need to answer them (S0 measures, S2 handles).
+3. OSR input fidelity: IME, select popups, drag and drop, cursors (S1 covers basics, IME later).
+4. Bundle size and signing nested helpers in CI (S5).
+5. Take Control vs agent timeouts: held commands may time out in Playwright; S3 decides hold vs error.
+
+## Out of scope
+
+Tabs inside a session's browser, browser extensions, downloads UI, mobile emulation, element picker, Windows/Linux, restoring browser pages across runs.
