@@ -37,7 +37,7 @@ bundle() {
   id=dev.wai.browser-spike
   bin="${CARGO_TARGET_DIR:-target}/debug"
   app="$bin/$name.app"
-  CEF_PATH="$CEF_PATH" cargo build -p wai-browser --features cef --bin "$name" --bin wai-browser-helper
+  CEF_PATH="$CEF_PATH" cargo build -p wai-browser --features "cef ${SPIKE_FEATURES:-}" --bin "$name" --bin wai-browser-helper
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
   cp "$bin/$name" "$app/Contents/MacOS/$name"
   plist "$app" "$name" "$id"

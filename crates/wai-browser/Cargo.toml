@@ -7,6 +7,8 @@ publish.workspace = true
 [features]
 # Off by default: without it the crate is empty and nothing downloads CEF.
 cef = ["dep:cef", "dep:gpui-kit", "dep:objc2", "dep:async-channel", "dep:smol", "dep:image"]
+# Spike only: `SPIKE_STEPS` drives the window and saves frames (`render_to_image`).
+shot = ["cef", "gpui-kit/test-support", "image/png"]
 
 [dependencies]
 cef = { version = "=158.0.0", optional = true, default-features = false }

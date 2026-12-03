@@ -12,4 +12,4 @@ pub use mac_app::install_app_protocol;
 #[cfg(all(target_os = "macos", feature = "cef"))]
 pub use runtime::{Runtime, start};
 #[cfg(all(target_os = "macos", feature = "cef"))]
-pub use view::BrowserView;
+pub use view::{BrowserView, PAINTS};

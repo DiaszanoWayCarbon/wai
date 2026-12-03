@@ -13,6 +13,9 @@ use image::{Frame as ImageFrame, RgbaImage};
 use crate::keys::{key_events, modifier_flags};
 use crate::runtime::Runtime;
 
+/// Frames painted by every view since launch (the spike prints the rate).
+pub static PAINTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// What CEF's callbacks (on the main thread, inside `do_message_loop_work`) share with the view.
 struct Shared {
     /// Last laid-out bounds, logical px.
@@ -65,6 +68,7 @@ wrap_render_handler! {
             if let Some(old) = self.shared.frame.replace(Some(frame)) {
                 self.shared.stale.borrow_mut().push(old);
             }
+            PAINTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let _ = self.shared.painted.try_send(());
         }
     }
