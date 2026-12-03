@@ -23,10 +23,16 @@ use crate::chat::elapsed;
 use crate::sidebar::{draft_title, session_title};
 use crate::workspace::{Pane, Workspace, folder_name};
 
-/// The title of the focused pane: its session's, a draft's, else the project's.
+/// The title of the focused pane: its session's (a browser's session's), a draft's, else the
+/// project's.
 fn pane_title(pane: Option<&Pane>, project: &std::path::Path, cx: &App) -> String {
+    let owner = |pane: &Pane| match pane {
+        Pane::Browser(browser) => browser.read(cx).session.upgrade(),
+        _ => None,
+    };
     match pane {
         Some(Pane::Session(session)) => session_title(session.read(cx)).to_string(),
+        Some(p) if let Some(session) = owner(p) => session_title(session.read(cx)).to_string(),
         Some(Pane::Draft(draft)) => draft_title(draft, cx),
         _ => folder_name(project),
     }

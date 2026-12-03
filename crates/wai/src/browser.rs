@@ -10,6 +10,9 @@ use wai_browser::{BrowserEvent, BrowserView, Browsers};
 
 use crate::chat::ChatSession;
 
+/// Whether this build has the browser: ⌘⇧B is bound only then.
+pub(crate) const BUILT: bool = cfg!(all(feature = "browser", target_os = "macos"));
+
 /// What the address bar loads: a scheme added when it has none, `http` for local hosts. No search
 /// engine: Chromium's error page answers a bad host.
 pub(crate) fn normalize_url(input: &str) -> Option<String> {

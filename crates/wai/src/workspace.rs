@@ -30,9 +30,11 @@ use wai_settings::{SessionGroup, WorkArea};
 use crate::agents::{AgentRegistry, AgentStatus, RegistryEvent};
 use crate::agents_view::{AgentsView, ShowSession};
 use crate::app::{
-    ClosePane, FocusNextPane, NewSession, OpenFolder, OpenSettings, Quit, Save, ToggleTerminal,
+    ClosePane, FocusNextPane, NewSession, OpenFolder, OpenSettings, Quit, Save, ToggleBrowser,
+    ToggleTerminal,
 };
 use crate::appearance::{self, fonts};
+use crate::browser::BrowserPane;
 use crate::chat::{
     ChatEvent, ChatSession, DraftView, ExtMentions, PromptSlot, PromptSlots, PromptTyping,
     TurnState, signed_out,
@@ -87,6 +89,9 @@ pub enum Pane {
     /// An extension's `main` panel: the view `ExtHost` owns. At most one pane per panel; not
     /// kept between runs, not part of a work area.
     Extension(Entity<ExtPanel>),
+    /// A session's browser page; its view is also in `Workspace::browsers`. Not kept between
+    /// runs.
+    Browser(Entity<BrowserPane>),
 }
 
 impl Pane {
@@ -292,6 +297,8 @@ pub struct Workspace {
     early: HashMap<(String, String), Vec<SessionEvent>>,
     /// The last session each extension opened: its next one takes that one's pane (R57).
     ext_sessions: HashMap<ExtId, EntityId>,
+    /// Each session's browser page (by the session entity's id), shown in a pane or not.
+    pub(crate) browsers: HashMap<EntityId, Entity<BrowserPane>>,
     /// The sessions an extension opened in the background and the owner has not been shown: out
     /// of the sidebar, the topbar counts and notifications. Each maps to its opener.
     pub(crate) hidden: HashMap<EntityId, ExtId>,
@@ -530,6 +537,7 @@ impl Workspace {
             starting: HashMap::new(),
             early: HashMap::new(),
             ext_sessions: HashMap::new(),
+            browsers: HashMap::new(),
             hidden: HashMap::new(),
             feed: Feed::default(),
             modes_seen: remembered
@@ -1531,6 +1539,7 @@ impl Workspace {
             Pane::Session(session) => session.update(cx, |s, cx| s.focus(window, cx)),
             Pane::Editor(pane) => pane.update(cx, |p, cx| p.focus(window, cx)),
             Pane::Draft(draft) => draft.update(cx, |d, cx| d.focus(window, cx)),
+            Pane::Browser(browser) => browser.update(cx, |b, cx| b.focus(window, cx)),
             _ => window.focus(&self.focus, cx),
         }
         cx.notify();
@@ -2475,6 +2484,57 @@ impl Workspace {
         self.close_pane(self.focused_pane, window, cx);
     }
 
+    /// ⌘⇧B: hides the focused browser, or the focused session's; else shows that session's
+    /// browser (made on first use) in an empty pane, a new one to the right, or at `MAX_PANES`
+    /// the next pane that is not the editor's (its tabs would go). The page stays open hidden.
+    fn toggle_browser(&mut self, _: &ToggleBrowser, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.focused_pane;
+        if matches!(self.panes[focused], Pane::Browser(_)) {
+            return self.close_pane(focused, window, cx);
+        }
+        let Some(session) = self.panes[focused].session().cloned() else {
+            return;
+        };
+        if let Some(ix) = self.browser_pane_of(&session) {
+            return self.close_pane(ix, window, cx);
+        }
+        let browser = (self.browsers.entry(session.entity_id()))
+            .or_insert_with(|| cx.new(|cx| BrowserPane::new(session.downgrade(), window, cx)))
+            .clone();
+        let len = self.panes.len();
+        let empty = (self.panes.iter().enumerate())
+            .position(|(ix, p)| ix != focused && matches!(p, Pane::Empty(_)));
+        let ix = empty.unwrap_or_else(|| {
+            if len < MAX_PANES {
+                self.panes.push(Pane::Empty(None));
+                len
+            } else {
+                (1..len)
+                    .map(|step| (focused + step) % len)
+                    .find(|&ix| !matches!(self.panes[ix], Pane::Editor(_)))
+                    .unwrap_or((focused + 1) % len)
+            }
+        });
+        self.panes[ix] = Pane::Browser(browser);
+        self.focus_pane(ix, window, cx);
+    }
+
+    /// The pane showing `session`'s browser.
+    fn browser_pane_of(&self, session: &Entity<ChatSession>) -> Option<usize> {
+        let browser = self.browsers.get(&session.entity_id())?;
+        (self.panes.iter()).position(|p| matches!(p, Pane::Browser(b) if b == browser))
+    }
+
+    /// Whether ⌘⇧B would hide a browser: the focused pane is one, or shows a session whose
+    /// browser is in a pane.
+    pub(crate) fn browser_shown(&self) -> bool {
+        match &self.panes[self.focused_pane] {
+            Pane::Browser(_) => true,
+            Pane::Session(session) => self.browser_pane_of(session).is_some(),
+            _ => false,
+        }
+    }
+
     /// Takes pane `ix` off the screen. A session in it stays open, in the sidebar; a "Preparing…"
     /// one still opens there. R20: in an editor pane it closes the
     /// active tab instead (the pane goes with the last one). R87: a pane's × runs it on its own
@@ -2540,6 +2600,12 @@ impl Workspace {
         self.hidden.remove(&session.entity_id());
         self.ungroup(&session.read(cx).id);
         self.sync_agents(cx);
+        if let Some(browser) = self.browsers.remove(&session.entity_id())
+            && let Some(ix) =
+                (self.panes.iter()).position(|p| matches!(p, Pane::Browser(b) if *b == browser))
+        {
+            self.drop_pane(ix, window, cx);
+        }
         match self.panes.iter().position(|p| p.session() == Some(session)) {
             Some(ix) => self.drop_pane(ix, window, cx),
             None => {
@@ -3845,6 +3911,54 @@ impl Workspace {
             .child(header)
             .child(v_flex().flex_1().min_h_0().child(view.clone()))
     }
+
+    /// A browser's pane: a slim header (globe, "Browser", its session's title, ×) above the page.
+    fn browser_pane(
+        &self,
+        ix: usize,
+        browser: &Entity<BrowserPane>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let session = browser.read(cx).session.upgrade();
+        let title = session.map(|s| crate::sidebar::session_title(s.read(cx)).to_string());
+        let close = Button::new(("browser-pane-close", ix))
+            .ghost()
+            .xsmall()
+            .icon(IconName::Close)
+            .tooltip("Hide browser (the page stays open)")
+            .accessibility_label("Hide browser")
+            .on_click(cx.listener(move |this, _, window, cx| {
+                // The panes may have changed since this frame drew.
+                if matches!(this.panes.get(ix), Some(Pane::Browser(_))) {
+                    this.close_pane(ix, window, cx);
+                }
+            }));
+        let header = aurora::card_bar(cx)
+            .gap_2()
+            .px_3()
+            .py_2()
+            .child(Icon::new(Lucide::Globe).size(px(15.)))
+            .child(
+                div()
+                    .text_size(fonts::ui(cx, 14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Browser"),
+            )
+            .children(title.map(|t| {
+                div()
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(campo::tag(None, t, wai_ext::panel::Tone::Neutral, cx))
+            }))
+            .child(div().flex_1())
+            .child(close);
+        v_flex()
+            .debug_selector(move || format!("browser-pane-{ix}"))
+            .size_full()
+            .child(header)
+            .child(v_flex().flex_1().min_h_0().child(browser.clone()))
+    }
 }
 
 pub(crate) fn folder_name(project: &Path) -> String {
@@ -3979,6 +4093,7 @@ impl Render for Workspace {
                         self.empty_pane(ix, error.as_ref(), cx).into_any_element()
                     }
                     Pane::Extension(view) => self.extension_pane(ix, view, cx).into_any_element(),
+                    Pane::Browser(browser) => self.browser_pane(ix, browser, cx).into_any_element(),
                 })
                 .when(dragging, |el| el.relative().child(Self::drop_zones(ix, cx)));
             // Flat paper; a split's panes are told apart by a rule (the mockup's `.pane`).
@@ -4115,6 +4230,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::toggle_agents))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::close_focused_pane))
+            .on_action(cx.listener(Self::toggle_browser))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::focus_next_pane))
             .on_action(cx.listener(Self::open_folder))
@@ -8118,5 +8234,185 @@ pub(crate) mod tests {
             last_agent(&session, cx).as_deref(),
             Some(r#"answered:{"color":"blue"}"#)
         );
+    }
+
+    /// `open` with the first `n` history rows resumed: the first in pane 0, each other in a new
+    /// pane to the right.
+    fn with_sessions(
+        n: usize,
+        cx: &mut TestAppContext,
+    ) -> (Entity<Workspace>, &mut VisualTestContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, history_settings(n));
+        let rows = load_history(&workspace, n, cx);
+        for (i, row) in rows.iter().enumerate() {
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.resume(row, i > 0, window, cx)));
+        }
+        cx.run_until_parked();
+        (workspace, cx)
+    }
+
+    fn toggle_browser(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.toggle_browser(&app::ToggleBrowser, window, cx)
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    fn focus(workspace: &Entity<Workspace>, ix: usize, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.focus_pane(ix, window, cx)));
+    }
+
+    fn browser_in(
+        workspace: &Entity<Workspace>,
+        ix: usize,
+        cx: &mut VisualTestContext,
+    ) -> Entity<crate::browser::BrowserPane> {
+        workspace.read_with(cx, |w, _| match &w.panes[ix] {
+            Pane::Browser(browser) => browser.clone(),
+            _ => panic!("pane {ix} is no browser"),
+        })
+    }
+
+    fn browser_panes(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
+        workspace.read_with(cx, |w, _| {
+            (w.panes.iter())
+                .filter(|p| matches!(p, Pane::Browser(_)))
+                .count()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn browser_opens_beside_its_session(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_sessions(1, cx);
+        let session = pane_session(&workspace, 0, cx);
+        toggle_browser(&workspace, cx);
+        workspace.read_with(cx, |w, _| {
+            assert!(matches!(w.panes[..], [Pane::Session(_), Pane::Browser(_)]));
+            assert_eq!(w.focused_pane, 1);
+            assert_eq!(w.browsers.len(), 1);
+        });
+        let browser = browser_in(&workspace, 1, cx);
+        let owner = browser.read_with(cx, |b, _| b.session.upgrade());
+        assert_eq!(owner, Some(session));
+    }
+
+    #[gpui_kit::test]
+    fn browser_toggle_hides_and_keeps_the_page(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_sessions(1, cx);
+        let shown = |cx: &mut VisualTestContext| workspace.read_with(cx, |w, _| w.browser_shown());
+        assert!(!shown(cx));
+        toggle_browser(&workspace, cx);
+        let browser = browser_in(&workspace, 1, cx);
+        assert!(shown(cx), "the focused pane is the browser");
+        focus(&workspace, 0, cx);
+        assert!(shown(cx), "the focused session's browser is in a pane");
+        focus(&workspace, 1, cx);
+        toggle_browser(&workspace, cx);
+        workspace.read_with(cx, |w, _| {
+            assert!(matches!(w.panes[..], [Pane::Session(_)]));
+            assert_eq!(w.browsers.len(), 1, "the page stays open");
+        });
+        assert!(!shown(cx));
+        focus(&workspace, 0, cx);
+        toggle_browser(&workspace, cx);
+        assert_eq!(
+            browser_in(&workspace, 1, cx),
+            browser,
+            "the same page again"
+        );
+        // From the session's pane the shown browser hides too.
+        focus(&workspace, 0, cx);
+        toggle_browser(&workspace, cx);
+        assert_eq!(browser_panes(&workspace, cx), 0);
+    }
+
+    #[gpui_kit::test]
+    fn each_session_gets_its_own_browser(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_sessions(2, cx);
+        focus(&workspace, 0, cx);
+        toggle_browser(&workspace, cx);
+        focus(&workspace, 1, cx);
+        toggle_browser(&workspace, cx);
+        workspace.read_with(cx, |w, _| {
+            assert_eq!(w.panes.len(), 4);
+            assert_eq!(w.browsers.len(), 2);
+        });
+        assert_ne!(browser_in(&workspace, 2, cx), browser_in(&workspace, 3, cx));
+    }
+
+    #[gpui_kit::test]
+    fn browser_needs_a_session(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx, fake_settings(""));
+        toggle_browser(&workspace, cx);
+        workspace.read_with(cx, |w, _| {
+            assert!(matches!(w.panes[..], [Pane::Empty(_)]));
+            assert!(w.browsers.is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn end_session_drops_its_hidden_browser(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_sessions(2, cx);
+        let (first, second) = (
+            pane_session(&workspace, 0, cx),
+            pane_session(&workspace, 1, cx),
+        );
+        focus(&workspace, 0, cx);
+        toggle_browser(&workspace, cx);
+        toggle_browser(&workspace, cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.end_session(&first, window, cx)));
+        workspace.read_with(cx, |w, _| assert!(w.browsers.is_empty()));
+        assert_eq!(browser_panes(&workspace, cx), 0);
+
+        // Shown, its pane goes too.
+        focus(&workspace, 0, cx);
+        toggle_browser(&workspace, cx);
+        assert_eq!(browser_panes(&workspace, cx), 1);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.end_session(&second, window, cx)));
+        workspace.read_with(cx, |w, _| {
+            assert!(w.browsers.is_empty());
+            assert!(matches!(w.panes[..], [Pane::Empty(_)]));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn browser_at_max_panes_spares_the_focused_session(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_sessions(4, cx);
+        let replaced = pane_session(&workspace, 1, cx);
+        focus(&workspace, 0, cx);
+        toggle_browser(&workspace, cx);
+        workspace.read_with(cx, |w, _| {
+            assert_eq!(w.panes.len(), super::MAX_PANES);
+            assert!(matches!(w.panes[0], Pane::Session(_)));
+            assert!(matches!(w.panes[1], Pane::Browser(_)));
+            assert!(
+                w.sessions.contains(&replaced),
+                "the replaced session stays open"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn browser_at_max_panes_spares_the_editor(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_sessions(3, cx);
+        let file = tmp_project("browser-editor").join("a.txt");
+        std::fs::write(&file, "a").unwrap();
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+        cx.run_until_parked();
+        assert!(workspace.read_with(cx, |w, _| matches!(w.panes[3], Pane::Editor(_))));
+        // The pane after the focused session is the editor's: the next one takes the browser.
+        focus(&workspace, 2, cx);
+        toggle_browser(&workspace, cx);
+        workspace.read_with(cx, |w, _| {
+            assert!(
+                matches!(w.panes[3], Pane::Editor(_)),
+                "the editor keeps its tabs"
+            );
+            assert!(matches!(w.panes[0], Pane::Browser(_)));
+            assert!(matches!(w.panes[2], Pane::Session(_)));
+        });
     }
 }

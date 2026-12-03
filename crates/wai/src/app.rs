@@ -32,7 +32,8 @@ actions!(
         OpenSettings,
         ToggleAgents,
         ToggleSidebar,
-        FilterSessions
+        FilterSessions,
+        ToggleBrowser
     ]
 );
 
@@ -91,6 +92,9 @@ fn bind_keys(cx: &mut App) {
         (paste, Box::new(Paste), Some("Terminal")),
         (copy, Box::new(CopySelection), Some("Terminal")),
     ];
+    if crate::browser::BUILT {
+        keymap.push(("secondary-shift-b", Box::new(ToggleBrowser), workspace));
+    }
     if cfg!(not(target_os = "macos")) {
         let terminal = terminal_ctrl_keymap().into_iter();
         keymap.extend(terminal.map(|(keys, action)| (keys, action, Some("Terminal"))));
