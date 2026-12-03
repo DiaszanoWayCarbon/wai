@@ -16,7 +16,7 @@ use wai_agent::{Choice, FieldKind, QuestionAnswer, QuestionField, QuestionReques
 
 use super::view::ChatSession;
 use crate::appearance::fonts;
-use crate::{aurora, campo};
+use crate::campo;
 
 /// What the user entered so far in an open question's form, per field.
 pub struct QuestionForm {
@@ -153,8 +153,7 @@ pub fn card(
 ) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let id = request.id;
-    let card = super::permission::frame(aurora::lilas(cx), "QUESTION", request.message.clone(), cx)
-        .id(("waiting-question", id));
+    let card = super::permission::frame(request.message.clone(), cx).id(("waiting-question", id));
     let form = forms
         .entry(id)
         .or_insert_with(|| QuestionForm::new(&request.fields, window, cx));
@@ -296,7 +295,7 @@ fn render_field(
     };
     v_flex()
         .gap_1()
-        .child(div().font_weight(FontWeight::MEDIUM).child(title))
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
         .children(field.description.clone().map(|d| {
             div()
                 .text_size(fonts::chat(cx, 14.))

@@ -657,7 +657,7 @@ impl Default for AppState {
             open_sessions: Vec::new(),
             terminal_visible: false,
             sidebar_width: 260.0,
-            agents_right: false,
+            agents_right: true,
             agents_collapsed: false,
             sidebar_hidden: false,
             main_closed: false,
@@ -1228,7 +1228,7 @@ mod tests {
         assert_eq!(AppState::load(&path).approved, None);
         // A state from before the Agents panel: in the sidebar.
         let old = AppState::load(&path);
-        assert!(!old.agents_right && !old.agents_collapsed);
+        assert!(old.agents_right && !old.agents_collapsed);
         assert!(!old.sidebar_hidden && !old.main_closed);
         // A state from before names and groups.
         let old = r#"{"open_sessions":[{"agent":"a","session_id":"s","cwd":"/","pane":0}]}"#;

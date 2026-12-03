@@ -1,22 +1,22 @@
-//! The Settings modal: a section nav, a search over the page and the rows of the sections. It
+//! The Settings view, a full-window page: a section nav, a search over the page and the rows of the sections. It
 //! shows what the workspace gives it (`set`) and says what the user changed (`SettingsEvent`);
 //! the workspace writes the user's file.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::DialogEntrance;
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, ThemeMode, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, ThemeMode, h_flex, v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use wai_ext::panel::Pick;
+use wai_ext::panel::{Pick, Tone};
 use wai_settings::claude::{ClaudeData, Stamp};
 use wai_settings::{
     Change, FontKey, Processing, SeenModel, Settings, ThemeChoice, agent_label, builtin,
@@ -24,10 +24,11 @@ use wai_settings::{
 
 use crate::appearance::catalog::ThemeCatalog;
 use crate::appearance::{Fonts, fonts};
-use crate::aurora::{self, DISPLAY_FONT};
+use crate::aurora;
 use crate::campo;
 use crate::extensions_view::ExtensionsView;
 use crate::path_field::{self, PathField};
+use crate::sidebar;
 use crate::update::UpdateStatus;
 
 pub(crate) mod claude;
@@ -72,7 +73,7 @@ impl Section {
         }
     }
 
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Section::Ai => "ai",
             Section::Appearance => "appearance",
@@ -136,6 +137,26 @@ impl Section {
 }
 
 impl Section {
+    /// The colour and glyph of the section's tile in the nav.
+    fn tile(self) -> (campo::Tile, Lucide) {
+        use campo::Tile::*;
+        match self {
+            Section::Ai => (Purple, Lucide::Sparkles),
+            Section::Appearance => (Pink, Lucide::Palette),
+            Section::Conversation => (Blue, Lucide::MessageSquare),
+            Section::Terminal => (Grey, Lucide::SquareTerminal),
+            Section::Updates => (Green, Lucide::RefreshCw),
+            Section::Extensions => (Orange, Lucide::Blocks),
+            Section::Plugins => (Indigo, Lucide::Plug),
+            Section::Mcp => (Teal, Lucide::Server),
+            Section::Skills => (Purple, Lucide::WandSparkles),
+            Section::Instructions => (Blue, Lucide::FileText),
+            Section::Agents => (Orange, Lucide::Bot),
+            Section::Hooks => (Grey, Lucide::Webhook),
+            Section::Codex | Section::Copilot | Section::Antigravity => (Grey, Lucide::Bot),
+        }
+    }
+
     fn is_soon(self) -> bool {
         matches!(
             self,
@@ -182,57 +203,81 @@ pub(crate) const NAV: &[(&str, &[Section])] = &[
     ),
 ];
 
-/// 88% x 86% of the viewport; maximized, the viewport less 24 px on each axis.
-pub(crate) fn modal_size(viewport: Size<Pixels>, maximized: bool) -> Size<Pixels> {
-    let (w, h) = (f32::from(viewport.width), f32::from(viewport.height));
-    if maximized {
-        size(px(w - 24.), px(h - 24.))
-    } else {
-        size(px((w * 0.88).round()), px((h * 0.86).round()))
-    }
-}
-
-/// Opens the modal. The dialog builder holds the only strong handle: closing it drops the view.
-pub(crate) fn open_modal(view: Entity<SettingsView>, window: &mut Window, cx: &mut App) {
-    window.open_dialog(cx, move |dialog, window, cx| {
-        let size = modal_size(window.viewport_size(), view.read(cx).maximized());
-        dialog
-            .w(size.width)
-            .h(size.height)
-            .centered()
-            .close_button(false)
-            .entrance(DialogEntrance::None)
-            .p_0()
-            // Not `child`: the dialog puts children in a scroll area as tall as they are, so the
-            // whole modal would scroll. The content slot has the dialog's height; the nav and the
-            // page scroll on their own inside it.
-            .content({
-                let view = view.clone();
-                move |content, _, _| content.overflow_hidden().child(view.clone())
-            })
-    });
-}
-
-/// Every row with its section, the card it sits in (titled unless empty) and its label: the
-/// label is what the search matches.
-const ROWS: [(Section, &str, &str); 16] = [
-    (Section::Appearance, "", "Mode"),
-    (Section::Appearance, "", "Light theme"),
-    (Section::Appearance, "", "Dark theme"),
-    (Section::Appearance, "", "Themes folder"),
-    (Section::Appearance, "Colors", "Colors"),
-    (Section::Appearance, "Fonts", "Interface"),
-    (Section::Appearance, "Fonts", "Editor"),
-    (Section::Appearance, "Fonts", "Terminal"),
-    (Section::Appearance, "Fonts", "Chat"),
-    (Section::Appearance, "Fonts", "Chat code"),
-    (Section::Conversation, "", "Processing"),
-    (Section::Terminal, "", "Shell"),
-    (Section::Updates, "", "Automatic updates"),
-    (Section::Updates, "", "Version"),
-    (Section::Updates, "Troubleshooting", "Diagnostics"),
-    (Section::Updates, "Troubleshooting", "Repository"),
+/// Every row with its section, the card it sits in (titled unless empty), its label and what it
+/// does: the search matches all three.
+const ROWS: [(Section, &str, &str, &str); 16] = [
+    (
+        Section::Appearance,
+        "Theme",
+        "Mode",
+        "System follows macOS, switching with it.",
+    ),
+    (
+        Section::Appearance,
+        "Theme",
+        "Light theme",
+        "Used in light mode.",
+    ),
+    (
+        Section::Appearance,
+        "Theme",
+        "Dark theme",
+        "Used in dark mode.",
+    ),
+    (
+        Section::Appearance,
+        "Theme",
+        "Themes folder",
+        "Theme files saved there (*.json) join the lists above.",
+    ),
+    (
+        Section::Appearance,
+        "Theme",
+        "Colors",
+        "Override single colors in the [theme.overrides] table of settings.toml.",
+    ),
+    (Section::Appearance, "Fonts", "Interface", FONT_HINT),
+    (Section::Appearance, "Fonts", "Editor", FONT_HINT),
+    (Section::Appearance, "Fonts", "Terminal", FONT_HINT),
+    (Section::Appearance, "Fonts", "Chat", FONT_HINT),
+    (Section::Appearance, "Fonts", "Chat code", FONT_HINT),
+    (
+        Section::Conversation,
+        "",
+        "Processing",
+        "How the agent's steps show while it works.",
+    ),
+    (
+        Section::Terminal,
+        "",
+        "Shell",
+        "Leave it empty for the system default.",
+    ),
+    (
+        Section::Updates,
+        "",
+        "Automatic updates",
+        "Look for a new release each time wai opens.",
+    ),
+    (Section::Updates, "", "Version", ""),
+    (
+        Section::Updates,
+        "Troubleshooting",
+        "Diagnostics",
+        "What wai and its agents report, ready to paste in an issue.",
+    ),
+    (
+        Section::Updates,
+        "Troubleshooting",
+        "Repository",
+        "The GitHub repository wai's releases come from.",
+    ),
 ];
+
+const FONT_HINT: &str = "Family, then size. Empty uses the default.";
+
+/// The file row of the AI page: its title and what it says.
+const FILE_ROW: (&str, &str) = ("settings.toml", "Everything above, as a file.");
 
 /// The font areas of Settings > Appearance: label, key and the id its row carries.
 const FONT_AREAS: [(&str, FontKey, &str); 5] = [
@@ -244,8 +289,10 @@ const FONT_AREAS: [(&str, FontKey, &str); 5] = [
 ];
 
 /// The page's column (padding included) and the width of a select or text field in it.
-const COLUMN: f32 = 760.;
-const FIELD: f32 = 240.;
+const COLUMN: f32 = 720.;
+const FIELD: f32 = 200.;
+/// Width of the nav.
+const NAV_WIDTH: f32 = 248.;
 
 /// `inner` as the page's column, centered.
 fn column(inner: Div) -> Div {
@@ -253,45 +300,47 @@ fn column(inner: Div) -> Div {
         .w_full()
         .flex_none()
         .justify_center()
-        .child(inner.w_full().max_w(px(COLUMN)).px(px(32.)))
+        .child(inner.w_full().max_w(px(COLUMN)).px(px(20.)))
 }
 
-/// Hairlines between rows and around the header.
-fn divider(cx: &App) -> Hsla {
-    if cx.theme().is_dark() {
-        aurora::borda(cx)
-    } else {
-        cx.theme().border
-    }
-}
-
-/// Rows in a card, a hairline between them: glass in dark mode, the theme's tokens in light.
+/// Rows in an inset group: `noite_2` on the pane, a hairline between rows that starts under the
+/// label.
 pub(crate) fn card(rows: impl IntoIterator<Item = Div>, cx: &App) -> Div {
-    let theme = cx.theme();
-    let fill = if theme.is_dark() {
-        aurora::vidro(cx)
-    } else {
-        theme.background
-    };
-    let line = divider(cx).opacity(0.6);
-    v_flex()
-        .rounded(px(12.))
+    let line = aurora::borda(cx);
+    let mut group = v_flex()
+        .rounded(px(10.))
         .border_1()
-        .border_color(divider(cx))
-        .bg(fill)
-        .overflow_hidden()
-        .children(rows.into_iter().enumerate().map(|(ix, row)| match ix {
-            0 => row,
-            _ => row.border_t_1().border_color(line),
-        }))
+        .border_color(line)
+        .bg(aurora::noite_2(cx))
+        .overflow_hidden();
+    for (ix, row) in rows.into_iter().enumerate() {
+        if ix > 0 {
+            group = group.child(div().flex_none().h(px(1.)).ml_4().bg(line));
+        }
+        group = group.child(row);
+    }
+    group
 }
 
-/// `body` under its small-capitals title; no title when `title` is empty.
-fn titled(title: &str, body: Div, cx: &App) -> Div {
+/// `body` under its heading (none when `title` is empty) and, under it, the group's help text.
+fn titled(title: &str, body: Div, footnote: Option<&str>, cx: &App) -> Div {
     v_flex()
         .gap_2()
-        .children((!title.is_empty()).then(|| campo::label(title.to_string(), cx).pl(px(2.))))
+        .children((!title.is_empty()).then(|| {
+            div()
+                .pl_4()
+                .text_size(fonts::ui(cx, 14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.to_string())
+        }))
         .child(body)
+        .children(footnote.map(|text| {
+            div()
+                .px_4()
+                .text_size(fonts::ui(cx, 12.))
+                .text_color(cx.theme().muted_foreground)
+                .child(text.to_string())
+        }))
 }
 
 /// What a row is on the left, its control on the right: every control ends on the card's edge.
@@ -312,7 +361,7 @@ fn grid(left: impl IntoElement, control: impl IntoElement) -> Div {
 
 /// A row of a card.
 pub(crate) fn setting(left: impl IntoElement, control: impl IntoElement) -> Div {
-    grid(left, control).px_4().py(px(12.)).min_h(px(56.))
+    grid(left, control).pl_4().pr_3().py(px(8.)).min_h(px(44.))
 }
 
 /// A line under an agent's header, indented past its radio.
@@ -321,29 +370,29 @@ fn sub_setting(left: impl IntoElement, control: impl IntoElement, cx: &App) -> D
 }
 
 fn sub_fill(el: Div, cx: &App) -> Div {
-    let fill = if cx.theme().is_dark() {
-        hsla(0., 0., 0., 0.12)
-    } else {
-        cx.theme().muted.opacity(0.4)
-    };
-    el.pl(px(44.)).pr_4().py(px(10.)).bg(fill)
+    el.pl(px(40.))
+        .pr_3()
+        .py(px(8.))
+        .text_size(fonts::ui(cx, 12.))
+        .bg(campo::recessed(cx))
 }
 
-/// A row's name and, under it, what it does.
-fn named(label: impl Into<SharedString>, hint: Option<SharedString>, cx: &App) -> Div {
+/// A row's name and, under it, what it does; the parts of `query` in them are marked.
+fn named(label: impl Into<SharedString>, hint: Option<SharedString>, query: &str, cx: &App) -> Div {
+    let label: SharedString = label.into();
     v_flex()
         .gap(px(2.))
         .child(
             div()
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(fonts::ui(cx, 13.))
                 .text_color(cx.theme().foreground)
-                .child(label.into()),
+                .child(campo::marked(&label, query, cx)),
         )
         .children(hint.map(|h| {
             div()
-                .text_size(fonts::ui(cx, 12.5))
+                .text_size(fonts::ui(cx, 12.))
                 .text_color(cx.theme().muted_foreground)
-                .child(h)
+                .child(campo::marked(&h, query, cx))
         }))
 }
 
@@ -370,7 +419,7 @@ impl RowStatus {
             RowStatus::Starting => "Starting…".into(),
             RowStatus::Ready => "Ready".into(),
             RowStatus::SignedOut => match login {
-                Some(login) => format!("Not signed in · run {login}"),
+                Some(login) => format!("Not signed in. Run {login}"),
                 None => "Not signed in".into(),
             },
             RowStatus::Failed(error) => {
@@ -420,6 +469,8 @@ pub struct SettingsData {
 }
 
 pub enum SettingsEvent {
+    /// Back: Esc, or the toolbar button.
+    Close,
     Change(Change),
     OpenFile,
     CheckUpdates,
@@ -535,9 +586,12 @@ fn model_choices(row: &AgentRow) -> Vec<ModelChoice> {
 
 pub struct SettingsView {
     section: Section,
-    maximized: bool,
+    /// Takes the focus when the view opens and on Esc; the page closes on Esc.
+    pub(crate) focus: FocusHandle,
     data: SettingsData,
     pub(crate) search: Entity<InputState>,
+    /// The search text, lowercased and trimmed, as of the last render: rows mark it.
+    query: String,
     theme: Entity<SelectState<Vec<Theme>>>,
     /// The Light theme and Dark theme selects.
     themes: [Entity<SelectState<Vec<ThemeName>>>; 2],
@@ -580,8 +634,7 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let placeholder = format!("Search {}…", section.title().to_lowercase());
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         let choices = [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark];
         let choices: Vec<Theme> = choices.into_iter().map(Theme).collect();
         let theme = cx.new(|cx| SelectState::new(choices, None, window, cx));
@@ -660,9 +713,10 @@ impl SettingsView {
         );
         let mut this = Self {
             section,
-            maximized: false,
+            focus: cx.focus_handle(),
             data,
             search,
+            query: String::new(),
             theme,
             themes,
             font_inputs,
@@ -696,16 +750,8 @@ impl SettingsView {
     /// Shows `section`'s page with an empty search.
     pub fn show(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
         self.section = section;
-        let placeholder = format!("Search {}…", section.title().to_lowercase());
-        self.search.update(cx, |s, cx| {
-            s.set_value("", window, cx);
-            s.set_placeholder(placeholder, window, cx);
-        });
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
         cx.notify();
-    }
-
-    pub(crate) fn maximized(&self) -> bool {
-        self.maximized
     }
 
     pub(crate) fn context(&self) -> &str {
@@ -713,6 +759,7 @@ impl SettingsView {
     }
 
     /// The count the nav shows beside `section`.
+    #[cfg(test)]
     pub(crate) fn nav_count(&self, section: Section, cx: &App) -> Option<usize> {
         match section {
             Section::Ai => Some(self.data.agents.len()),
@@ -729,10 +776,15 @@ impl SettingsView {
         }
     }
 
-    /// A dot beside `section` in the nav: an index lists an update for an installed extension.
-    pub(crate) fn nav_dot(&self, section: Section, cx: &App) -> bool {
-        section == Section::Extensions
-            && (self.data.extensions.as_ref()).is_some_and(|ext| ext.read(cx).updates() > 0)
+    /// Updates an index lists for installed extensions: the nav shows the number beside
+    /// Extensions.
+    pub(crate) fn nav_updates(&self, section: Section, cx: &App) -> usize {
+        match section {
+            Section::Extensions => {
+                (self.data.extensions.as_ref()).map_or(0, |ext| ext.read(cx).updates())
+            }
+            _ => 0,
+        }
     }
 
     #[cfg(test)]
@@ -1001,13 +1053,13 @@ impl SettingsView {
     fn row(
         &self,
         label: &'static str,
-        hint: &'static str,
         selector: &'static str,
         control: impl IntoElement,
         cx: &App,
     ) -> Div {
-        setting(named(label, Some(hint.into()), cx), control)
-            .debug_selector(move || selector.into())
+        let hint = ROWS.iter().find(|r| r.2 == label).map_or("", |r| r.3);
+        let left = named(label, Some(hint.into()), &self.query, cx);
+        setting(left, control).debug_selector(move || selector.into())
     }
 
     /// A card: the radio, status and Test, then the agent's own lines indented under it.
@@ -1017,13 +1069,13 @@ impl SettingsView {
         let (off, muted) = (self.data.error.is_some(), cx.theme().muted_foreground);
         let login = builtin(&row.id).map(|a| a.login);
         let title = match &row.extension {
-            Some(ext) => format!("{} · {ext}", row.label),
+            Some(ext) => format!("{} ({ext})", row.label),
             None => row.label.clone(),
         };
         let install = builtin(&row.id)
             .filter(|_| row.status == RowStatus::CliNotFound)
             .map(|a| div().text_color(muted).child(a.install));
-        let warn = warning(row).map(|w| div().text_color(cx.theme().warning).child(w));
+        let warn = warning(row).map(|w| campo::status(Tone::Warning, false, w, cx));
         let selector = format!("settings-agent-{}", row.id);
         let test_selector = format!("settings-test-{}", row.id);
         // Under the name, past the radio.
@@ -1047,11 +1099,12 @@ impl SettingsView {
                 .child(note.clone())
         });
         let tone = match row.status {
-            RowStatus::Ready => cx.theme().success,
-            RowStatus::SignedOut => cx.theme().warning,
-            RowStatus::Failed(_) | RowStatus::CliNotFound => cx.theme().danger,
-            _ => muted,
+            RowStatus::Ready => Tone::Success,
+            RowStatus::SignedOut => Tone::Warning,
+            RowStatus::Failed(_) | RowStatus::CliNotFound => Tone::Danger,
+            _ => Tone::Neutral,
         };
+        let busy = row.status == RowStatus::Starting;
         let name = v_flex()
             .gap(px(2.))
             .child(
@@ -1074,7 +1127,7 @@ impl SettingsView {
                     )
                     .children(
                         row.is_default
-                            .then(|| aurora::pill(cx).h(px(20.)).child("Default")),
+                            .then(|| campo::badge("Default", Tone::Info, cx).rounded_full()),
                     ),
             )
             .children(adapter)
@@ -1082,21 +1135,18 @@ impl SettingsView {
         let status = h_flex()
             .gap_2()
             .items_center()
-            .child(
-                h_flex()
-                    .gap_1()
-                    .items_center()
-                    .child(div().size(px(7.)).rounded_full().bg(tone))
-                    .child(div().text_color(tone).child(row.status.text(login))),
-            )
+            .child(campo::status(tone, busy, row.status.text(login), cx))
             .child(
                 div().debug_selector(move || test_selector).child(
-                    Button::new(SharedString::from(format!("test-{}", row.id)))
-                        .small()
-                        .label("Test")
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(SettingsEvent::Test(test.clone()))
-                        })),
+                    pill_button(
+                        Button::new(SharedString::from(format!("test-{}", row.id)))
+                            .small()
+                            .label("Test"),
+                        cx,
+                    )
+                    .on_click(
+                        cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Test(test.clone()))),
+                    ),
                 ),
             );
         let mut lines = vec![setting(name, status)];
@@ -1112,11 +1162,10 @@ impl SettingsView {
     fn default_model(&self, row: &AgentRow, cx: &mut Context<Self>) -> Div {
         let selector = format!("settings-model-{}", row.id);
         let control = match (row.models.is_empty(), self.models.get(&row.id)) {
-            (false, Some(select)) => field(campo::field(
+            (false, Some(select)) => field(popup(
                 Select::new(select)
                     .small()
                     .disabled(self.data.error.is_some()),
-                false,
                 cx,
             )),
             _ => field(
@@ -1139,7 +1188,7 @@ impl SettingsView {
             .gap_1()
             .items_center()
             .cursor_pointer()
-            .text_size(fonts::ui(cx, 12.5))
+            .text_size(fonts::ui(cx, 12.))
             .text_color(muted)
             .hover(|el| el.text_color(cx.theme().foreground))
             .child(
@@ -1187,8 +1236,7 @@ impl SettingsView {
         };
         let ready = matches!(status, UpdateStatus::Ready(_));
         let busy = matches!(status, UpdateStatus::Checking);
-        let button = Button::new("settings-update-action")
-            .label(label)
+        let button = pill_button(Button::new("settings-update-action").label(label), cx)
             .disabled(busy)
             .on_click(cx.listener(move |_, _, _, cx| match &page {
                 Some(page) => cx.open_url(page),
@@ -1199,8 +1247,7 @@ impl SettingsView {
         // update from here" needs a way to look again without reopening wai.
         let blocked_page = matches!(status, UpdateStatus::Available { why: Some(_), .. });
         let check = blocked_page.then(|| {
-            Button::new("settings-update-check")
-                .label("Check now")
+            pill_button(Button::new("settings-update-check").label("Check now"), cx)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CheckUpdates)))
         });
         let muted = cx.theme().muted_foreground;
@@ -1213,7 +1260,7 @@ impl SettingsView {
                 .id(id)
                 .aria_label(line.clone())
                 .test_support()
-                .text_size(fonts::ui(cx, 12.5))
+                .text_size(fonts::ui(cx, 12.))
                 .text_color(color)
                 .child(line)
         };
@@ -1231,6 +1278,7 @@ impl SettingsView {
         let left = named(
             "Version",
             Some(format!("wai {}", crate::bars::version()).into()),
+            &self.query,
             cx,
         )
         .children(status_line)
@@ -1259,90 +1307,112 @@ impl SettingsView {
                 false,
                 cx,
             )));
-        let hint = "Family, then size. Empty uses the default.";
         let selector = format!("settings-font-{id}");
-        setting(named(label.to_string(), Some(hint.into()), cx), controls)
-            .debug_selector(move || selector.clone())
+        let left = named(label.to_string(), Some(FONT_HINT.into()), &self.query, cx);
+        setting(left, controls).debug_selector(move || selector.clone())
     }
 
     fn rows(&self, label: &str, cx: &mut Context<Self>) -> Div {
         let off = self.data.error.is_some();
         match label {
-            "Mode" => self.row(
-                "Mode",
-                "System follows macOS, switching with it.",
-                "settings-theme",
-                field(campo::field(
-                    Select::new(&self.theme).small().disabled(off),
-                    false,
+            "Mode" => {
+                let now = self.data.settings.theme.mode;
+                let choices = [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark];
+                let this = cx.entity().downgrade();
+                let control = campo::segmented(
+                    [
+                        ("settings-mode-system", "System", now == choices[0]),
+                        ("settings-mode-light", "Light", now == choices[1]),
+                        ("settings-mode-dark", "Dark", now == choices[2]),
+                    ],
+                    move |ix, _, cx| {
+                        this.update(cx, |this, cx| {
+                            if choices[ix] != this.data.settings.theme.mode {
+                                this.change(Change::ThemeMode(choices[ix]), cx);
+                            }
+                        })
+                        .ok();
+                    },
                     cx,
-                )),
-                cx,
-            ),
+                );
+                self.row("Mode", "settings-theme", control.opacity(opacity(off)), cx)
+            }
             "Light theme" => self.row(
                 "Light theme",
-                "Used in light mode.",
                 "settings-theme-light",
-                field(campo::field(
+                field(popup(
                     Select::new(&self.themes[0]).small().disabled(off),
-                    false,
                     cx,
                 )),
                 cx,
             ),
             "Dark theme" => self.row(
                 "Dark theme",
-                "Used in dark mode.",
                 "settings-theme-dark",
-                field(campo::field(
+                field(popup(
                     Select::new(&self.themes[1]).small().disabled(off),
-                    false,
                     cx,
                 )),
                 cx,
             ),
             "Themes folder" => self.row(
                 "Themes folder",
-                "Theme files saved there (*.json) join the lists above.",
                 "settings-themes-folder",
-                Button::new("settings-themes-open")
-                    .label("Open themes folder")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenThemes))),
+                pill_button(
+                    Button::new("settings-themes-open").label("Open themes folder"),
+                    cx,
+                )
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenThemes))),
                 cx,
             ),
             "Colors" => self.row(
                 "Colors",
-                "Override single colors in the [theme.overrides] table of settings.toml.",
                 "settings-colors",
-                Button::new("settings-colors-open")
-                    .label("Open settings.toml")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenFile))),
+                pill_button(
+                    Button::new("settings-colors-open").label("Open settings.toml"),
+                    cx,
+                )
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenFile))),
                 cx,
             ),
             "Interface" | "Editor" | "Terminal" | "Chat" | "Chat code" => {
                 self.font_row(label, off, cx)
             }
-            "Processing" => self.row(
-                "Processing",
-                "How the agent's steps show while it works.",
-                "settings-processing",
-                field(campo::field(
-                    Select::new(&self.processing).small().disabled(off),
-                    false,
+            "Processing" => {
+                let now = self.data.settings.conversation.processing;
+                let choices = [Processing::Steps, Processing::Grouped, Processing::Hidden];
+                let this = cx.entity().downgrade();
+                let control = campo::segmented(
+                    [
+                        ("settings-steps-steps", "Step by step", now == choices[0]),
+                        ("settings-steps-grouped", "Grouped", now == choices[1]),
+                        ("settings-steps-hidden", "Hidden", now == choices[2]),
+                    ],
+                    move |ix, _, cx| {
+                        this.update(cx, |this, cx| {
+                            if choices[ix] != this.data.settings.conversation.processing {
+                                this.change(Change::Processing(choices[ix]), cx);
+                            }
+                        })
+                        .ok();
+                    },
                     cx,
-                )),
-                cx,
-            ),
+                );
+                self.row(
+                    "Processing",
+                    "settings-processing",
+                    control.opacity(opacity(off)),
+                    cx,
+                )
+            }
             "Shell" => self.row(
                 "Shell",
-                "Leave it empty for the system default.",
                 "settings-shell",
                 field(self.shell_field(off, cx)),
                 cx,
             ),
             "Automatic updates" => self.row(
                 "Automatic updates",
-                "Look for a new release each time wai opens.",
                 "settings-updates-check",
                 Switch::new("settings-updates-switch")
                     .checked(self.data.settings.updates.check)
@@ -1355,16 +1425,16 @@ impl SettingsView {
             "Version" => self.version_row(cx),
             "Diagnostics" => self.row(
                 "Diagnostics",
-                "What wai and its agents report, ready to paste in an issue.",
                 "settings-diagnostics",
-                Button::new("settings-diagnostics-copy")
-                    .label("Copy diagnostics")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CopyDiagnostics))),
+                pill_button(
+                    Button::new("settings-diagnostics-copy").label("Copy diagnostics"),
+                    cx,
+                )
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CopyDiagnostics))),
                 cx,
             ),
             _ => self.row(
                 "Repository",
-                "The GitHub repository wai's releases come from.",
                 "settings-updates-repo",
                 field(campo::field(
                     Input::new(&self.repo).small().disabled(off),
@@ -1377,22 +1447,65 @@ impl SettingsView {
     }
 }
 
-impl Render for SettingsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.stale {
-            self.sync(window, cx);
+/// A button as a capsule: settings buttons are capsules, the 28 px default otherwise.
+fn pill_button(b: Button, cx: &App) -> Button {
+    campo::button(b, cx).rounded_full()
+}
+
+/// A select as a popup capsule: glass fill, hairline.
+fn popup<E: Styled>(el: E, cx: &App) -> E {
+    campo::field(el, false, cx)
+        .rounded_full()
+        .bg(campo::glass(cx))
+}
+
+/// A control dimmed while the file cannot be written.
+fn opacity(off: bool) -> f32 {
+    if off { 0.5 } else { 1. }
+}
+
+/// Whether `row` of `ROWS` answers a lowercase `query`: its label, what it says or its card.
+fn row_matches(row: &(Section, &str, &str, &str), query: &str) -> bool {
+    let has = |s: &str| s.to_lowercase().contains(query);
+    has(row.1) || has(row.2) || has(row.3)
+}
+
+impl SettingsView {
+    /// How many rows of `section` answer `query`: the count the nav shows while searching.
+    fn hits(&self, section: Section, query: &str, cx: &App) -> usize {
+        let rows = ROWS
+            .iter()
+            .filter(|r| r.0 == section && row_matches(r, query))
+            .count();
+        match section {
+            Section::Ai => {
+                let agents = (self.data.agents.iter())
+                    .filter(|a| a.label.to_lowercase().contains(query))
+                    .count();
+                agents + usize::from(file_row_matches(query))
+            }
+            Section::Plugins
+            | Section::Mcp
+            | Section::Skills
+            | Section::Instructions
+            | Section::Agents
+            | Section::Hooks => self.claude_hits(section, query),
+            _ => {
+                let _ = cx;
+                rows
+            }
         }
-        let query = self.search.read(cx).value().trim().to_lowercase();
-        let (warning, danger) = (cx.theme().warning, cx.theme().danger);
+    }
+
+    /// The body of `section`'s page: with a `query`, only what answers it.
+    fn page(&self, section: Section, query: &str, cx: &mut Context<Self>) -> Div {
         let muted = cx.theme().muted_foreground;
-        let dark = cx.theme().is_dark();
-        let faint = if dark { aurora::nevoa_2(cx) } else { muted };
-        let section = self.section;
+        let searching = !query.is_empty();
         // Rows with the same card title share a card.
         let mut cards: Vec<(&str, Vec<Div>)> = Vec::new();
-        for (_, title, label) in ROWS
+        for (_, title, label, _) in ROWS
             .iter()
-            .filter(|(s, _, label)| *s == section && label.to_lowercase().contains(&query))
+            .filter(|r| r.0 == section && row_matches(r, query))
         {
             let row = self.rows(label, cx);
             match cards.last_mut() {
@@ -1401,10 +1514,12 @@ impl Render for SettingsView {
             }
         }
         let cards: Vec<_> = (cards.into_iter())
-            .map(|(title, rows)| titled(title, card(rows, cx), cx))
+            .map(|(title, rows)| {
+                let note = (title == "Theme").then_some("Changes apply right away.");
+                titled(title, card(rows, cx), note, cx)
+            })
             .collect();
         let ai = section == Section::Ai;
-        let extensions = section == Section::Extensions;
         let soon_page = section.is_soon();
         let claude_page = matches!(
             section,
@@ -1417,7 +1532,7 @@ impl Render for SettingsView {
         );
         let agents: Vec<_> = if ai {
             (self.data.agents.iter())
-                .filter(|a| a.label.to_lowercase().contains(&query))
+                .filter(|a| a.label.to_lowercase().contains(query))
                 .cloned()
                 .collect()
         } else {
@@ -1429,115 +1544,236 @@ impl Render for SettingsView {
                 v_flex()
                     .gap(px(10.))
                     .children(agents.iter().map(|a| self.agent_row(a, cx))),
+                None,
                 cx,
             )
         });
-        let project = ai
+        let project = (ai && !searching)
             .then(|| self.data.project_default.as_deref().map(agent_label))
             .flatten()
             .map(|a| {
-                div()
-                    .text_color(muted)
-                    .child(format!("This project uses {a}."))
+                h_flex()
+                    .gap_2()
+                    .items_start()
+                    .px_4()
+                    .py_3()
+                    .rounded(px(10.))
+                    .bg(aurora::noite_2(cx))
+                    .border_1()
+                    .border_color(aurora::borda(cx))
+                    .child(
+                        Icon::new(Lucide::Info)
+                            .with_size(px(16.))
+                            .text_color(aurora::ceu(cx)),
+                    )
+                    .child(
+                        v_flex()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(format!("This project uses {a}.")),
+                            )
+                            .child(div().text_size(fonts::ui(cx, 12.)).text_color(muted).child(
+                                "New sessions here start with it unless you pick another agent in the draft.",
+                            )),
+                    )
             });
-        let notice = ai
+        let notice = (ai && !searching)
             .then(|| self.notice())
             .flatten()
-            .map(|n| div().text_color(warning).child(n));
-        let advanced = (ai && "settings.toml".contains(&query)).then(|| {
+            .map(|n| campo::status(Tone::Warning, false, n, cx));
+        let advanced = (ai && (!searching || file_row_matches(query))).then(|| {
             let file = setting(
-                named(
-                    "settings.toml",
-                    Some("Everything above, as a file".into()),
-                    cx,
-                ),
-                Button::new("settings-open-file")
-                    .label("Open")
+                named(FILE_ROW.0, Some(FILE_ROW.1.into()), &self.query, cx),
+                pill_button(Button::new("settings-open-file").label("Open"), cx)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenFile))),
             );
-            titled("Advanced", card([file], cx), cx)
+            titled("Advanced", card([file], cx), None, cx)
         });
-        let soon = if dark { aurora::ambar(cx) } else { warning };
-        let nav_fill = if dark {
-            white().opacity(0.018)
-        } else {
-            cx.theme().muted.opacity(0.3)
+        v_flex()
+            .gap(px(22.))
+            .children(notice)
+            .children(project)
+            .children(agents)
+            .children(cards)
+            .children(soon_page.then(|| {
+                v_flex()
+                    .debug_selector(|| "settings-soon-page".into())
+                    .items_center()
+                    .gap_2()
+                    .py(px(40.))
+                    .child(aurora::soon(cx))
+                    .child(
+                        div()
+                            .text_size(fonts::ui(cx, 22.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Not in wai yet"),
+                    )
+                    .child(div().text_color(muted).child(soon_text(section)))
+            }))
+            .children(claude_page.then(|| self.claude_page(section, query, cx)))
+            .children(advanced)
+    }
+
+    /// One nav row: the section's tile and name, then its tag or count.
+    fn nav_item(
+        &self,
+        s: Section,
+        selected: bool,
+        count: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (kind, icon) = s.tile();
+        let updates = self.nav_updates(s, cx);
+        let (on, boreal) = (aurora::on_boreal(cx), aurora::boreal(cx));
+        let hover = cx.theme().list_hover;
+        let faint = aurora::nevoa(cx);
+        let (ink, chip, chip_ink) = match selected {
+            true => (on, on.opacity(0.22), on),
+            false => (aurora::tinta(cx), aurora::vidro(cx), aurora::tinta_2(cx)),
         };
-        let nav: Vec<_> = NAV
+        h_flex()
+            .id(ElementId::Name(format!("settings-nav-{}", s.key()).into()))
+            .h(px(32.))
+            .px(px(8.))
+            .gap_2()
+            .items_center()
+            .rounded(px(8.))
+            .cursor_pointer()
+            .text_size(fonts::ui(cx, 13.))
+            .text_color(ink)
+            .when(selected, |el| el.bg(boreal))
+            .when(!selected, |el| el.hover(move |el| el.bg(hover)))
+            .child(campo::tile(kind, icon, cx))
+            .child(div().flex_1().min_w_0().child(s.title()))
+            .children((updates > 0).then(|| {
+                div()
+                    .id(ElementId::Name(
+                        format!("settings-nav-updates-{}", s.key()).into(),
+                    ))
+                    .debug_selector(move || format!("settings-nav-dot-{}", s.key()))
+                    .aria_label(format!("{updates} updates"))
+                    .px(px(6.))
+                    .rounded_full()
+                    .bg(match selected {
+                        true => on,
+                        false => boreal,
+                    })
+                    .text_size(fonts::ui(cx, 11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(match selected {
+                        true => boreal,
+                        false => on,
+                    })
+                    .child(format!("{updates} new"))
+            }))
+            .children(s.is_soon().then(|| {
+                div()
+                    .px(px(6.))
+                    .rounded_full()
+                    .bg(chip)
+                    .text_size(fonts::ui(cx, 11.))
+                    .text_color(match selected {
+                        true => chip_ink,
+                        false => faint,
+                    })
+                    .child("Soon")
+            }))
+            .children(count.map(|n| {
+                div()
+                    .min_w(px(20.))
+                    .px(px(6.))
+                    .rounded_full()
+                    .bg(chip)
+                    .text_size(fonts::ui(cx, 11.))
+                    .text_align(TextAlign::Center)
+                    .text_color(chip_ink)
+                    .child(n.to_string())
+            }))
+            .on_click(cx.listener(move |this, _, window, cx| this.show(s, window, cx)))
+            .test_support()
+            .into_any_element()
+    }
+}
+
+/// Whether the AI page's file row answers a lowercase `query`.
+fn file_row_matches(query: &str) -> bool {
+    FILE_ROW.0.contains(query) || FILE_ROW.1.to_lowercase().contains(query)
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.stale {
+            self.sync(window, cx);
+        }
+        let query = self.search.read(cx).value().trim().to_lowercase();
+        self.query = query.clone();
+        let searching = !query.is_empty();
+        let (muted, danger) = (cx.theme().muted_foreground, cx.theme().danger);
+        let faint = aurora::nevoa_2(cx);
+        // Searching: every page with a match, with its count. Else the current page alone.
+        let found: Vec<(Section, usize)> = NAV
             .iter()
-            .map(|(label, sections)| {
+            .flat_map(|(_, sections)| sections.iter().copied())
+            .filter_map(|s| {
+                let n = self.hits(s, &query, cx);
+                (n > 0).then_some((s, n))
+            })
+            .collect();
+        let total: usize = found.iter().map(|(_, n)| n).sum();
+        let section = match found.iter().any(|(s, _)| *s == self.section) {
+            _ if !searching => self.section,
+            true => self.section,
+            false => found.first().map_or(self.section, |(s, _)| *s),
+        };
+        let extensions = !searching && section == Section::Extensions;
+        let mut nav = Vec::new();
+        for (label, sections) in NAV {
+            let mut items = Vec::new();
+            for &s in *sections {
+                let count = match searching {
+                    true => match found.iter().find(|(f, _)| *f == s) {
+                        Some((_, n)) => Some(*n),
+                        None => continue,
+                    },
+                    // ponytail: counts show only while searching; the page lists its own rows.
+                    false => None,
+                };
+                items.push(self.nav_item(s, s == section, count, cx));
+            }
+            if items.is_empty() {
+                continue;
+            }
+            nav.push(
                 v_flex()
                     .gap(px(2.))
                     .child(
-                        h_flex()
-                            .gap_1()
-                            .px(px(10.))
+                        div()
+                            .px(px(8.))
                             .pt(px(14.))
-                            .pb(px(6.))
-                            .text_size(fonts::ui(cx, 11.))
+                            .pb(px(4.))
+                            .text_size(fonts::ui(cx, 12.))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(faint)
-                            .children(
-                                (*label == "Claude")
-                                    .then(|| div().text_color(aurora::brasa(cx)).child("✳")),
-                            )
-                            .child(label.to_uppercase()),
+                            .child(*label),
                     )
-                    .children(sections.iter().map(|&s| {
-                        let count = self.nav_count(s, cx);
-                        aurora::tab(s == section, cx)
-                            .id(ElementId::Name(format!("settings-nav-{}", s.key()).into()))
-                            .h(px(30.))
-                            .px(px(10.))
-                            .gap_2()
-                            .items_center()
-                            .rounded(px(8.))
-                            .cursor_pointer()
-                            .child(div().flex_1().min_w_0().child(s.title()))
-                            .children(self.nav_dot(s, cx).then(|| {
-                                div()
-                                    .debug_selector(move || format!("settings-nav-dot-{}", s.key()))
-                                    .size(px(6.))
-                                    .rounded_full()
-                                    .bg(aurora::boreal(cx))
-                            }))
-                            .children(s.is_soon().then(|| {
-                                div()
-                                    .text_size(fonts::ui(cx, 10.))
-                                    .text_color(soon)
-                                    .child("Soon")
-                            }))
-                            .children(count.map(|n| {
-                                div()
-                                    .min_w(px(22.))
-                                    .text_right()
-                                    .text_color(faint)
-                                    .child(n.to_string())
-                            }))
-                            .on_click(
-                                cx.listener(move |this, _, window, cx| this.show(s, window, cx)),
-                            )
-                            .test_support()
-                    }))
-            })
-            .collect();
+                    .children(items),
+            );
+        }
         let banner = self.banner().map(|text| {
             h_flex()
-                .mt_3()
                 .justify_between()
                 .items_center()
                 .gap_4()
                 .px_3()
                 .py_2()
-                .rounded(px(8.))
+                .rounded(px(10.))
                 .border_1()
                 .border_color(danger.opacity(0.4))
                 .bg(danger.opacity(0.08))
-                .text_color(danger)
-                .child(text)
+                .child(campo::status(Tone::Danger, false, text, cx))
                 .child(
-                    Button::new("settings-error-open")
-                        .small()
-                        .label("Open")
+                    pill_button(Button::new("settings-error-open").small().label("Open"), cx)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenFile))),
                 )
         });
@@ -1546,150 +1782,210 @@ impl Render for SettingsView {
             true => (None, banner),
             false => (banner, None),
         };
-        // The page's header stays put; only what is under it scrolls.
-        let header = column(
-            v_flex()
-                .pt(px(28.))
-                .pb(px(16.))
-                .child(
-                    h_flex()
-                        .items_start()
-                        .gap_4()
+        let lead = match searching {
+            true => format!(
+                "Showing matches for \u{201c}{}\u{201d} across all pages.",
+                query
+            ),
+            false => section.description().to_string(),
+        };
+        let actions = (!searching)
+            .then(|| self.claude_actions(section, cx))
+            .flatten();
+        let lead = h_flex()
+            .items_start()
+            .gap_4()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(fonts::ui(cx, 14.))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(lead),
+            )
+            .children(actions);
+        let results: Vec<_> = match searching {
+            true => found
+                .iter()
+                .map(|&(s, n)| {
+                    v_flex()
+                        .gap_2()
                         .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_1()
+                            h_flex()
+                                .gap_2()
+                                .items_baseline()
+                                .pl_4()
                                 .child(
                                     div()
-                                        .font_family(DISPLAY_FONT)
-                                        .text_size(fonts::ui(cx, 24.))
-                                        .font_weight(FontWeight::BOLD)
-                                        .child(section.title()),
+                                        .text_size(fonts::ui(cx, 15.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(s.title()),
                                 )
-                                .child(div().text_color(muted).child(section.description())),
+                                .child(
+                                    div()
+                                        .text_size(fonts::ui(cx, 12.))
+                                        .text_color(muted)
+                                        .child(n.to_string()),
+                                ),
                         )
-                        .children(self.claude_actions(section, cx)),
-                )
-                .children(banner)
-                .children((!extensions && !soon_page).then(|| {
-                    div().mt(px(14.)).child(campo::field(
-                        Input::new(&self.search).small(),
-                        false,
-                        cx,
-                    ))
-                })),
-        );
+                        .child(self.page(s, &query, cx))
+                })
+                .collect(),
+            false => vec![self.page(section, "", cx)],
+        };
+        let title = match (searching, total) {
+            (false, _) => section.title().to_string(),
+            (true, 1) => "1 setting matches".to_string(),
+            (true, n) => format!("{n} settings match"),
+        };
+        let empty = (searching && total == 0).then(|| {
+            div()
+                .py(px(40.))
+                .text_align(TextAlign::Center)
+                .text_color(muted)
+                .child(format!("No settings match \u{201c}{query}\u{201d}."))
+        });
         let body = column(
             v_flex()
-                .pt(px(4.))
+                .pt(px(20.))
                 .pb(px(40.))
                 .gap(px(22.))
-                .children(notice)
-                .children(project)
-                .children(agents)
-                .children(cards)
-                .children(soon_page.then(|| {
-                    v_flex()
-                        .debug_selector(|| "settings-soon-page".into())
-                        .items_center()
-                        .gap_2()
-                        .py(px(40.))
-                        .child(aurora::soon(cx))
-                        .child(
-                            div()
-                                .font_family(DISPLAY_FONT)
-                                .text_size(fonts::ui(cx, 20.))
-                                .font_weight(FontWeight::BOLD)
-                                .child("Not in wai yet"),
-                        )
-                        .child(div().text_color(muted).child(soon_text(section)))
-                }))
-                .children(claude_page.then(|| self.claude_page(section, &query, cx)))
-                .children(advanced),
+                .children(banner)
+                .child(lead)
+                .children(empty)
+                .children(results),
         );
-        v_flex()
-            .size_full()
-            .debug_selector(|| "settings-modal".into())
+        let focused = self.search.focus_handle(cx).contains_focused(window, cx);
+        let search = campo::field(h_flex(), focused, cx)
+            .rounded_full()
+            .flex_1()
+            .pl_2()
+            .pr_1()
+            .gap_1()
+            .items_center()
             .child(
-                aurora::card_bar(cx)
-                    .h(px(48.))
-                    .px_4()
-                    .gap_3()
-                    .items_center()
+                Icon::new(Lucide::Search)
+                    .with_size(px(14.))
+                    .text_color(muted),
+            )
+            .child(Input::new(&self.search).appearance(false).flex_1());
+        let toolbar = h_flex()
+            .flex_none()
+            .h(px(sidebar::TOP_ROW))
+            .px_3()
+            .gap_3()
+            .items_center()
+            .child(
+                pill_button(
+                    Button::new("settings-close")
+                        .icon(Lucide::ChevronLeft)
+                        .label("Back to Sessions")
+                        .tooltip("Back to Sessions, Esc"),
+                    cx,
+                )
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
                     .child(
                         div()
                             .id("settings-title")
-                            .flex_none()
-                            .font_family(DISPLAY_FONT)
-                            .text_size(fonts::ui(cx, 14.))
-                            .font_weight(FontWeight::BOLD)
-                            .child("Settings")
+                            .text_size(fonts::ui(cx, 15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title)
                             .test_support(),
                     )
                     .child(
                         div()
-                            .flex_1()
                             .overflow_hidden()
+                            .text_size(fonts::ui(cx, 11.))
                             .text_color(muted)
-                            .child(self.context().to_string()),
-                    )
-                    .child(
-                        Button::new("settings-maximize")
-                            .ghost()
-                            .small()
-                            .icon(IconName::Maximize)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.maximized = !this.maximized;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("settings-close")
-                            .ghost()
-                            .small()
-                            .icon(IconName::Close)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                            .child(format!("Settings {}", self.context())),
                     ),
             )
             .child(
-                // Stretched, not centered: the nav and the page are as tall as the modal and
-                // scroll on their own.
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_stretch()
+                div()
+                    .text_size(fonts::ui(cx, 12.))
+                    .text_color(muted)
+                    .child("Esc closes settings"),
+            );
+        // The traffic lights sit over the nav's top row, as over the rail.
+        let nav_top = match window.is_fullscreen() {
+            true => h_flex().h(px(sidebar::TOP_ROW)).px(px(8.)).items_center(),
+            false => h_flex()
+                .h(px(sidebar::TOP_ROW))
+                .pl(px(80.))
+                .pr(px(8.))
+                .items_center(),
+        };
+        h_flex()
+            .id("settings-view")
+            .key_context("Settings")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    cx.emit(SettingsEvent::Close);
+                }
+            }))
+            .size_full()
+            .debug_selector(|| "settings-modal".into())
+            .child(
+                // The nav is the sessions panel's place: glass, as tall as the window.
+                div()
+                    .flex_none()
+                    .h_full()
+                    .p_1()
+                    .pr_0()
+                    .relative()
+                    .child(aurora::panel_shadow([4., 0., 4., 4.], cx))
                     .child(
-                        v_flex()
-                            .id("settings-nav")
-                            .w(px(232.))
-                            .flex_none()
-                            .overflow_y_scroll()
-                            .pt(px(10.))
-                            .px(px(10.))
-                            .pb(px(16.))
-                            .border_r_1()
-                            .border_color(divider(cx))
-                            .bg(nav_fill)
-                            .children(nav),
-                    )
-                    .child(match extensions {
-                        true => v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .children(extensions_banner.map(|b| div().px_4().pb_3().child(b)))
-                            .children(self.data.extensions.clone()),
-                        false => v_flex().flex_1().min_w_0().child(header).child(
-                            v_flex()
+                        aurora::card(false, cx)
+                            .bg(aurora::glass(cx))
+                            .w(px(NAV_WIDTH))
+                            .h_full()
+                            .child(
+                                v_flex()
+                                    .size_full()
+                                    .child(nav_top.flex_none().child(search))
+                                    .child(
+                                        v_flex()
+                                            .id("settings-nav")
+                                            .flex_1()
+                                            .min_h_0()
+                                            .overflow_y_scroll()
+                                            .px(px(8.))
+                                            .pb(px(16.))
+                                            .children(nav),
+                                    ),
+                            ),
+                    ),
+            )
+            .child(
+                div().flex_1().min_w_0().h_full().p_1().child(
+                    aurora::card(false, cx).size_full().child(
+                        v_flex().size_full().child(toolbar).child(match extensions {
+                            true => v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .min_h_0()
+                                .children(extensions_banner.map(|b| div().px_4().pb_3().child(b)))
+                                .children(self.data.extensions.clone())
+                                .into_any_element(),
+                            false => v_flex()
                                 .id("settings-content")
                                 .flex_1()
                                 .min_h_0()
                                 .overflow_y_scroll()
+                                .bg(campo::recessed(cx))
                                 .child(body)
-                                .test_support(),
-                        ),
-                    }),
+                                .test_support()
+                                .into_any_element(),
+                        }),
+                    ),
+                ),
             )
     }
 }
@@ -1709,7 +2005,7 @@ mod tests {
     use gpui_kit::component::ActiveTheme as _;
     use gpui_kit::component::select::{SelectDelegate, SelectState};
     use gpui_kit::component::{IndexPath, ThemeMode};
-    use gpui_kit::{Modifiers, point, px};
+    use gpui_kit::{point, px};
 
     fn settings_ws(
         cx: &mut TestAppContext,
@@ -1887,7 +2183,7 @@ mod tests {
         assert_eq!(RowStatus::SignedOut.text(None), "Not signed in");
         assert_eq!(
             RowStatus::SignedOut.text(Some("agy login")),
-            "Not signed in · run agy login"
+            "Not signed in. Run agy login"
         );
     }
 
@@ -1938,40 +2234,26 @@ mod tests {
         assert_eq!(settings.agents["fake"].command, typed);
     }
 
-    #[test]
-    fn modal_size_follows_the_viewport() {
-        let vp = gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.));
-        assert_eq!(
-            super::modal_size(vp, false),
-            gpui_kit::size(gpui_kit::px(1232.), gpui_kit::px(774.))
-        );
-        assert_eq!(
-            super::modal_size(vp, true),
-            gpui_kit::size(gpui_kit::px(1376.), gpui_kit::px(876.))
-        );
-    }
-
-    /// A page taller than the modal scrolls inside it: the dialog's own scroll never moves the
-    /// nav with the page.
+    /// A page taller than the window scrolls inside its card: the nav and the toolbar stay.
     #[gpui_kit::test]
-    fn tall_page_keeps_the_modal_height(cx: &mut TestAppContext) {
+    fn tall_page_keeps_the_window_height(cx: &mut TestAppContext) {
         let (workspace, cx, _dir) = fake_ws(cx, "");
         workspace.update_in(cx, |w, window, cx| {
             w.open_settings(Section::Ai, None, window, cx)
         });
         cx.update(|window, cx| window.render_frame(cx));
         let viewport = cx.update(|window, _| window.viewport_size());
-        let modal = cx.debug_bounds("settings-modal").unwrap();
+        let view = cx.debug_bounds("settings-modal").unwrap();
         assert!(
-            modal.size.height <= super::modal_size(viewport, false).height,
-            "{modal:?} in {viewport:?}"
+            view.size.height <= viewport.height,
+            "{view:?} in {viewport:?}"
         );
-        // The page scrolls inside the modal instead of spilling past it.
+        // The page scrolls inside the view instead of spilling past it.
         let page = cx.update(|window, _| window.find("settings-content").bounds());
-        assert!(page.bottom() <= modal.bottom(), "{page:?} in {modal:?}");
+        assert!(page.bottom() <= view.bottom(), "{page:?} in {view:?}");
     }
 
-    /// However wide the modal, the rows keep to one 760 px column and their controls end on one
+    /// However wide the window, the rows keep to one column and their controls end on one
     /// edge.
     #[gpui_kit::test]
     fn rows_share_one_column(cx: &mut TestAppContext) {
@@ -1979,7 +2261,6 @@ mod tests {
         workspace.update_in(cx, |w, window, cx| {
             w.open_settings(Section::Updates, None, window, cx)
         });
-        click("settings-maximize", cx);
         cx.update(|window, cx| window.render_frame(cx));
         let rows = [
             "settings-updates-check",
@@ -2068,7 +2349,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn cmd_comma_opens_one_settings_modal(cx: &mut TestAppContext) {
+    fn cmd_comma_opens_one_settings_view(cx: &mut TestAppContext) {
         let (workspace, cx, _dir) = settings_ws(cx);
         cx.simulate_keystrokes("secondary-,");
         cx.simulate_keystrokes("secondary-,");
@@ -2076,14 +2357,13 @@ mod tests {
             assert!(w.settings_view().is_some());
             assert_eq!(w.panes.len(), 1, "no pane for settings");
         });
-        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
         cx.simulate_keystrokes("escape");
         assert!(workspace.read_with(cx, |w, _| w.settings_view().is_none()));
-        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
     }
 
     #[gpui_kit::test]
-    fn close_button_and_outside_click_close_the_modal(cx: &mut TestAppContext) {
+    fn back_button_and_escape_close_settings(cx: &mut TestAppContext) {
         let (workspace, cx, _dir) = settings_ws(cx);
         let open = |cx: &mut VisualTestContext| {
             workspace.update_in(cx, |w, window, cx| {
@@ -2099,26 +2379,12 @@ mod tests {
         click("settings-close", cx);
         assert!(closed(cx));
         open(cx);
-        let viewport = cx.update(|window, _| window.viewport_size());
-        cx.simulate_click(point(px(8.), viewport.height - px(8.)), Modifiers::none());
-        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
         assert!(closed(cx));
-    }
-
-    #[gpui_kit::test]
-    fn maximize_grows_the_modal(cx: &mut TestAppContext) {
-        let (workspace, cx, _dir) = settings_ws(cx);
-        workspace.update_in(cx, |w, window, cx| {
-            w.open_settings(Section::Ai, None, window, cx)
-        });
+        // The workspace is back: the rail shows again.
         cx.run_until_parked();
-        let before = cx.debug_bounds("settings-modal").unwrap().size.width;
-        click("settings-maximize", cx);
         cx.update(|window, cx| window.render_frame(cx));
-        let view = view(&workspace, cx);
-        assert!(view.read_with(cx, |v, _| v.maximized()));
-        let after = cx.debug_bounds("settings-modal").unwrap().size.width;
-        assert!(after > before, "{after:?} > {before:?}");
+        assert!(cx.debug_bounds("sidebar").is_some());
     }
 
     #[gpui_kit::test]
@@ -2189,7 +2455,8 @@ mod tests {
         });
         let view = view(&workspace, cx);
         view.update_in(cx, |v, window, cx| {
-            v.search.update(cx, |s, cx| s.set_value("x", window, cx));
+            v.search
+                .update(cx, |s, cx| s.set_value("shell", window, cx));
         });
         cx.run_until_parked();
         click("settings-nav-terminal", cx);
@@ -2647,9 +2914,11 @@ mod tests {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(settings_file(&dir), seeded, "a non-number writes nothing");
-        // The modal is not repainted after Enter here: run the sync the next paint would.
-        assert!(settings.read_with(cx, |v, _| v.stale));
-        settings.update_in(cx, |v, window, cx| v.sync(window, cx));
+        // The paint's sync skipped the field: Enter came while it was still being edited.
+        settings.update_in(cx, |v, window, cx| {
+            v.font_editing[1] = false;
+            v.sync(window, cx)
+        });
         let input = settings.read_with(cx, |v, _| v.font_inputs[1].clone());
         assert_eq!(input.read_with(cx, |i, _| i.value().to_string()), "18");
         assert_eq!(ui_size(cx).0, 18.);

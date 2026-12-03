@@ -12,14 +12,13 @@ use gpui_kit::component::input::{
     InlineToken, InlineTokenContext, InlineTokenSpan, InputContent, InputToken, MoveDown, MoveUp,
     Position, Textarea, TextareaState,
 };
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::select::{Select, SelectDelegate, SelectState};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex,
     v_flex,
 };
 use gpui_kit::*;
-use wai_agent::{AgentCaps, ConfigCategory, PromptBlock};
+use wai_agent::{AgentCaps, ChoiceKind, ConfigCategory, PromptBlock};
 
 use super::model::{ChatItem, NoticeKind, TurnState, elapsed};
 use super::view::{ChatEvent, ChatSession};
@@ -281,7 +280,7 @@ pub(super) fn paste_into(
                 match save_pasted(image) {
                     Ok(path) => insert_files(input, &[path], folder, window, cx),
                     Err(e) => window.push_notification(
-                        Notification::warning(format!("Could not attach the image: {e}")),
+                        campo::toast::warn(format!("Could not attach the image: {e}"), cx),
                         cx,
                     ),
                 }
@@ -295,26 +294,18 @@ pub(super) fn paste_into(
 
 /// The round send button (`.chat-enviar`); the caller sets its click.
 pub(super) fn send_button(disabled: bool, cx: &App) -> Button {
-    let dark = cx.theme().is_dark();
     let send = Button::new("send")
         .icon(IconName::ArrowUp)
         .tooltip("Send")
         .accessibility_label("Send")
         .disabled(disabled);
-    match (dark, disabled) {
+    match disabled {
         // A disabled button replays these over its own disabled colors.
-        (true, true) => send.bg(aurora::vidro(cx)).text_color(aurora::nevoa(cx)),
-        (true, false) => aurora::filled(
-            send,
-            aurora::boreal(cx),
-            aurora::boreal(cx).blend(hsla(0., 0., 1., 0.2)),
-            aurora::on_boreal(cx),
-            cx,
-        ),
-        (false, _) => send.primary(),
+        true => send.bg(aurora::vidro(cx)).text_color(aurora::nevoa(cx)),
+        false => campo::primary(send, cx),
     }
-    .size(px(36.))
-    .rounded(px(18.))
+    .size(px(32.))
+    .rounded_full()
 }
 
 /// The paperclip; the caller sets its click.
@@ -324,8 +315,8 @@ pub(super) fn attach_button() -> Button {
         .icon(IconName::Plus)
         .tooltip("Attach files (or paste, or drop them here)")
         .accessibility_label("Attach files")
-        .size(px(36.))
-        .rounded(px(18.))
+        .size(px(32.))
+        .rounded_full()
 }
 
 /// What the paperclip opens: the system's file picker, files and folders, several at once.
@@ -348,16 +339,21 @@ impl ChatSession {
         if !self.input.read(cx).focus_handle(cx).is_focused(window) {
             return;
         }
-        let Some(n) = (key.key.parse::<usize>().ok()).filter(|n| (1..=9).contains(n)) else {
-            return;
-        };
         if key.modifiers.modified() || !self.input.read(cx).value().is_empty() {
             return;
         }
         let Some(ChatItem::Permission { request, .. }) = self.model.waiting.first() else {
             return;
         };
-        let Some(choice) = request.options.get(n - 1).cloned() else {
+        // Return takes the default (Allow Once), Esc rejects once; digits pick a choice.
+        let choice = match key.key.as_str() {
+            "enter" => (request.options.iter()).find(|c| c.kind == ChoiceKind::AllowOnce),
+            "escape" => (request.options.iter()).find(|c| c.kind == ChoiceKind::RejectOnce),
+            digit => (digit.parse::<usize>().ok())
+                .filter(|n| (1..=9).contains(n))
+                .and_then(|n| request.options.get(n - 1)),
+        };
+        let Some(choice) = choice.cloned() else {
             return;
         };
         let id = request.id;
@@ -584,29 +580,22 @@ impl ChatSession {
     ) -> impl IntoElement + use<> {
         let busy = matches!(self.model.state, TurnState::Working | TurnState::NeedsYou);
         let theme = cx.theme();
-        let dark = theme.is_dark();
-        let (success, warning) = (theme.success, theme.warning);
-        // Round 36 px buttons (`.chat-enviar`); light mode keeps the theme's primary and danger.
+        // Round 32 px buttons (`.chat-enviar`).
         let stop = busy.then(|| {
             let stop = Button::new("stop")
                 .icon(IconName::Square)
                 .tooltip("Stop")
                 .accessibility_label("Stop")
                 .on_click(cx.listener(|this, _, _, cx| this.stop_turn(cx)));
-            match dark {
-                true => aurora::filled(
-                    stop,
-                    aurora::erro(cx).alpha(0.18),
-                    aurora::erro(cx).alpha(0.28),
-                    aurora::erro(cx),
-                    cx,
-                )
-                .border_1()
-                .border_color(aurora::erro(cx).alpha(0.5)),
-                false => stop.danger(),
-            }
-            .size(px(36.))
-            .rounded(px(18.))
+            aurora::filled(
+                stop,
+                aurora::erro(cx).alpha(0.18),
+                aurora::erro(cx).alpha(0.28),
+                aurora::erro(cx),
+                cx,
+            )
+            .size(px(32.))
+            .rounded_full()
         });
         // During a turn too: the message goes into the turn, or waits in the queue.
         let empty = self.input.read(cx).value().trim().is_empty();
@@ -621,7 +610,7 @@ impl ChatSession {
         let field = v_flex()
             .id("prompt-box")
             .font_family(fonts::chat_family(cx))
-            .rounded(px(20.))
+            .rounded(px(22.))
             .border_1()
             .capture_key_down(
                 cx.listener(|this, event, window, cx| this.answer_key(event, window, cx)),
@@ -630,19 +619,10 @@ impl ChatSession {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.focus(window, cx)),
             );
-        let field = match (dark, focused) {
-            (true, true) => field
-                .bg(aurora::noite_2(cx).alpha(0.78))
-                .border_color(theme.ring)
-                .shadow(campo::halo(cx)),
-            (true, false) => field
-                .bg(aurora::noite_2(cx).alpha(0.78))
-                .border_color(aurora::borda_forte(cx)),
-            (false, true) => field
-                .bg(theme.background)
-                .border_color(theme.ring)
-                .shadow(campo::halo(cx)),
-            (false, false) => field.bg(theme.background).border_color(theme.input),
+        let field = field.bg(aurora::noite(cx));
+        let field = match focused {
+            true => field.border_color(theme.ring).shadow(campo::halo(cx)),
+            false => field.border_color(aurora::borda_forte(cx)),
         };
         // What the agent does, for how long, and how to stop it. The ring turns with the turn
         // clock's tick (see `tick_period`): no animation runs of its own.
@@ -650,11 +630,9 @@ impl ChatSession {
             let started = self.turn.as_ref().map(|(started, ..)| started.elapsed());
             let secs = started.map_or(0, |d| d.as_secs());
             let waiting = self.model.state == TurnState::NeedsYou;
-            let (ring, text) = match (dark, waiting) {
-                (true, true) => (aurora::ambar(cx), aurora::ambar(cx)),
-                (true, false) => (aurora::boreal(cx), aurora::nevoa(cx)),
-                (false, true) => (warning, warning),
-                (false, false) => (success, theme.muted_foreground),
+            let (ring, text) = match waiting {
+                true => (aurora::brasa(cx), aurora::brasa_text(cx)),
+                false => (aurora::boreal(cx), aurora::nevoa(cx)),
             };
             let mark = gpui_kit::component::Icon::new(gpui_kit::assets::IconName::LoaderCircle)
                 .size(px(12.))
@@ -668,20 +646,23 @@ impl ChatSession {
                 .id("turn-status")
                 .gap(px(10.))
                 .px_3()
-                .text_size(fonts::chat(cx, 12.5))
+                .text_size(fonts::chat(cx, 12.))
                 .text_color(text)
                 .child(mark)
                 .child(div().min_w_0().truncate().child(doing))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(aurora::nevoa(cx))
+                        .child(elapsed(secs)),
+                )
                 .child(div().flex_1())
                 .child(
                     div()
                         .id("turn-status-time")
                         .flex_none()
-                        .text_color(match dark {
-                            true => aurora::nevoa(cx),
-                            false => theme.muted_foreground,
-                        })
-                        .child(format!("{} · Esc to stop", elapsed(secs)))
+                        .text_color(aurora::nevoa(cx))
+                        .child("Esc to stop")
                         // Registers the id so tests can find it.
                         .test_support(),
                 )

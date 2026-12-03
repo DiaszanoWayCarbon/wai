@@ -2,7 +2,7 @@
 //! chips on its top edge, the chips of its bottom bar, and the extension panels drawn in and
 //! beside it.
 
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -69,8 +69,6 @@ pub(super) fn prompt_row(
     };
     let inside = fit(slots.and_then(|s| s.inside.as_ref()));
     let side = fit(slots.and_then(|s| s.side.as_ref()));
-    let theme = cx.theme();
-    let dark = theme.is_dark();
     // A click in a slot is the extension's: it does not put the caret in the textarea.
     let slot = |id: &'static str, slot: PromptSlot| {
         div()
@@ -80,6 +78,8 @@ pub(super) fn prompt_row(
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(slot.view)
     };
+    // The chips sit inside the capsule, above the field.
+    let content = v_flex().gap_2().child(strip).child(content);
     let field = match inside {
         Some(inside) => field
             .flex_row()
@@ -87,10 +87,7 @@ pub(super) fn prompt_row(
             .child(
                 slot("prompt-slot", inside)
                     .border_l_1()
-                    .border_color(match dark {
-                        true => aurora::borda(cx),
-                        false => theme.border,
-                    })
+                    .border_color(aurora::borda(cx))
                     // Registers the id so tests can find it.
                     .test_support(),
             ),
@@ -103,16 +100,14 @@ pub(super) fn prompt_row(
         let el = slot("prompt-side", side);
         match frame {
             true => {
-                let el = el.rounded(px(20.)).border_1().overflow_hidden();
-                match dark {
-                    true => el
-                        .bg(aurora::noite_2(cx).alpha(0.78))
-                        .border_color(aurora::borda_forte(cx)),
-                    false => el.bg(theme.background).border_color(theme.input),
-                }
-                // Registers the id so tests can find it.
-                .test_support()
-                .into_any_element()
+                el.rounded(px(20.))
+                    .border_1()
+                    .overflow_hidden()
+                    .bg(aurora::noite(cx))
+                    .border_color(aurora::borda_forte(cx))
+                    // Registers the id so tests can find it.
+                    .test_support()
+                    .into_any_element()
             }
             // Frameless, it floats: only its width is reserved, and anchored to the row's bottom
             // it grows up over what is above instead of moving it.
@@ -136,34 +131,19 @@ pub(super) fn prompt_row(
         .items_end()
         .gap_2()
         .child(measure)
-        .child(v_flex().flex_1().min_w_0().child(strip).child(field))
+        .child(v_flex().flex_1().min_w_0().child(field))
         .children(side)
 }
 
-/// `.strip`: one tab sitting on the composer's top edge, 18 px in from its left. Add the chips
-/// as children, then put it in `strip_row`.
-pub(super) fn strip(id: &'static str, cx: &App) -> Stateful<Div> {
-    let theme = cx.theme();
-    let tab = h_flex()
-        .id(id)
-        .min_w_0()
-        .gap(px(2.))
-        .px(px(6.))
-        .py(px(5.))
-        .rounded_t(px(14.))
-        .border_1()
-        .border_b_0();
-    match theme.is_dark() {
-        true => tab
-            .bg(hsla(0., 0., 1., 0.035))
-            .border_color(aurora::borda(cx)),
-        false => tab.border_color(theme.border),
-    }
+/// `.strip`: the row of read-only chips at the top of the capsule. Add the chips as children,
+/// then put it in `strip_row`.
+pub(super) fn strip(id: &'static str, _cx: &App) -> Stateful<Div> {
+    h_flex().id(id).min_w_0().gap(px(6.)).flex_wrap()
 }
 
-/// The tab starts 18 px in from the composer's edge and never runs past the other one.
+/// The strip row.
 pub(super) fn strip_row(tab: impl IntoElement) -> Div {
-    h_flex().w_full().pl(px(18.)).child(tab)
+    h_flex().w_full().child(tab)
 }
 
 /// `.chip`: no box at rest, a vidro fill on hover. `bar`: the composer bar's smaller, fainter
@@ -176,14 +156,11 @@ pub(super) fn chip(
     shrink: f32,
     cx: &App,
 ) -> Stateful<Div> {
-    let theme = cx.theme();
-    let dark = theme.is_dark();
-    let (text, hover) = match (dark, bar) {
-        (true, true) => (aurora::nevoa(cx), aurora::nevoa(cx)),
-        (true, false) => (aurora::tinta_2(cx), aurora::tinta(cx)),
-        (false, _) => (theme.muted_foreground, theme.foreground),
+    let (text, hover) = match bar {
+        true => (aurora::nevoa(cx), aurora::tinta(cx)),
+        false => (aurora::tinta_2(cx), aurora::tinta(cx)),
     };
-    let fill = theme.muted;
+    let fill = aurora::vidro(cx);
     h_flex()
         .id(id)
         .when(shrink == 0., |el| el.flex_none())
@@ -193,15 +170,9 @@ pub(super) fn chip(
         .h(px(if bar { 28. } else { 30. }))
         .px(px(4.))
         .rounded_full()
-        .text_size(fonts::chat(cx, if bar { 13. } else { 13.5 }))
+        .text_size(fonts::chat(cx, 12.))
         .text_color(text)
-        .hover(move |el| {
-            let fill = match dark {
-                true => aurora::vidro(cx),
-                false => fill,
-            };
-            el.bg(fill).text_color(hover)
-        })
+        .hover(move |el| el.bg(fill).text_color(hover))
         .child(content)
 }
 
@@ -215,29 +186,26 @@ pub(super) fn bar_chip(
 }
 
 /// A strip chip that only tells: the session's folder, branch and agent are fixed once it
-/// runs. No hover, no chevron.
+/// runs. A `vidro` capsule; no hover, no chevron.
 pub(super) fn strip_label(
     id: &'static str,
     mark: Option<AnyElement>,
     text: String,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    let color = match theme.is_dark() {
-        true => aurora::tinta_2(cx),
-        false => theme.muted_foreground,
-    };
     h_flex()
         .id(id)
         .flex_shrink(1.)
         .min_w(px(48.))
         .overflow_hidden()
-        .h(px(30.))
+        .h(px(24.))
         .px(px(10.))
         .gap(px(6.))
         .items_center()
-        .text_size(fonts::chat(cx, 13.5))
-        .text_color(color)
+        .rounded_full()
+        .bg(aurora::vidro(cx))
+        .text_size(fonts::chat(cx, 12.))
+        .text_color(aurora::tinta_2(cx))
         .children(mark)
         .child(div().min_w_0().truncate().child(text.clone()))
         .aria_label(text)

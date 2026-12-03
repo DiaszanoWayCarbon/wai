@@ -193,7 +193,7 @@ mod tests {
             keyword = "#ff8800"
             [wai]
             boreal = "#0f0"
-            "backdrop.glow_1" = "#112233"
+            "tile.teal" = "#112233"
             "##,
         );
         let (config, wai, notices) = apply(&dark, &overrides, &known);
@@ -204,7 +204,7 @@ mod tests {
         let string = config.highlight.as_ref().unwrap().syntax.style("string");
         assert_eq!(string.map(|s| s.color), before.map(|s| s.color));
         assert_eq!(wai["boreal"], "#00ff00");
-        assert_eq!(wai["backdrop.glow_1"], "#112233");
+        assert_eq!(wai["tile.teal"], "#112233");
         assert_eq!(wai["noite"], "#1e1e1f");
     }
 

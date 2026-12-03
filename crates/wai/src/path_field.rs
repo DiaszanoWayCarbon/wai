@@ -185,7 +185,7 @@ impl RenderOnce for PathField {
                 .flex_1()
                 .min_w_0()
                 .font_family(mono)
-                .text_size(fonts::editor(cx, 11.5))
+                .text_size(fonts::editor(cx, 12.))
                 .into_any_element(),
             false => div()
                 .id((self.id.clone(), "choose"))
@@ -198,7 +198,7 @@ impl RenderOnce for PathField {
                 .border_color(transparent_black())
                 .when(text.is_empty(), |el| el.text_color(dim))
                 .when(!text.is_empty(), |el| {
-                    el.font_family(mono).text_size(fonts::editor(cx, 11.5))
+                    el.font_family(mono).text_size(fonts::editor(cx, 12.))
                 })
                 .child(if text.is_empty() {
                     self.placeholder.clone()

@@ -126,7 +126,7 @@ fn initialize_roundtrip() {
             init["params"],
             json!({
                 "protocol": 1,
-                "api": "1.17",
+                "api": "1.19",
                 "wai_version": env!("CARGO_PKG_VERSION"),
                 "ext_id": "fake",
                 "granted": ["process", "notify", "panels"],
@@ -1273,5 +1273,60 @@ fn mention_message_needs_the_permission() {
         let events = until(&rx, |e| title(e) == Some("command/run")).await;
         let sent: Vec<_> = events.iter().filter_map(title).collect();
         assert_eq!(sent, ["command/run"], "sent without permission");
+    });
+}
+
+/// API 1.19: the sheet, table and select additions arrive as typed nodes, and closing the sheet
+/// (its id as the action) lets the extension render again without it.
+#[test]
+fn api_1_19_nodes_arrive_and_the_sheet_closes() {
+    use wai_ext::panel::{Node, RowTone, Swatch};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let granted = vec![Permission::Process, Permission::Notify, Permission::Panels];
+    let ext = installed(tmp.path(), &["--api119"], granted);
+    run(Duration::from_secs(10), async {
+        let (handle, rx) = ExtHandle::spawn(&ext, Path::new("/p"));
+        let events = until(&rx, |e| matches!(e, ExtEvent::Render { .. })).await;
+        let Some(ExtEvent::Render { tree: Ok(tree), .. }) = events.last() else {
+            panic!("no tree")
+        };
+        let (mut sheets, mut swatches, mut copies, mut actions) = (0, 0, 0, 0);
+        let mut tones = Vec::new();
+        tree.walk(&mut |n| match n {
+            Node::Sheet { id, .. } => sheets += (id == "pair") as usize,
+            Node::Select { swatches: s, .. } => swatches += s.iter().flatten().count(),
+            Node::Button { copy: Some(_), .. } | Node::Link { copy: Some(_), .. } => copies += 1,
+            Node::Checkbox { action: true, .. } => actions += 1,
+            Node::Table { rows, .. } => {
+                tones.extend(rows.iter().flatten().filter_map(|r| r.tone));
+                let first = rows[0].as_ref().unwrap();
+                assert!(first.selected && first.children.len() == 2);
+            }
+            _ => {}
+        });
+        assert_eq!((sheets, swatches, copies, actions), (1, 2, 2, 1));
+        assert_eq!(tones, [RowTone::Added, RowTone::Removed, RowTone::Warning]);
+        assert_eq!(
+            panel::parse(
+                &json!({"type": "select", "id": "s", "options": [{"label": "A", "swatch": "plate-1"}]})
+            ),
+            Ok(Node::Select {
+                id: "s".into(),
+                options: vec!["A".into()],
+                swatches: vec![Some(Swatch::Plate(0))],
+                value: None,
+                segmented: false
+            })
+        );
+
+        handle.panel_action("main", "pair", json!({}));
+        let events = until(&rx, |e| matches!(e, ExtEvent::Render { .. })).await;
+        let Some(ExtEvent::Render { tree: Ok(tree), .. }) = events.last() else {
+            panic!("no tree")
+        };
+        let mut sheets = 0;
+        tree.walk(&mut |n| sheets += matches!(n, Node::Sheet { .. }) as usize);
+        assert_eq!(sheets, 0);
     });
 }

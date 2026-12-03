@@ -99,6 +99,17 @@ pub(crate) fn apply(
     )
 }
 
+/// SF Mono when the machine has it (GPUI resolves a missing family to another one, so the
+/// family it lands on tells), else `fallback`, the theme's own default (Menlo on macOS).
+fn mono_default(cx: &App, fallback: &str) -> String {
+    let text = cx.text_system();
+    let landed = text.get_font_for_id(text.resolve_font(&gpui_kit::font("SF Mono")));
+    landed
+        .map(|f| f.family)
+        .filter(|f| f.eq_ignore_ascii_case("SF Mono"))
+        .map_or_else(|| fallback.to_string(), |f| f.to_string())
+}
+
 fn apply_with(
     settings: &Settings,
     user_dir: Option<&Path>,
@@ -134,7 +145,7 @@ fn apply_with(
     let defaults = Theme::default();
     let defaults = FontDefaults {
         ui_family: defaults.font_family.to_string(),
-        mono_family: defaults.mono_font_family.to_string(),
+        mono_family: mono_default(cx, &defaults.mono_font_family),
     };
     let (fonts, found) = wai_settings::fonts::resolve(settings, &defaults, installed);
     notices.extend(found);
@@ -235,7 +246,7 @@ mod tests {
 
     #[test]
     fn views_paint_from_the_theme() {
-        let calls = Regex::new(r"aurora::(noite|noite_2|boreal|lilas|magenta|ceu|brasa|ambar|erro|tinta|tinta_2|nevoa|nevoa_2|ok|vidro|vidro_forte|borda|borda_forte|card_fill)\(\)").unwrap();
+        let calls = Regex::new(r"aurora::(noite|noite_2|boreal|ceu|brasa|ambar|erro|tinta|tinta_2|nevoa|nevoa_2|ok|vidro|vidro_forte|borda|borda_forte|card_fill)\(\)").unwrap();
         let found = offenders(
             |f| f == "aurora.rs" || f.starts_with("appearance/") || f == "terminal_view.rs",
             |l| calls.is_match(l) || has_hue_literal(l),
@@ -266,36 +277,14 @@ mod tests {
         settings.interface.font_size = Some(20.);
         run(cx, &settings, None, &[]);
         cx.update(|cx| {
-            assert_eq!(super::fonts::ui(cx, 28.), px(35.));
-            assert_eq!(super::fonts::ui(cx, 42.), px(52.5));
+            assert_eq!(super::fonts::ui(cx, 22.), px(27.5));
+            assert_eq!(super::fonts::ui(cx, 17.), px(21.5));
         });
         let found = offenders(
             |f| f.starts_with("appearance/") || f == "terminal_view.rs",
             |l| l.contains("text_size(px("),
         );
         assert!(found.is_empty(), "fixed text sizes:\n{}", found.join("\n"));
-        let mut wrong = Vec::new();
-        for (file, text) in sources()
-            .iter()
-            .filter(|(f, _)| f != "aurora.rs" && !f.starts_with("appearance/"))
-        {
-            let lines: Vec<_> = text.lines().collect();
-            for (n, _) in (lines.iter().enumerate())
-                .filter(|(_, l)| l.contains("DISPLAY_FONT") && !l.trim_start().starts_with("use "))
-            {
-                let end = (lines.iter().enumerate().skip(n + 1))
-                    .find(|(_, l)| l.contains(".child("))
-                    .map_or(lines.len(), |(i, _)| i + 1);
-                let chain = lines[n..end].join("\n");
-                if chain.contains("fonts::chat(")
-                    || chain.contains("text_size(px(")
-                    || !chain.contains("fonts::ui(")
-                {
-                    wrong.push(format!("{file}:{}: not sized by fonts::ui", n + 1));
-                }
-            }
-        }
-        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[gpui_kit::test]

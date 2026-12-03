@@ -420,7 +420,7 @@ enum GitJob {
     },
 }
 
-/// `Started <Label> in <folder> · <mode> · <model>`, without the parts the agent did not name.
+/// `Started <Label> in <folder>, <mode>, <model>`, without the parts the agent did not name.
 fn started_title(
     label: &str,
     folder: &Path,
@@ -442,7 +442,7 @@ fn started_title(
         .map(|v| v.name.clone());
     let head = format!("Started {label} in {}", shown(folder));
     let parts = std::iter::once(head).chain(mode).chain(model);
-    parts.collect::<Vec<_>>().join(" · ")
+    parts.collect::<Vec<_>>().join(", ")
 }
 
 #[cfg(test)]

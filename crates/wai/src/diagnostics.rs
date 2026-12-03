@@ -2,13 +2,13 @@
 //! no custom commands, and token-looking words masked.
 
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::{AppContext as _, ClipboardItem, Context, Window};
 use std::fmt::Write as _;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use wai_settings::{Settings, builtin};
 
+use crate::campo;
 use crate::workspace::Workspace;
 
 pub const LOG_BYTES: u64 = 32 * 1024;
@@ -267,7 +267,7 @@ impl Workspace {
             let text = report(&inputs);
             cx.update(|window, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
-                window.push_notification(Notification::success("Diagnostics copied"), cx);
+                window.push_notification(campo::toast::done("Diagnostics copied", cx), cx);
             })
             .ok();
         })

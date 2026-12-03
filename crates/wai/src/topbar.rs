@@ -2,11 +2,10 @@
 //! the global actions. On macOS it is the title bar of the main panel; the rail holds the traffic
 //! lights.
 
-use std::sync::{Arc, LazyLock};
-
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, IconName, Sizable as _, TitleBar, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -22,11 +21,6 @@ use crate::chat::TurnState;
 use crate::chat::elapsed;
 use crate::sidebar::{TOP_ROW, draft_title, session_title};
 use crate::workspace::{Pane, Workspace, folder_name};
-
-pub(crate) static BRAND: LazyLock<Arc<Image>> = LazyLock::new(|| {
-    let png = include_bytes!("../assets/icon/icon.png");
-    Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec()))
-});
 
 /// The title of the focused pane: its session's, a draft's, else the project's.
 fn pane_title(pane: Option<&Pane>, project: &std::path::Path, cx: &App) -> String {
@@ -57,21 +51,18 @@ impl Workspace {
             })
         });
         let working = matches!(session.map(|s| s.status()), Some(TurnState::Working));
-        let (on, off) = (aurora::boreal(cx), aurora::nevoa_2(cx));
+        let accent = aurora::ceu(cx);
         let status = self
             .shown("wai.status")
             .then_some(state)
             .flatten()
             .map(|text| {
-                let dot = div()
-                    .flex_none()
-                    .size(px(7.))
-                    .rounded_full()
-                    .bg(if working { on } else { off });
                 h_flex()
                     .flex_none()
                     .gap(px(6.))
-                    .child(dot)
+                    .when(working, |el| {
+                        el.child(Spinner::new().xsmall().color(accent))
+                    })
                     .child(div().flex_none().child(text))
             });
         let items = self.bar_items(Bar::Top, cx);
@@ -91,6 +82,8 @@ impl Workspace {
             .child(Icon::new(IconName::Folder).with_size(px(12.)))
             .child(div().min_w_0().truncate().child(folder_name(&self.project)));
         let capsule = aurora::pill(cx)
+            .h(px(38.))
+            .px(px(14.))
             .debug_selector(|| "topbar-status".into())
             .min_w_0()
             .overflow_hidden()

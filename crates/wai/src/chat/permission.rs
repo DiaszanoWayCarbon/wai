@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_agent::{ChoiceKind, FileDiff, PermissionChoice, PermissionRequest};
@@ -12,12 +13,24 @@ use wai_agent::{ChoiceKind, FileDiff, PermissionChoice, PermissionRequest};
 use super::edits::{DiffLine, bounded_diff};
 use super::render::boxed_line;
 use crate::appearance::fonts;
-use crate::aurora::{self, DISPLAY_FONT};
+use crate::aurora;
+use crate::campo;
 
 /// What a choice button calls.
 pub type OnChoose = Rc<dyn Fn(&PermissionChoice, &mut Window, &mut App)>;
 /// Opens a file (as the agent named it) at a 1-based line.
 pub type OnOpen = Rc<dyn Fn(&(PathBuf, u32), &mut Window, &mut App)>;
+
+/// What a pager arrow calls with the new page.
+pub type OnPage = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// The "N of M" pager of a sheet with several files: the page shown and what a click on an
+/// arrow calls with the new page.
+pub struct Pager {
+    pub page: usize,
+    pub total: usize,
+    pub on_page: OnPage,
+}
 
 /// A file's unified diff, computed once when its row changes.
 pub struct DiffView {
@@ -26,6 +39,8 @@ pub struct DiffView {
     label: SharedString,
     lines: Vec<SharedString>,
     truncated: bool,
+    added: usize,
+    removed: usize,
 }
 
 impl DiffView {
@@ -34,7 +49,7 @@ impl DiffView {
     pub fn new(diff: &FileDiff, cwd: &Path, line: u32) -> Self {
         let old = diff.old_text.as_deref().unwrap_or("");
         let mut truncated = false;
-        let lines = bounded_diff(old, &diff.new_text)
+        let lines: Vec<SharedString> = bounded_diff(old, &diff.new_text)
             .into_iter()
             .filter_map(|line| match line {
                 DiffLine::Text(text) => Some(text.into()),
@@ -44,7 +59,16 @@ impl DiffView {
                 }
             })
             .collect();
+        let count = |sign: u8| {
+            lines
+                .iter()
+                .filter(|l: &&SharedString| l.as_bytes().first() == Some(&sign))
+                .count()
+        };
+        let (added, removed) = (count(b'+'), count(b'-'));
         Self {
+            added,
+            removed,
             at: (diff.path.clone(), line),
             label: wai_settings::shown(diff.path.strip_prefix(cwd).unwrap_or(&diff.path)).into(),
             lines,
@@ -53,52 +77,106 @@ impl DiffView {
     }
 
     /// `id` sets this diff apart from its siblings; its path and "Open file to see all" open the
-    /// file at the first change.
-    pub fn render(&self, id: ElementId, on_open: &OnOpen, cx: &App) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        let (added, removed, muted) = (theme.success, theme.danger, theme.muted_foreground);
+    /// file at the first change. `pager` adds "N of M" arrows to the file row.
+    pub fn render(
+        &self,
+        id: ElementId,
+        on_open: &OnOpen,
+        pager: Option<Pager>,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let (added, removed) = (aurora::ok(cx), aurora::erro(cx));
         let lines = self.lines.iter().map(|line| {
-            let color = match line.as_bytes().first() {
-                Some(b'+') => added,
-                Some(b'-') => removed,
-                Some(b'@') => muted,
-                _ => theme.foreground,
-            };
-            div()
+            let row = div()
+                .px_2()
                 .whitespace_nowrap()
-                .text_color(color)
-                .child(line.clone())
+                .text_color(aurora::tinta(cx));
+            match line.as_bytes().first() {
+                Some(b'+') => row.bg(added.alpha(0.16)),
+                Some(b'-') => row.bg(removed.alpha(0.14)),
+                Some(b'@') => row.text_color(aurora::nevoa(cx)),
+                _ => row,
+            }
+            .child(line.clone())
         });
         let link = |id: &'static str| {
             let (on_open, at) = (on_open.clone(), self.at.clone());
             div()
                 .id(id)
-                .text_size(fonts::chat(cx, 14.))
                 .cursor_pointer()
                 .on_click(move |_, window, cx| on_open(&at, window, cx))
         };
-        v_flex()
-            .id(id)
-            .gap_1()
+        let arrow = |id: &'static str, icon: IconName, to: Option<usize>, pager: &Pager| {
+            let on_page = pager.on_page.clone();
+            Button::new(id)
+                .ghost()
+                .xsmall()
+                .icon(icon)
+                .disabled(to.is_none())
+                .accessibility_label(id)
+                .on_click(move |_, window, cx| {
+                    if let Some(to) = to {
+                        on_page(to, window, cx)
+                    }
+                })
+        };
+        let pager = pager.map(|p| {
+            let prev = p.page.checked_sub(1);
+            let next = (p.page + 1 < p.total).then_some(p.page + 1);
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .text_color(aurora::nevoa(cx))
+                .child(arrow("diff-prev", IconName::ChevronLeft, prev, &p))
+                .child(format!("{} of {}", p.page + 1, p.total))
+                .child(arrow("diff-next", IconName::ChevronRight, next, &p))
+        });
+        let file = h_flex()
+            .gap_2()
+            .px_2()
+            .py(px(6.))
+            .bg(aurora::vidro(cx))
+            .border_b_1()
+            .border_color(aurora::borda(cx))
+            .text_size(fonts::chat_code(cx, 12.))
+            .font_family(fonts::chat_code_family(cx))
             .child(
                 link("diff-path")
-                    .text_color(muted)
+                    .min_w_0()
+                    .truncate()
+                    .text_color(aurora::tinta(cx))
                     .child(self.label.clone()),
             )
+            .child(div().text_color(added).child(format!("+{}", self.added)))
+            .child(
+                div()
+                    .text_color(removed)
+                    .child(format!("-{}", self.removed)),
+            )
+            .child(div().flex_1())
+            .children(pager);
+        v_flex()
+            .id(id)
+            .rounded(px(10.))
+            .border_1()
+            .border_color(aurora::borda(cx))
+            .bg(campo::recessed(cx))
+            .overflow_hidden()
+            .child(file)
             .child(
                 v_flex()
-                    .p_2()
-                    .rounded(px(12.))
-                    .bg(theme.muted)
-                    .overflow_hidden()
+                    .py_1()
                     .font_family(fonts::chat_code_family(cx))
-                    .text_size(fonts::chat_code(cx, 13.))
+                    .text_size(fonts::chat_code(cx, 12.))
                     .children(lines),
             )
             .when(self.truncated, |el| {
                 el.child(
                     link("diff-open-all")
-                        .text_color(theme.link)
+                        .px_2()
+                        .py_1()
+                        .text_size(fonts::chat(cx, 12.))
+                        .text_color(aurora::ceu(cx))
                         .child("Open file to see all"),
                 )
             })
@@ -115,153 +193,133 @@ fn button_id(kind: ChoiceKind) -> &'static str {
     }
 }
 
-/// The frame the permission and question cards share (`.chat-escolha`): `accent` tints its
-/// border and fill, translucent so the glass stack behind shows through; then `eyebrow` and
-/// `title`. Light mode: a warning border.
-pub(super) fn frame(
-    accent: Hsla,
-    eyebrow: &'static str,
-    title: impl Into<SharedString>,
-    cx: &App,
-) -> Div {
-    let theme = cx.theme();
-    let frame = v_flex().gap_3().p_4().rounded(px(18.)).border_1();
-    let (frame, eyebrow_color) = match theme.is_dark() {
-        true => (
-            frame
-                .border_color(accent.alpha(0.55))
-                .bg(accent.alpha(0.08)),
-            aurora::brasa(cx),
-        ),
-        // Warning (yellow-500) text reads ~1.9:1 on white.
-        false => (frame.border_color(theme.warning), theme.muted_foreground),
-    };
-    let heading = v_flex()
-        .gap_1()
-        .child(
-            div()
-                .text_size(fonts::chat(cx, 11.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(eyebrow_color)
-                .child(eyebrow),
-        )
-        .child(
-            div()
-                .font_family(DISPLAY_FONT)
-                .text_size(fonts::ui(cx, 16.))
-                .font_weight(FontWeight::BOLD)
-                .child(title.into()),
-        );
-    frame.child(heading)
+/// The sheet the permission and question cards share: opaque `noite`, hairline, radius 16,
+/// a lifted shadow, a `brasa` tile and the `title`.
+pub(super) fn frame(title: impl Into<SharedString>, cx: &App) -> Div {
+    let tile = div()
+        .flex_none()
+        .size(px(28.))
+        .rounded(px(8.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(aurora::brasa(cx))
+        .text_color(aurora::on_boreal(cx))
+        .child(Icon::new(IconName::Bell).size(px(16.)));
+    let heading = h_flex().gap_3().child(tile).child(
+        div()
+            .min_w_0()
+            .text_size(fonts::chat(cx, 14.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(aurora::tinta(cx))
+            .child(title.into()),
+    );
+    v_flex()
+        .gap_3()
+        .p_4()
+        .rounded(px(16.))
+        .border_1()
+        .border_color(aurora::borda_forte(cx))
+        .bg(aurora::noite(cx))
+        .shadow(vec![
+            BoxShadow::new(px(0.), px(8.), aurora::shadow(cx).alpha(0.18))
+                .blur_radius(px(12.))
+                .spread_radius(px(-6.)),
+        ])
+        .child(heading)
 }
 
-/// A choice (`.escolha-opcao`): a full-width row behind its number badge (`.opcao-n`).
-fn choice(n: Option<usize>, choice: &PermissionChoice, highlighted: bool, cx: &App) -> Button {
-    let theme = cx.theme();
+/// An action: a capsule. Allow Once is the one blue primary; Reject is grey with a red label.
+/// `key` is the number that answers it from the prompt box.
+fn action(choice: &PermissionChoice, key: Option<usize>, primary: bool, cx: &App) -> Button {
     let reject = matches!(
         choice.kind,
         ChoiceKind::RejectOnce | ChoiceKind::RejectAlways
     );
-    let dark = theme.is_dark();
-    let (fill, hover, border) = match (dark, highlighted) {
-        (true, true) => (
-            aurora::lilas(cx).alpha(0.16),
-            aurora::lilas(cx).alpha(0.24),
-            aurora::lilas(cx).alpha(0.45),
-        ),
-        (true, false) => (
-            aurora::vidro(cx),
-            aurora::vidro_forte(cx),
-            aurora::borda(cx),
-        ),
-        (false, true) => (theme.secondary, theme.secondary_hover, theme.ring),
-        (false, false) => (theme.secondary, theme.secondary_hover, theme.border),
-    };
-    let text = match (dark, reject) {
-        (true, true) => aurora::erro(cx),
-        (true, false) => aurora::tinta(cx),
-        (false, true) => theme.danger,
-        (false, false) => theme.foreground,
-    };
-    let (badge, badge_text) = match dark {
-        true => (aurora::brasa(cx).alpha(0.18), aurora::brasa_text(cx)),
-        false => (theme.background, theme.muted_foreground),
-    };
-    let number = n.map(|n| {
-        div()
-            .flex_none()
-            .size(px(26.))
-            .rounded(px(8.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(badge)
-            .text_color(badge_text)
-            .font_weight(FontWeight::BOLD)
-            .child((n + 1).to_string())
-    });
-    let label = div().flex_1().min_w_0().child(choice.name.clone());
     // The name is a child, not the label: it is the accessible name only when given as one.
     let button = Button::new(button_id(choice.kind)).accessibility_label(choice.name.clone());
-    aurora::filled(button, fill, hover, text, cx)
-        .rounded(px(12.))
-        .w_full()
-        .h_auto()
-        .px_3()
-        .py_2()
-        .border_1()
-        .border_color(border)
-        .child(
-            h_flex()
-                .w_full()
-                .gap_3()
-                .whitespace_normal()
-                .children(number)
-                .child(label),
-        )
+    let button = match (primary, reject) {
+        (true, _) => campo::primary(button, cx),
+        (false, true) => campo::danger(button, cx),
+        (false, false) => campo::button(button, cx),
+    };
+    let hint = key.map(|n| {
+        div()
+            .text_size(fonts::ui(cx, 11.))
+            .opacity(0.7)
+            .child((n + 1).to_string())
+    });
+    button.rounded_full().child(
+        h_flex()
+            .gap(px(6.))
+            .child(choice.name.clone())
+            .children(hint),
+    )
 }
 
-/// A waiting request: title, diff preview and one row per choice, numbered when `numbered`.
+/// A waiting request: title, one file's diff preview (the `pager` flips between files) and
+/// the actions, numbered when `numbered` (the keys 1 to 4 answer them).
 pub fn card(
     request: &PermissionRequest,
     diffs: &[DiffView],
+    pager: Pager,
     on_choose: OnChoose,
     on_open: &OnOpen,
     numbered: bool,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let allow = (request.options.iter())
-        .position(|c| matches!(c.kind, ChoiceKind::AllowOnce | ChoiceKind::AllowAlways));
-    let choices = v_flex()
-        .gap_2()
-        .children(request.options.iter().enumerate().map(|(n, c)| {
-            let (on_choose, c) = (on_choose.clone(), c.clone());
-            choice(numbered.then_some(n), &c, allow == Some(n), cx)
-                .on_click(move |_, window, cx| on_choose(&c, window, cx))
-        }));
-    frame(
-        aurora::boreal(cx),
-        "PERMISSION REQUESTED",
-        request.title.clone(),
-        cx,
-    )
-    .id(("waiting-permission", request.id))
-    .children(
-        diffs
+    let allow = (request.options.iter()).position(|c| c.kind == ChoiceKind::AllowOnce);
+    let page = pager.page.min(diffs.len().saturating_sub(1));
+    let button = |n: usize, c: &PermissionChoice| {
+        let on_choose = on_choose.clone();
+        let choice = c.clone();
+        action(c, numbered.then_some(n), allow == Some(n), cx)
+            .on_click(move |_, window, cx| on_choose(&choice, window, cx))
+    };
+    let of = |kind| {
+        request
+            .options
             .iter()
             .enumerate()
-            .map(|(k, diff)| diff.render(("diff", k).into(), on_open, cx)),
-    )
-    .child(choices)
+            .filter(move |(_, c)| c.kind == kind)
+    };
+    let is_reject_always = |c: &PermissionChoice| c.kind == ChoiceKind::RejectAlways;
+    // Reject Always on the left, the rest on the right, the primary last.
+    let left = of(ChoiceKind::RejectAlways).map(|(n, c)| button(n, c));
+    let right = request
+        .options
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !is_reject_always(c))
+        .map(|(n, c)| button(n, c));
+    let actions = h_flex()
+        .gap_2()
+        .child(h_flex().gap_2().children(left))
+        .child(div().flex_1())
+        .child(h_flex().gap_2().children(right));
+    let hint = numbered.then(|| {
+        div()
+            .text_size(fonts::chat(cx, 12.))
+            .text_color(aurora::nevoa(cx))
+            .child("Return allows once, Esc rejects, or press a number")
+    });
+    let total = diffs.len();
+    frame(request.title.clone(), cx)
+        .id(("waiting-permission", request.id))
+        .children(diffs.get(page).map(|diff| {
+            let pager = (total > 1).then_some(Pager {
+                page,
+                total,
+                on_page: pager.on_page,
+            });
+            diff.render(("diff", page).into(), on_open, pager, cx)
+        }))
+        .child(actions)
+        .children(hint)
 }
 
 /// A closed card in the list: its title, then the answer.
 pub fn closed(id: ElementId, title: &str, answer: &str, cx: &App) -> Stateful<Div> {
-    let theme = cx.theme();
-    let strong = match theme.is_dark() {
-        true => aurora::tinta(cx),
-        false => theme.foreground,
-    };
     boxed_line(cx)
         .id(id)
         .cursor_default()
@@ -269,7 +327,7 @@ pub fn closed(id: ElementId, title: &str, answer: &str, cx: &App) -> Stateful<Di
         .child(
             div()
                 .flex_none()
-                .text_color(strong)
+                .text_color(aurora::tinta(cx))
                 .child(answer.to_string()),
         )
 }

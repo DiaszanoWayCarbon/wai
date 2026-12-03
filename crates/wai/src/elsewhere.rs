@@ -5,13 +5,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::button::Button;
 use gpui_kit::*;
 use wai_agent::SessionSummary;
 
+use crate::campo;
 use crate::workspace::Workspace;
 
 pub(crate) const RECENT: Duration = Duration::from_secs(120);
@@ -119,7 +119,7 @@ impl Workspace {
         let then = Rc::new(then);
         let this = cx.entity().downgrade();
         let forkable = self.can_fork("claude", cx);
-        window.open_dialog(cx, move |dialog, _, _| {
+        window.open_dialog(cx, move |dialog, _, cx| {
             let (this, then, summary) = (this.clone(), then.clone(), summary.clone());
             let heading = div()
                 .id("confirm-heading")
@@ -128,44 +128,47 @@ impl Workspace {
                 .test_support()
                 .child("This conversation is open elsewhere");
             let (open_this, fork_this) = (this.clone(), this);
-            dialog
-                .title(heading)
-                .child(
-                    "Claude Code is running it in another window or terminal, or wrote to it in \
-                     the last 2 minutes. Opening it here too can mix the two sessions' turns.",
-                )
-                .footer(
-                    DialogFooter::new()
-                        .child(
-                            Button::new("cancel")
-                                .label("Cancel")
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        )
-                        .child(Button::new("open-anyway").label("Open anyway").on_click(
-                            move |_, window, cx| {
-                                window.close_dialog(cx);
-                                open_this.update(cx, |w, cx| then(w, window, cx)).ok();
-                            },
-                        ))
-                        .when(forkable, |footer| {
-                            let (id, title, cwd): (_, _, PathBuf) = (
-                                summary.id.clone(),
-                                summary.title.clone(),
-                                summary.cwd.clone(),
-                            );
-                            let this = fork_this.clone();
-                            footer.child(Button::new("confirm").primary().label("Fork").on_click(
-                                move |_, window, cx| {
-                                    window.close_dialog(cx);
-                                    let (id, title, cwd) = (id.clone(), title.clone(), cwd.clone());
-                                    this.update(cx, |w, cx| {
-                                        w.fork("claude".into(), id, title, cwd, window, cx)
-                                    })
-                                    .ok();
-                                },
-                            ))
-                        }),
-                )
+            let body = "Claude Code is running it in another window or terminal, or wrote to it in \
+                        the last 2 minutes. Opening it here too can mix the two sessions' turns.";
+            let open_anyway =
+                Button::new("open-anyway")
+                    .label("Open anyway")
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        open_this.update(cx, |w, cx| then(w, window, cx)).ok();
+                    });
+            let fork = forkable.then(|| {
+                let (id, title, cwd): (_, _, PathBuf) = (
+                    summary.id.clone(),
+                    summary.title.clone(),
+                    summary.cwd.clone(),
+                );
+                Button::new("confirm")
+                    .label("Fork")
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        let (id, title, cwd) = (id.clone(), title.clone(), cwd.clone());
+                        fork_this
+                            .update(cx, |w, cx| {
+                                w.fork("claude".into(), id, title, cwd, window, cx)
+                            })
+                            .ok();
+                    })
+            });
+            let cancel = Button::new("cancel")
+                .label("Cancel")
+                .on_click(|_, window, cx| window.close_dialog(cx));
+            // The default is Fork when there is one, else Open anyway.
+            let buttons: Vec<Button> = match fork {
+                Some(fork) => vec![
+                    campo::primary(fork, cx),
+                    campo::button(open_anyway, cx),
+                    campo::button(cancel, cx),
+                ],
+                None => vec![campo::primary(open_anyway, cx), campo::button(cancel, cx)],
+            };
+            campo::alert(dialog, Lucide::Monitor, heading, body, cx)
+                .footer(campo::alert_actions(buttons, cx))
         });
     }
 }

@@ -1,4 +1,4 @@
-//! The declarative panel schema (API 1.2; `scene` 1.14, `drawer` 1.17): the tree an extension
+//! The declarative panel schema (API 1.2; `scene` 1.14, `drawer` 1.17, `sheet` 1.19): the tree an extension
 //! sends in `panel/render` (and, as a display-only `card`, in `item/update`), checked
 //! into typed nodes. The tree is untrusted: parsing never panics and never recurses past
 //! `MAX_DEPTH`. An unknown or broken node becomes `Unsupported`; only a tree beyond the size limits
@@ -38,7 +38,10 @@ pub const MAX_TABS: usize = 10;
 /// A select's menu draws every option.
 pub const MAX_OPTIONS: usize = 100;
 pub const MAX_COLUMNS: usize = 20;
+/// Counts nested rows too.
 pub const MAX_ROWS: usize = 1_000;
+/// How many levels a table's rows nest, the top one counting (API 1.19).
+pub const MAX_ROW_LEVELS: usize = 3;
 /// A log keeps its last this many characters.
 pub const LOG_CHARS: usize = 100_000;
 pub const MAX_KV: usize = 200;
@@ -55,10 +58,15 @@ pub const MAX_WIDTH: f64 = 2_000.;
 /// The most a `pixels` node keeps, in cells.
 pub const PIXEL_ROWS: usize = 64;
 pub const PIXEL_COLS: usize = 256;
+/// The most swatches a `pixels` palette names (API 1.18); its keys are `PIXEL_KEYS`.
+pub const PIXEL_PALETTE: usize = 16;
+pub const PIXEL_KEYS: &str = "123456789abcdefg";
 /// A scene's limits (API 1.14).
 pub const SCENE_PALETTE: usize = 64;
 pub const SCENE_PATTERNS: usize = 64;
-pub const SCENE_PATTERN_SIDE: usize = 32;
+pub const SCENE_PATTERN_SIDE: usize = 64;
+/// A tile's side, `cell`.
+pub const SCENE_CELL: usize = 32;
 pub const SCENE_MAP_SIDE: usize = 128;
 pub const SCENE_SPRITES: usize = 100;
 pub const SCENE_LABEL: usize = 32;
@@ -116,6 +124,8 @@ pub enum Node {
         confirm: Option<Confirm>,
         /// False without `icon`.
         icon_only: bool,
+        /// API 1.19: a click copies this text and sends nothing.
+        copy: Option<Arc<str>>,
     },
     /// `rows`: a multiline input's height in lines; `None` for one line.
     Input {
@@ -131,6 +141,8 @@ pub enum Node {
     Select {
         id: String,
         options: Vec<Arc<str>>,
+        /// API 1.19: one per option, the colour its swatch shows.
+        swatches: Vec<Option<Swatch>>,
         value: Option<Arc<str>>,
         segmented: bool,
     },
@@ -138,6 +150,8 @@ pub enum Node {
         id: String,
         label: Arc<str>,
         checked: Option<bool>,
+        /// API 1.19: every change sends `panel/action`, as a switch does.
+        action: bool,
     },
     /// An on/off switch (API 1.11): like a checkbox, but every change sends an action.
     Switch {
@@ -157,8 +171,11 @@ pub enum Node {
         text: Arc<str>,
         tone: Tone,
     },
-    /// From 0 to 1.
-    Progress(f32),
+    /// `value` from 0 to 1; `tone` is `Warning` or `Danger` (API 1.18), else `Neutral`.
+    Progress {
+        value: f32,
+        tone: Tone,
+    },
     /// With `id`, the whole card is clickable.
     Card {
         id: Option<String>,
@@ -204,10 +221,12 @@ pub enum Node {
         title: Option<Arc<str>>,
         text: Arc<str>,
     },
-    /// `url` is `http://` or `https://`.
+    /// `url` is `http://` or `https://`; without it (API 1.19) `copy` is there.
     Link {
         text: Arc<str>,
-        url: Arc<str>,
+        url: Option<Arc<str>>,
+        /// API 1.19: a click copies this text and opens nothing.
+        copy: Option<Arc<str>>,
         icon: Option<Arc<str>>,
         icon_only: bool,
     },
@@ -225,12 +244,15 @@ pub enum Node {
         icon: Option<Arc<str>>,
         items: Vec<MenuItem>,
     },
-    /// A grid of cells (API 1.9): 0 empty, 1 dim (`+`), 2 full (`#`); every row is `width` long.
+    /// A grid of cells (API 1.9): 0 empty, 1 dim (`+`), 2 full (`#`), 3 and up a `palette` swatch
+    /// (`1`..); every row is `width` long.
     Pixels {
         id: Option<String>,
         rows: Arc<[Box<[u8]>]>,
         width: usize,
         scale: u8,
+        /// API 1.18: cell `3 + n` is `palette[n]`.
+        palette: Arc<[Option<Swatch>]>,
     },
     /// A grid of coloured tiles with sprites on it (API 1.14).
     Scene(Box<Scene>),
@@ -244,8 +266,56 @@ pub enum Node {
         end: Vec<Node>,
         children: Vec<Node>,
     },
+    /// A modal sheet over the panel (API 1.19): a header with `icon` and `title`, the `children`,
+    /// then the footer: a Cancel button (`cancel` is its label) and the `actions`. Cancel and Esc
+    /// send its `id`.
+    Sheet {
+        id: String,
+        title: Option<Arc<str>>,
+        icon: Option<Arc<str>>,
+        width: Option<f32>,
+        cancel: Option<Arc<str>>,
+        children: Vec<Node>,
+        actions: Vec<Node>,
+    },
     /// An unknown type, or a known one that is broken.
     Unsupported,
+}
+
+/// A colour a `pixels` palette names (API 1.18): a role of the theme, never a free colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Swatch {
+    Ink,
+    Dim,
+    Accent,
+    Signal,
+    Ok,
+    Warn,
+    Danger,
+    Info,
+    /// `plate-1` to `plate-6`, as 0 to 5.
+    Plate(u8),
+    PlateInk,
+}
+
+impl Swatch {
+    pub fn parse(token: &str) -> Option<Self> {
+        Some(match token {
+            "ink" => Swatch::Ink,
+            "dim" => Swatch::Dim,
+            "accent" => Swatch::Accent,
+            "signal" => Swatch::Signal,
+            "ok" => Swatch::Ok,
+            "warn" => Swatch::Warn,
+            "danger" => Swatch::Danger,
+            "info" => Swatch::Info,
+            "plate-ink" => Swatch::PlateInk,
+            _ => match token.strip_prefix("plate-")?.parse::<u8>().ok()? {
+                n @ 1..=6 => Swatch::Plate(n - 1),
+                _ => return None,
+            },
+        })
+    }
 }
 
 /// A scene's pattern: `rows` of palette keys, a space being transparent; every row is `width`
@@ -361,6 +431,21 @@ pub struct Column {
 pub struct TableRow {
     pub id: Option<String>,
     pub cells: Vec<Node>,
+    /// API 1.19: drawn as a selected row.
+    pub selected: bool,
+    pub tone: Option<RowTone>,
+    /// API 1.19: shown under this row, behind a disclosure.
+    pub children: Vec<Option<TableRow>>,
+}
+
+/// A table row's tint (API 1.19). `Added` and `Removed` are the diff pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowTone {
+    Warning,
+    Danger,
+    Success,
+    Added,
+    Removed,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -409,9 +494,22 @@ fn card(tree: &Value) -> Option<Node> {
             | Node::Badge { .. }
             | Node::Icon { .. }
             | Node::Spacer
-            | Node::Progress(_)
+            | Node::Progress { .. }
             | Node::Divider
             | Node::Kv(_) => node,
+            Node::Pixels {
+                rows,
+                width,
+                scale,
+                palette,
+                ..
+            } => Node::Pixels {
+                id: None,
+                rows,
+                width,
+                scale,
+                palette,
+            },
             _ => Node::Unsupported,
         }
     }
@@ -444,13 +542,24 @@ impl Node {
                     child.walk(f);
                 }
             }
-            Node::Table { rows, .. } => {
-                for cell in rows.iter().flatten().flat_map(|row| &row.cells) {
-                    cell.walk(f);
+            Node::Sheet {
+                children, actions, ..
+            } => {
+                for child in children.iter().chain(actions) {
+                    child.walk(f);
                 }
             }
+            Node::Table { rows, .. } => walk_rows(rows, f),
             _ => {}
         }
+    }
+}
+
+/// Each cell of `rows` and of their children, row by row.
+fn walk_rows<'a>(rows: &'a [Option<TableRow>], f: &mut impl FnMut(&'a Node)) {
+    for row in rows.iter().flatten() {
+        row.cells.iter().for_each(|cell| cell.walk(f));
+        walk_rows(&row.children, f);
     }
 }
 
@@ -572,8 +681,8 @@ pub fn item_state(params: &Value) -> ItemState {
 }
 
 /// Node types a table cell may be.
-const CELLS: [&str; 8] = [
-    "text", "badge", "link", "icon", "button", "menu", "spinner", "progress",
+const CELLS: [&str; 10] = [
+    "text", "badge", "link", "icon", "button", "menu", "spinner", "progress", "pixels", "input",
 ];
 
 struct Parser {
@@ -702,6 +811,22 @@ impl Parser {
                     children,
                 })
             }
+            "sheet" => {
+                let (Some(id), Some(children)) = (id(o), self.children(o, "children", depth)?)
+                else {
+                    return Ok(None);
+                };
+                Some(Node::Sheet {
+                    id,
+                    title: line(o, "title"),
+                    icon: icon(o),
+                    width: (o.get("width").and_then(Value::as_f64))
+                        .map(|w| w.clamp(MIN_WIDTH, MAX_WIDTH) as f32),
+                    cancel: line(o, "cancel"),
+                    actions: self.children(o, "actions", depth)?.unwrap_or_default(),
+                    children,
+                })
+            }
             "tabs" => self.tabs(o, depth)?,
             "table" => self.table(o, depth)?,
             _ => self.leaf(kind, o),
@@ -775,25 +900,63 @@ impl Parser {
         let Some(columns) = columns.collect::<Option<Vec<_>>>() else {
             return Ok(None);
         };
-        let rows = rows.iter().take(MAX_ROWS).map(|row| {
-            let Some(o) = row.as_object() else {
-                return Ok(None);
-            };
-            let Some(cells) = o.get("cells").and_then(Value::as_array) else {
-                return Ok(None);
-            };
-            let cells = cells.iter().take(columns.len());
-            let cells = cells.map(|cell| self.cell(cell, depth + 1));
-            Ok(Some(TableRow {
-                id: id(o),
-                cells: cells.collect::<Result<_, _>>()?,
-            }))
-        });
+        let mut left = MAX_ROWS;
+        let rows = self.table_rows(rows, columns.len(), depth, 1, &mut left)?;
         Ok(Some(Node::Table {
-            rows: rows.collect::<Result<_, _>>()?,
+            rows: rows.into(),
             columns,
             fill: flag(o, "fill").unwrap_or(false),
         }))
+    }
+
+    /// At most `left` rows, nested ones counting; a broken row is `None`.
+    fn table_rows(
+        &mut self,
+        rows: &[Value],
+        columns: usize,
+        depth: usize,
+        level: usize,
+        left: &mut usize,
+    ) -> Result<Vec<Option<TableRow>>, TooLarge> {
+        let mut out = Vec::new();
+        for row in rows {
+            if *left == 0 {
+                break;
+            }
+            *left -= 1;
+            let Some(o) = row.as_object() else {
+                out.push(None);
+                continue;
+            };
+            let Some(cells) = o.get("cells").and_then(Value::as_array) else {
+                out.push(None);
+                continue;
+            };
+            let cells = cells.iter().take(columns);
+            let cells = cells.map(|cell| self.cell(cell, depth + 1));
+            let cells = cells.collect::<Result<_, _>>()?;
+            let children = match o.get("children").and_then(Value::as_array) {
+                Some(rows) if level < MAX_ROW_LEVELS => {
+                    self.table_rows(rows, columns, depth, level + 1, left)?
+                }
+                _ => Vec::new(),
+            };
+            out.push(Some(TableRow {
+                id: id(o),
+                cells,
+                selected: flag(o, "selected").unwrap_or(false),
+                tone: match str_field(o, "tone") {
+                    Some("warning") => Some(RowTone::Warning),
+                    Some("danger") => Some(RowTone::Danger),
+                    Some("success") => Some(RowTone::Success),
+                    Some("added") => Some(RowTone::Added),
+                    Some("removed") => Some(RowTone::Removed),
+                    _ => None,
+                },
+                children,
+            }));
+        }
+        Ok(out)
     }
 
     /// A string is one line of text and not a node; anything else is a node, `Unsupported`
@@ -834,7 +997,12 @@ impl Parser {
                 text: line(o, "text")?,
                 tone: tone(o).unwrap_or_default(),
             },
-            "progress" => Node::Progress(o.get("value")?.as_f64()?.clamp(0., 1.) as f32),
+            "progress" => Node::Progress {
+                value: o.get("value")?.as_f64()?.clamp(0., 1.) as f32,
+                tone: tone(o)
+                    .filter(|t| matches!(t, Tone::Warning | Tone::Danger))
+                    .unwrap_or_default(),
+            },
             "list" => {
                 let items = o.get("items")?.as_array()?;
                 let items: Arc<[Option<Item>]> = items.iter().map(item).collect();
@@ -876,6 +1044,7 @@ impl Parser {
                     icon,
                     disabled: flag(o, "disabled").unwrap_or(false),
                     confirm: confirm(o)?,
+                    copy: copy(o),
                 }
             }
             "input" => {
@@ -900,10 +1069,20 @@ impl Parser {
             }
             "select" => {
                 let options = o.get("options")?.as_array()?.iter().take(MAX_OPTIONS);
-                let options = options.map(|v| Some(clamp(v.as_str()?, LINE_CHARS).into()));
+                // A string, or `{"label", "swatch"?}` (API 1.19). A swatch that is not a theme
+                // colour name is none.
+                let options = options.map(|v| match v.as_object() {
+                    Some(opt) => Some((
+                        clamp(str_field(opt, "label")?, LINE_CHARS).into(),
+                        str_field(opt, "swatch").and_then(Swatch::parse),
+                    )),
+                    None => Some((clamp(v.as_str()?, LINE_CHARS).into(), None)),
+                });
+                let (options, swatches) = options.collect::<Option<Vec<_>>>()?.into_iter().unzip();
                 Node::Select {
                     id: id(o)?,
-                    options: options.collect::<Option<_>>()?,
+                    options,
+                    swatches,
                     value: line(o, "value"),
                     segmented: flag(o, "segmented").unwrap_or(false),
                 }
@@ -923,6 +1102,7 @@ impl Parser {
                 id: id(o)?,
                 label: line(o, "label")?,
                 checked: flag(o, "checked"),
+                action: flag(o, "action").unwrap_or(false),
             },
             "switch" => Node::Switch {
                 id: id(o)?,
@@ -941,9 +1121,15 @@ impl Parser {
             },
             "link" => {
                 let icon = icon(o);
+                let copy = copy(o);
+                let url = str_field(o, "url").filter(|url| web_url(url));
+                if url.is_none() && copy.is_none() {
+                    return None;
+                }
                 Node::Link {
                     text: line(o, "text")?,
-                    url: str_field(o, "url").filter(|url| web_url(url))?.into(),
+                    url: url.map(Arc::from),
+                    copy,
                     icon_only: icon.is_some() && flag(o, "icon_only").unwrap_or(false),
                     icon,
                 }
@@ -981,6 +1167,13 @@ impl Parser {
                 }
             }
             "pixels" => {
+                let palette: Arc<[Option<Swatch>]> = (o.get("palette").and_then(Value::as_array))
+                    .map(|a| {
+                        (a.iter().take(PIXEL_PALETTE))
+                            .map(|t| t.as_str().and_then(Swatch::parse))
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 let rows = o.get("rows")?.as_array()?;
                 let rows = rows
                     .iter()
@@ -992,7 +1185,10 @@ impl Parser {
                                 .map(|c| match c {
                                     '#' => 2,
                                     '+' => 1,
-                                    _ => 0,
+                                    _ => match PIXEL_KEYS.find(c) {
+                                        Some(n) if n < palette.len() => 3 + n as u8,
+                                        _ => 0,
+                                    },
                                 })
                                 .collect::<Vec<u8>>(),
                         )
@@ -1019,6 +1215,7 @@ impl Parser {
                         .get("scale")
                         .and_then(Value::as_f64)
                         .map_or(2, |s| s.clamp(1., 8.) as u8),
+                    palette,
                 }
             }
             "scene" => Node::Scene(Box::new(scene(o)?)),
@@ -1081,7 +1278,7 @@ fn pattern(value: &Value) -> Option<Pattern> {
 fn scene(o: &Map<String, Value>) -> Option<Scene> {
     let scene_id = id(o)?;
     let cell = o.get("cell")?.as_u64()? as usize;
-    if !(4..=SCENE_PATTERN_SIDE).contains(&cell) {
+    if !(4..=SCENE_CELL).contains(&cell) {
         return None;
     }
     let scale = match o.get("scale").filter(|v| !v.is_null()) {
@@ -1237,6 +1434,12 @@ fn icon(o: &Map<String, Value>) -> Option<Arc<str>> {
     str_field(o, "icon").filter(|n| icon_name(n)).map(Arc::from)
 }
 
+/// An optional `copy` text, for a button or link to put on the clipboard.
+fn copy(o: &Map<String, Value>) -> Option<Arc<str>> {
+    let text = str_field(o, "copy").filter(|t| !t.is_empty());
+    text.map(|t| cut(t, TEXT_CHARS).into())
+}
+
 /// `tone`, if it is one.
 fn tone(o: &Map<String, Value>) -> Option<Tone> {
     Some(match str_field(o, "tone")? {
@@ -1272,6 +1475,7 @@ mod tests {
             rows,
             width,
             scale,
+            ..
         }) = parse(&json!({"type": "pixels", "rows": ["#+", "..#", "é#"]}))
         else {
             panic!()
@@ -1314,6 +1518,74 @@ mod tests {
             panic!()
         };
         assert_eq!(children[1], Node::Unsupported);
+    }
+
+    #[test]
+    fn pixels_palette_and_progress_tone_parse() {
+        let Ok(Node::Pixels { rows, palette, .. }) = parse(&json!({
+            "type": "pixels", "rows": ["12#+3", "g"],
+            "palette": ["plate-1", "nope", "ink"],
+        })) else {
+            panic!()
+        };
+        assert_eq!(
+            &*palette,
+            &[Some(Swatch::Plate(0)), None, Some(Swatch::Ink)]
+        );
+        // `3` is the third swatch; `g` is the sixteenth and not named.
+        assert_eq!(&*rows[0], &[3, 4, 2, 1, 5]);
+        assert_eq!(&*rows[1], &[0, 0, 0, 0, 0]);
+        // Without a palette a digit is empty, as before API 1.18.
+        let Ok(Node::Pixels { rows, .. }) = parse(&json!({"type": "pixels", "rows": ["1#"]}))
+        else {
+            panic!()
+        };
+        assert_eq!(&*rows[0], &[0, 2]);
+        for (token, swatch) in [
+            ("plate-6", Swatch::Plate(5)),
+            ("plate-ink", Swatch::PlateInk),
+        ] {
+            assert_eq!(Swatch::parse(token), Some(swatch));
+        }
+        assert_eq!(Swatch::parse("plate-7"), None);
+        assert_eq!(Swatch::parse("#fff"), None);
+        // A 36 x 32 pet fits.
+        let pet = vec!["#".repeat(36); 32];
+        let Ok(Node::Pixels { rows, width, .. }) = parse(&json!({"type": "pixels", "rows": pet}))
+        else {
+            panic!()
+        };
+        assert_eq!((rows.len(), width), (32, 36));
+        let progress = |v: Value| match parse(&json!({"type": "progress", "value": 0.5, "tone": v}))
+        {
+            Ok(Node::Progress { tone, .. }) => tone,
+            n => panic!("{n:?}"),
+        };
+        assert_eq!(
+            (
+                progress(json!("warning")),
+                progress(json!("danger")),
+                progress(json!("success")),
+                progress(json!("x"))
+            ),
+            (Tone::Warning, Tone::Danger, Tone::Neutral, Tone::Neutral)
+        );
+    }
+
+    #[test]
+    fn pixels_fit_a_table_cell_and_a_pattern_may_be_pet_sized() {
+        let Ok(Node::Table { rows, .. }) = parse(&json!({"type": "table",
+            "columns": [{"title": "Art"}],
+            "rows": [{"cells": [{"type": "pixels", "rows": ["#"], "palette": ["ink"]}]}]}))
+        else {
+            panic!()
+        };
+        let cells = &rows[0].as_ref().unwrap().cells;
+        assert!(matches!(cells[0], Node::Pixels { .. }), "{:?}", cells[0]);
+        let pattern = |n: usize| pattern(&json!(vec!["a".repeat(n); 2]));
+        assert!(pattern(SCENE_PATTERN_SIDE).is_some());
+        assert!(pattern(SCENE_PATTERN_SIDE + 1).is_none());
+        assert!(pattern(36).is_some());
     }
 
     fn scene_json() -> Value {
@@ -1404,8 +1676,8 @@ mod tests {
                 }),
             ),
             (
-                "33x33 pattern",
-                Box::new(move |v| v["patterns"]["big"] = json!(sq(33))),
+                "65x65 pattern",
+                Box::new(move |v| v["patterns"]["big"] = json!(sq(65))),
             ),
             (
                 "tile not cell x cell",
@@ -1490,8 +1762,8 @@ mod tests {
                 Box::new(|v, over| v["sprites"] = sprites(100 + usize::from(over))),
             ),
             (
-                "pattern 32/33",
-                Box::new(|v, over| v["patterns"]["big"] = sq(32 + usize::from(over))),
+                "pattern 64/65",
+                Box::new(|v, over| v["patterns"]["big"] = sq(64 + usize::from(over))),
             ),
             (
                 "patterns 64/65",
@@ -1825,6 +2097,7 @@ mod tests {
                 disabled: false,
                 confirm: None,
                 icon_only: false,
+                copy: None,
             },
             Node::Button {
                 id: "rm".into(),
@@ -1834,6 +2107,7 @@ mod tests {
                 disabled: false,
                 confirm: None,
                 icon_only: false,
+                copy: None,
             },
             Node::Button {
                 id: "plain".into(),
@@ -1843,6 +2117,7 @@ mod tests {
                 disabled: false,
                 confirm: None,
                 icon_only: false,
+                copy: None,
             },
             Node::Input {
                 id: "q".into(),
@@ -1858,11 +2133,13 @@ mod tests {
                 options: vec!["Mine".into(), "All".into()],
                 value: Some("All".into()),
                 segmented: false,
+                swatches: vec![None, None],
             },
             Node::Checkbox {
                 id: "done".into(),
                 label: "Done".into(),
                 checked: Some(true),
+                action: false,
             },
             Node::Input {
                 id: "q2".into(),
@@ -1878,13 +2155,18 @@ mod tests {
                 options: vec!["Mine".into()],
                 value: None,
                 segmented: false,
+                swatches: vec![None],
             },
             Node::Checkbox {
                 id: "c2".into(),
                 label: "Unchecked".into(),
                 checked: None,
+                action: false,
             },
-            Node::Progress(0.25),
+            Node::Progress {
+                value: 0.25,
+                tone: Tone::Neutral,
+            },
         ]);
         assert_eq!(parse(&tree), Ok(expected));
 
@@ -1999,6 +2281,7 @@ mod tests {
             disabled: false,
             confirm: None,
             icon_only: false,
+            copy: None,
         };
         let item = Item {
             id: "a".into(),
@@ -2024,8 +2307,14 @@ mod tests {
                     fill: false,
                     plain: false,
                 },
-                Node::Progress(1.),
-                Node::Progress(0.),
+                Node::Progress {
+                    value: 1.,
+                    tone: Tone::Neutral
+                },
+                Node::Progress {
+                    value: 0.,
+                    tone: Tone::Neutral
+                },
                 text("ids of other nodes are ignored"),
                 Node::Input {
                     id: "i".into(),
@@ -2041,11 +2330,13 @@ mod tests {
                     options: vec!["a".into()],
                     value: None,
                     segmented: false,
+                    swatches: vec![None],
                 },
                 Node::Checkbox {
                     id: "c2".into(),
                     label: "L".into(),
                     checked: None,
+                    action: false,
                 },
                 // An input holds one line.
                 Node::Input {
@@ -2124,6 +2415,7 @@ mod tests {
                     disabled: false,
                     confirm: None,
                     icon_only: false,
+                    copy: None,
                 },
                 Node::Unsupported,
                 Node::Unsupported,
@@ -2134,6 +2426,7 @@ mod tests {
                     options: vec![],
                     value: None,
                     segmented: false,
+                    swatches: vec![],
                 },
                 row(vec![Node::Unsupported]),
             ]
@@ -2207,6 +2500,7 @@ mod tests {
             disabled: false,
             confirm: None,
             icon_only: false,
+            copy: None,
         }
     }
 
@@ -2296,11 +2590,15 @@ mod tests {
                             text("wai"),
                             Node::Link {
                                 text: "Fix".into(),
-                                url: "https://example.com/pr/1".into(),
+                                url: Some("https://example.com/pr/1".into()),
                                 icon: None,
                                 icon_only: false,
+                                copy: None,
                             },
                         ],
+                        selected: false,
+                        tone: None,
+                        children: vec![],
                     }),
                     Some(TableRow {
                         id: None,
@@ -2308,6 +2606,9 @@ mod tests {
                             text: "CI".into(),
                             tone: Tone::Success,
                         }],
+                        selected: false,
+                        tone: None,
+                        children: vec![],
                     }),
                 ]
                 .into(),
@@ -2361,6 +2662,7 @@ mod tests {
                 disabled: true,
                 confirm: Some(confirm),
                 icon_only: false,
+                copy: None,
             },
             Node::Input {
                 id: "notes".into(),
@@ -2503,7 +2805,7 @@ mod tests {
         let tree = column(vec![
             json!({"type": "table", "columns": [{"title": "a"}, {"title": "b"}], "rows": [
                 {"id": "r", "cells": [
-                    {"type": "input", "id": "x", "placeholder": "p"},
+                    {"type": "switch", "id": "x"},
                     {"type": "column", "children": [{"type": "button", "id": "y", "label": "Y"}]},
                 ]},
                 {"cells": [3]},
@@ -3055,5 +3357,168 @@ mod tests {
             },
         ]);
         assert_eq!(parse(&tree), Ok(expected));
+    }
+
+    #[test]
+    fn sheet_parses() {
+        let tree = json!({"type": "sheet", "id": "pair", "title": "Pair a device", "icon": "smartphone",
+            "cancel": "Not now", "children": [{"type": "text", "text": "x"}],
+            "actions": [{"type": "button", "id": "go", "label": "Pair"}]});
+        let Ok(Node::Sheet {
+            id,
+            title,
+            cancel,
+            children,
+            actions,
+            ..
+        }) = parse(&tree)
+        else {
+            panic!()
+        };
+        assert_eq!(
+            (id.as_str(), title.as_deref()),
+            ("pair", Some("Pair a device"))
+        );
+        assert_eq!(cancel.as_deref(), Some("Not now"));
+        assert!(matches!(children[..], [Node::Text { .. }]));
+        assert!(matches!(actions[..], [Node::Button { .. }]));
+        // `walk` reaches the body and the actions.
+        let mut seen = 0;
+        parse(&tree).unwrap().walk(&mut |_| seen += 1);
+        assert_eq!(seen, 3);
+        assert_eq!(
+            parse(&json!({"type": "sheet", "children": []})),
+            Ok(Node::Unsupported)
+        );
+        assert_eq!(
+            parse(&json!({"type": "sheet", "id": "s"})),
+            Ok(Node::Unsupported)
+        );
+    }
+
+    #[test]
+    fn table_rows_take_selected_tone_children_and_inputs() {
+        let tree = json!({"type": "table", "columns": [{"title": "Key"}, {"title": "Value"}], "rows": [
+            {"id": "a", "selected": true, "tone": "added", "cells": ["A", {"type": "input", "id": "va", "placeholder": "v", "value": "1"}],
+             "children": [
+                {"cells": ["child"], "tone": "removed", "children": [{"cells": ["grand"], "children": [
+                    {"cells": ["too deep"], "children": [{"cells": ["never"]}]}]}]}]},
+            {"cells": ["B"], "tone": "plaid"},
+        ]});
+        let Ok(Node::Table { rows, .. }) = parse(&tree) else {
+            panic!()
+        };
+        let a = rows[0].as_ref().unwrap();
+        assert_eq!((a.selected, a.tone), (true, Some(RowTone::Added)));
+        assert!(matches!(a.cells[1], Node::Input { .. }));
+        let child = a.children[0].as_ref().unwrap();
+        assert_eq!(child.tone, Some(RowTone::Removed));
+        let grand = child.children[0].as_ref().unwrap();
+        // `MAX_ROW_LEVELS` levels, the top one counting: the next is dropped.
+        assert!(grand.children.is_empty());
+        let b = rows[1].as_ref().unwrap();
+        assert_eq!((b.selected, b.tone, b.children.len()), (false, None, 0));
+        // `walk` reaches a nested row's cells, and a cell input takes its id once.
+        let mut inputs = 0;
+        parse(&tree)
+            .unwrap()
+            .walk(&mut |n| inputs += matches!(n, Node::Input { .. }) as usize);
+        assert_eq!(inputs, 1);
+        let twice = json!({"type": "table", "columns": [{"title": "K"}], "rows": [
+            {"cells": [{"type": "input", "id": "x", "placeholder": "p"}], "children": [
+                {"cells": [{"type": "input", "id": "x", "placeholder": "p"}]}]}]});
+        let Ok(Node::Table { rows, .. }) = parse(&twice) else {
+            panic!()
+        };
+        let first = rows[0].as_ref().unwrap();
+        assert!(matches!(
+            first.children[0].as_ref().unwrap().cells[0],
+            Node::Unsupported
+        ));
+    }
+
+    #[test]
+    fn nested_rows_count_against_the_row_limit() {
+        let kids: Vec<_> = (0..MAX_ROWS).map(|_| json!({"cells": ["k"]})).collect();
+        let tree = json!({"type": "table", "columns": [{"title": "K"}], "rows": [
+            {"cells": ["p"], "children": kids}, {"cells": ["after"]}]});
+        let Ok(Node::Table { rows, .. }) = parse(&tree) else {
+            panic!()
+        };
+        // The parent and `MAX_ROWS - 1` children; nothing after.
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].as_ref().unwrap().children.len(), MAX_ROWS - 1);
+    }
+
+    #[test]
+    fn select_options_take_swatches() {
+        let tree = json!({"type": "select", "id": "s", "options": [
+            "Plain", {"label": "Blue", "swatch": "plate-1"}, {"label": "Bad", "swatch": "#ff0000"},
+            {"label": "Ok", "swatch": "ok"}]});
+        let Ok(Node::Select {
+            options, swatches, ..
+        }) = parse(&tree)
+        else {
+            panic!()
+        };
+        assert_eq!(
+            options.iter().map(|o| &**o).collect::<Vec<_>>(),
+            ["Plain", "Blue", "Bad", "Ok"]
+        );
+        assert_eq!(
+            swatches,
+            [None, Some(Swatch::Plate(0)), None, Some(Swatch::Ok)]
+        );
+        // An option object without a label breaks the node.
+        let broken = json!({"type": "select", "id": "t", "options": [{"swatch": "ok"}]});
+        assert_eq!(parse(&broken), Ok(Node::Unsupported));
+    }
+
+    #[test]
+    fn copy_on_a_button_and_a_link() {
+        let tree = column(vec![
+            json!({"type": "button", "id": "c", "label": "Copy", "copy": "tailscale serve 8080"}),
+            json!({"type": "link", "text": "Copy URL", "copy": "https://x.y"}),
+            json!({"type": "link", "text": "Both", "copy": "t", "url": "https://x.y"}),
+            json!({"type": "link", "text": "Neither"}),
+            json!({"type": "button", "id": "n", "label": "Empty", "copy": ""}),
+        ]);
+        let Ok(Node::Column { children, .. }) = parse(&tree) else {
+            panic!()
+        };
+        assert!(
+            matches!(&children[0], Node::Button { copy: Some(c), .. } if &**c == "tailscale serve 8080")
+        );
+        assert!(matches!(
+            &children[1],
+            Node::Link {
+                url: None,
+                copy: Some(_),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &children[2],
+            Node::Link {
+                url: Some(_),
+                copy: Some(_),
+                ..
+            }
+        ));
+        assert_eq!(children[3], Node::Unsupported);
+        assert!(matches!(&children[4], Node::Button { copy: None, .. }));
+    }
+
+    #[test]
+    fn checkbox_action_is_opt_in() {
+        let tree = column(vec![
+            json!({"type": "checkbox", "id": "a", "label": "A"}),
+            json!({"type": "checkbox", "id": "b", "label": "B", "action": true}),
+        ]);
+        let Ok(Node::Column { children, .. }) = parse(&tree) else {
+            panic!()
+        };
+        assert!(matches!(children[0], Node::Checkbox { action: false, .. }));
+        assert!(matches!(children[1], Node::Checkbox { action: true, .. }));
     }
 }

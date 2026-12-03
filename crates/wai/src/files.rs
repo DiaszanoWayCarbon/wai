@@ -187,26 +187,21 @@ impl FileTree {
         let (path, is_dir) = (entry.path.clone(), entry.is_dir);
         let open = !is_dir && self.active.as_ref() == Some(&path);
         let (chevron, mark) = if is_dir {
-            let chevron = match self.expanded.contains(&path) {
-                true => IconName::ChevronDown,
-                false => IconName::ChevronRight,
+            let (chevron, folder) = match self.expanded.contains(&path) {
+                true => (IconName::ChevronDown, Lucide::FolderOpen),
+                false => (IconName::ChevronRight, Lucide::Folder),
             };
             let chevron = Icon::new(chevron)
                 .with_size(px(12.))
                 .text_color(theme.muted_foreground);
-            let folder = Icon::new(Lucide::Folder)
-                .with_size(px(12.))
-                .text_color(theme.blue);
+            let folder = Icon::new(folder)
+                .with_size(px(14.))
+                .text_color(aurora::ceu(cx));
             (chevron.into_any_element(), folder.into_any_element())
         } else {
-            let (text, mark) = file_mark(&entry.name);
-            let mark = div()
-                .w(px(12.))
-                .flex_none()
-                .text_center()
-                .text_size(fonts::ui(cx, 10.))
-                .text_color(mark.color(cx))
-                .child(text);
+            let mark = Icon::new(file_icon(&entry.name))
+                .with_size(px(14.))
+                .text_color(theme.muted_foreground);
             (
                 div().w(px(12.)).flex_none().into_any_element(),
                 mark.into_any_element(),
@@ -236,39 +231,14 @@ impl FileTree {
     }
 }
 
-/// What colours a file's mark.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Mark {
-    Orange,
-    Blue,
-    Amber,
-    Cyan,
-    Muted,
-}
-
-impl Mark {
-    pub(crate) fn color(self, cx: &App) -> Hsla {
-        let theme = cx.theme();
-        match self {
-            // The mockup's `rs` orange has no Aurora token.
-            Mark::Orange => aurora::orange(cx),
-            Mark::Blue => theme.blue,
-            Mark::Amber => aurora::ambar(cx),
-            Mark::Cyan => theme.cyan,
-            Mark::Muted => theme.muted_foreground,
-        }
-    }
-}
-
-/// The short mark drawn before a file's name, by its extension.
-pub(crate) fn file_mark(name: &str) -> (&'static str, Mark) {
+/// The icon drawn before a file's name, by its extension.
+pub(crate) fn file_icon(name: &str) -> Lucide {
     match name.rsplit_once('.').map(|(_, ext)| ext) {
-        Some("rs") => ("rs", Mark::Orange),
-        Some("md") => ("M↓", Mark::Blue),
-        Some("ts" | "tsx") => ("ts", Mark::Blue),
-        Some("js") => ("js", Mark::Amber),
-        Some("go") => ("go", Mark::Cyan),
-        _ => ("≡", Mark::Muted),
+        Some("md") => Lucide::FileText,
+        Some("rs" | "ts" | "tsx" | "js" | "go" | "py" | "sh") => Lucide::FileCode,
+        Some("toml" | "lock") => Lucide::FileCog,
+        Some("json") => Lucide::FileBraces,
+        _ => Lucide::File,
     }
 }
 
@@ -323,11 +293,11 @@ impl Render for FileTree {
             .pt(px(6.))
             .pb(px(3.))
             .cursor_pointer()
-            .text_size(fonts::ui(cx, 10.5))
-            .font_weight(FontWeight::BOLD)
+            .text_size(fonts::ui(cx, 12.))
+            .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.muted_foreground)
             .child(Icon::new(chevron).with_size(px(12.)))
-            .child(div().min_w_0().truncate().child(name.to_uppercase()))
+            .child(div().min_w_0().truncate().child(name))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(root.clone(), cx)))
             .test_support();
         // Only the visible rows render: an expanded folder can hold thousands of entries.
@@ -446,10 +416,11 @@ mod tests {
     }
 
     #[test]
-    fn file_marks_by_extension() {
-        let names = ["main.rs", "README.md", "Cargo.toml", "app.tsx", "x"];
-        let marks: Vec<_> = names.iter().map(|n| super::file_mark(n).0).collect();
-        assert_eq!(marks, ["rs", "M↓", "≡", "ts", "≡"]);
+    fn file_icons_by_extension() {
+        use gpui_kit::assets::IconName::{File, FileCode, FileCog, FileText};
+        let names = ["main.rs", "README.md", "Cargo.toml", "x"];
+        let icons: Vec<_> = names.iter().map(|n| super::file_icon(n)).collect();
+        assert_eq!(icons, [FileCode, FileText, FileCog, File]);
     }
 
     #[gpui_kit::test]

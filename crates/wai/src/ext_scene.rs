@@ -336,7 +336,7 @@ pub(crate) fn draw(
         });
         let theme = cx.theme();
         let (background, foreground) = (theme.background.opacity(0.8), theme.foreground);
-        let label_size = fonts::ui(cx, 10.);
+        let label_size = fonts::ui(cx, 11.);
         let tag = |text: &str, id: &str, color: Hsla| {
             div()
                 .id(element_id(id, &sprite.id))

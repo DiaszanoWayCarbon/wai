@@ -5,16 +5,15 @@ use gpui_kit::component::{ThemeColor, try_parse_color};
 use gpui_kit::{App, Global, Hsla, hsla};
 use serde_json::{Map, Value};
 
-/// The keys of a theme's `"wai"` object, glows last.
+/// The keys of a theme's `"wai"` object.
 pub(crate) const KEYS: &[&str] = &[
     "noite",
     "noite_2",
     "boreal",
-    "lilas",
-    "magenta",
     "ceu",
     "brasa",
     "ambar",
+    "ambar_text",
     "erro",
     "tinta",
     "tinta_2",
@@ -27,32 +26,37 @@ pub(crate) const KEYS: &[&str] = &[
     "borda_forte",
     "card_fill",
     "glass",
+    "shadow",
     "control.recessed",
     "control.glass",
     "control.glass_hover",
     "control.dim",
     "on_boreal",
-    "mark.orange",
     "brasa_text",
-    "backdrop.top",
-    "backdrop.bottom",
-    "backdrop.glow_1",
-    "backdrop.glow_2",
-    "backdrop.glow_3",
+    "tile.grey",
+    "tile.purple",
+    "tile.teal",
+    "tile.pink",
+    "tile.indigo",
+    "plate.1",
+    "plate.2",
+    "plate.3",
+    "plate.4",
+    "plate.5",
+    "plate.6",
+    "plate.ink",
 ];
-
-const GLOWS: [&str; 3] = ["backdrop.glow_1", "backdrop.glow_2", "backdrop.glow_3"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Palette {
     pub noite: Hsla,
     pub noite_2: Hsla,
     pub boreal: Hsla,
-    pub lilas: Hsla,
-    pub magenta: Hsla,
     pub ceu: Hsla,
     pub brasa: Hsla,
     pub ambar: Hsla,
+    /// Yellow text on a warning banner.
+    pub ambar_text: Hsla,
     pub erro: Hsla,
     pub tinta: Hsla,
     pub tinta_2: Hsla,
@@ -65,17 +69,24 @@ pub(crate) struct Palette {
     pub borda_forte: Hsla,
     pub card_fill: Hsla,
     pub glass: Hsla,
+    /// The ink of a panel's drop shadow.
+    pub shadow: Hsla,
     pub control_recessed: Hsla,
     pub control_glass: Hsla,
     pub control_glass_hover: Hsla,
     pub control_dim: Hsla,
     pub on_boreal: Hsla,
-    pub mark_orange: Hsla,
     pub brasa_text: Hsla,
-    pub backdrop_top: Hsla,
-    pub backdrop_bottom: Hsla,
-    /// The three backdrop blobs' base colors; `None` where the theme sets none.
-    pub glows: [Option<Hsla>; 3],
+    /// Settings icon tiles that have no state colour of their own (blue, orange, green and red
+    /// reuse `boreal`, `brasa`, `ok` and `erro`).
+    pub tile_grey: Hsla,
+    pub tile_purple: Hsla,
+    pub tile_teal: Hsla,
+    pub tile_pink: Hsla,
+    pub tile_indigo: Hsla,
+    /// The pastel plates pixel art and map tiles are drawn in, and the ink on them.
+    pub plate: [Hsla; 6],
+    pub plate_ink: Hsla,
 }
 
 impl Global for Palette {}
@@ -105,11 +116,10 @@ impl Palette {
             noite: get("noite", c.background),
             noite_2: get("noite_2", c.popover),
             boreal: get("boreal", c.primary),
-            lilas: get("lilas", c.primary),
-            magenta: get("magenta", c.danger),
             ceu: get("ceu", c.info),
             brasa: get("brasa", c.warning),
             ambar: get("ambar", c.warning),
+            ambar_text: get("ambar_text", c.warning),
             erro: get("erro", c.danger),
             tinta: get("tinta", c.foreground),
             tinta_2: get("tinta_2", c.foreground.opacity(0.8)),
@@ -122,23 +132,28 @@ impl Palette {
             borda_forte: get("borda_forte", c.border),
             card_fill: get("card_fill", c.background.opacity(0.84)),
             glass: get("glass", c.background),
+            shadow: get("shadow", black.alpha(0.3)),
             control_recessed: get("control.recessed", black.alpha(0.2)),
             control_glass: get("control.glass", c.foreground.opacity(0.045)),
             control_glass_hover: get("control.glass_hover", c.foreground.opacity(0.09)),
             control_dim: get("control.dim", c.muted_foreground),
             on_boreal: get("on_boreal", c.primary_foreground),
-            mark_orange: get("mark.orange", c.warning),
             brasa_text: get("brasa_text", c.warning.blend(white.alpha(0.35))),
-            backdrop_top: get("backdrop.top", c.background.blend(black.alpha(0.25))),
-            backdrop_bottom: get("backdrop.bottom", c.background),
-            glows: GLOWS.map(|key| {
-                let value = wai.get(key)?;
-                parse(value)
-                    .inspect_err(|reason| {
-                        notices.push(format!("Ignored wai color \"{key}\": {reason}."))
-                    })
-                    .ok()
-            }),
+            tile_grey: get("tile.grey", c.muted_foreground),
+            tile_purple: get("tile.purple", c.danger),
+            tile_teal: get("tile.teal", c.info),
+            tile_pink: get("tile.pink", c.danger),
+            tile_indigo: get("tile.indigo", c.primary),
+            plate: [
+                ("plate.1", c.info),
+                ("plate.2", c.primary),
+                ("plate.3", c.success),
+                ("plate.4", c.danger),
+                ("plate.5", c.info),
+                ("plate.6", c.warning),
+            ]
+            .map(|(key, derived)| get(key, derived)),
+            plate_ink: get("plate.ink", c.foreground),
         };
         (palette, notices)
     }
@@ -176,7 +191,6 @@ mod tests {
             "noite" => (0x1e1e1f, 0xfdfdfe),
             "noite_2" => (0x292a2c, 0xfdfeff),
             "boreal" => (0x0070ea, 0x0070ea),
-            "lilas" => (0x0070ea, 0x0070ea),
             "ceu" => (0x60b0ff, 0x0062d8),
             "brasa" => (0xff9d36, 0xe96500),
             "ambar" => (0xf0c543, 0xe0a61e),
@@ -204,11 +218,10 @@ mod tests {
             ("noite", p.noite),
             ("noite_2", p.noite_2),
             ("boreal", p.boreal),
-            ("lilas", p.lilas),
-            ("magenta", p.magenta),
             ("ceu", p.ceu),
             ("brasa", p.brasa),
             ("ambar", p.ambar),
+            ("ambar_text", p.ambar_text),
             ("erro", p.erro),
             ("tinta", p.tinta),
             ("tinta_2", p.tinta_2),
@@ -221,7 +234,6 @@ mod tests {
             ("borda_forte", p.borda_forte),
             ("card_fill", p.card_fill),
             ("on_boreal", p.on_boreal),
-            ("mark.orange", p.mark_orange),
             ("brasa_text", p.brasa_text),
         ]
     }
@@ -241,8 +253,8 @@ mod tests {
             assert!(notices.is_empty(), "{notices:?}");
             for (key, color) in fields(&palette) {
                 if let Some(want) = [
-                    "noite", "noite_2", "boreal", "lilas", "ceu", "brasa", "ambar", "erro", "ok",
-                    "tinta", "nevoa", "borda",
+                    "noite", "noite_2", "boreal", "ceu", "brasa", "ambar", "erro", "ok", "tinta",
+                    "nevoa", "borda",
                 ]
                 .contains(&key)
                 .then(|| pinned(key, mode == Dark))
@@ -250,22 +262,7 @@ mod tests {
                     assert_eq!(color, want, "{name} {key}");
                 }
             }
-            assert_eq!(palette.backdrop_top, palette.noite);
-            assert_eq!(palette.backdrop_bottom, palette.noite);
         }
-    }
-
-    #[test]
-    fn glows_only_where_theme_sets_them() {
-        use gpui_kit::component::ThemeMode::{Dark, Light};
-        let colors = ThemeColor::default();
-        for (name, mode) in [("wai Aurora", Dark), ("wai Aurora Light", Light)] {
-            let (palette, _) = Palette::from(&bundled(name, mode), &colors);
-            assert_eq!(palette.glows, [None, None, None]);
-        }
-        let one = json!({"backdrop.glow_2": "#112233"});
-        let (partial, _) = Palette::from(one.as_object().unwrap(), &colors);
-        assert_eq!(partial.glows, [None, Some(rgb(0x112233).into()), None]);
     }
 
     #[test]
@@ -277,11 +274,10 @@ mod tests {
             ("noite", colors.background),
             ("noite_2", colors.popover),
             ("boreal", colors.primary),
-            ("lilas", colors.primary),
-            ("magenta", colors.danger),
             ("ceu", colors.info),
             ("brasa", colors.warning),
             ("ambar", colors.warning),
+            ("ambar_text", colors.warning),
             ("erro", colors.danger),
             ("ok", colors.success),
             ("tinta", colors.foreground),
@@ -298,20 +294,13 @@ mod tests {
             ("control.glass_hover", colors.foreground.opacity(0.09)),
             ("control.dim", colors.muted_foreground),
             ("on_boreal", colors.primary_foreground),
-            ("mark.orange", colors.warning),
             ("brasa_text", colors.warning.blend(hsla(0., 0., 1., 0.35))),
         ];
         let got: Vec<_> = fields(&p).into_iter().chain(control_fields(&p)).collect();
-        assert_eq!(
-            p.backdrop_top,
-            colors.background.blend(hsla(0., 0., 0., 0.25))
-        );
-        assert_eq!(p.backdrop_bottom, colors.background);
         for (key, want) in expected {
             let (_, have) = got.iter().find(|(k, _)| *k == key).unwrap();
             assert_eq!(*have, want, "{key}");
         }
-        assert_eq!(p.glows, [None, None, None]);
     }
 
     #[test]

@@ -15,6 +15,8 @@ use wai_settings::claude::{ClaudeData, Entry, McpSource, McpStatus, short};
 use super::{Section, SettingsEvent, SettingsView};
 use crate::appearance::fonts;
 use crate::aurora;
+use crate::campo;
+use wai_ext::panel::Tone as Look;
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Group {
@@ -63,14 +65,14 @@ pub(crate) fn status_line(check: &McpCheck, name: &str, enabled: bool) -> (Tone,
         McpCheck::Failed(t) => (Tone::Warn, t.clone()),
         McpCheck::Done(map) => match map.get(name) {
             Some(McpStatus::Connected) => (Tone::Ok, "Connected".into()),
-            Some(McpStatus::NeedsAuth) => (Tone::Warn, "Needs sign-in · run /mcp in Claude".into()),
+            Some(McpStatus::NeedsAuth) => (Tone::Warn, "Needs sign-in. Run /mcp in Claude".into()),
             Some(McpStatus::Failed(r)) if r.is_empty() => (Tone::Err, "Failed to connect".into()),
             Some(McpStatus::Failed(r)) => {
-                (Tone::Err, format!("Failed to connect · {}", clamp(r, 160)))
+                (Tone::Err, format!("Failed to connect: {}", clamp(r, 160)))
             }
             Some(McpStatus::Pending) => (
                 Tone::Warn,
-                "Pending approval · start Claude in this project to approve".into(),
+                "Pending approval. Start Claude in this project to approve".into(),
             ),
             Some(McpStatus::Disabled) => muted("Off for this project"),
             Some(McpStatus::Other(t)) => (Tone::Muted, clamp(t, 160)),
@@ -375,8 +377,31 @@ impl SettingsView {
         Some(row)
     }
 
+    /// The groups of a Claude page, unfiltered.
+    fn claude_groups(&self, data: &ClaudeData, section: Section) -> Vec<Group> {
+        match section {
+            Section::Mcp => mcp_groups(data, &self.mcp_check),
+            Section::Skills => entry_groups(&data.skills, "skill", &self.data.home),
+            Section::Instructions => {
+                entry_groups(&data.instructions, "instruction", &self.data.home)
+            }
+            Section::Agents => entry_groups(&data.agents, "agent", &self.data.home),
+            Section::Hooks => entry_groups(&data.hooks, "hook", &self.data.home),
+            _ => plugin_groups(data, &self.data.home),
+        }
+    }
+
+    /// How many rows of the Claude page `section` answer `query` (lowercase, not empty).
+    pub(super) fn claude_hits(&self, section: Section, query: &str) -> usize {
+        let Some(data) = &self.claude else {
+            return 0;
+        };
+        let groups = filter(self.claude_groups(data, section), query);
+        groups.iter().map(|g| g.rows.len()).sum()
+    }
+
     pub(super) fn claude_page(&self, section: Section, query: &str, cx: &mut Context<Self>) -> Div {
-        let (muted, danger) = (cx.theme().muted_foreground, cx.theme().danger);
+        let muted = cx.theme().muted_foreground;
         let Some(data) = &self.claude else {
             return v_flex().child(div().text_color(muted).child("Reading ~/.claude…"));
         };
@@ -389,20 +414,9 @@ impl SettingsView {
                 .on_click(|_, _, cx| cx.open_url("https://code.claude.com/docs/en/plugins"))
                 .test_support()
         });
-        let problems = data
-            .problems
-            .iter()
-            .map(|p| div().px_3().py_2().text_color(danger).child(clamp(p, 160)));
-        let all = match section {
-            Section::Mcp => mcp_groups(data, &self.mcp_check),
-            Section::Skills => entry_groups(&data.skills, "skill", &self.data.home),
-            Section::Instructions => {
-                entry_groups(&data.instructions, "instruction", &self.data.home)
-            }
-            Section::Agents => entry_groups(&data.agents, "agent", &self.data.home),
-            Section::Hooks => entry_groups(&data.hooks, "hook", &self.data.home),
-            _ => plugin_groups(data, &self.data.home),
-        };
+        let problems =
+            (data.problems.iter()).map(|p| campo::status(Look::Danger, false, clamp(p, 160), cx));
+        let all = self.claude_groups(data, section);
         let total: usize = all.iter().map(|g| g.rows.len()).sum();
         let searching = !query.is_empty();
         let order: Vec<String> = all.iter().map(|g| g.title.clone()).collect();
@@ -449,12 +463,18 @@ impl SettingsView {
                     )
                     .child(
                         div()
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(fonts::ui(cx, 13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(cx.theme().foreground)
                             .child(clamp(&group.title, 80)),
                     )
                     .child(
-                        aurora::pill(cx)
-                            .h(px(20.))
+                        div()
+                            .px(px(6.))
+                            .rounded_full()
+                            .bg(aurora::vidro(cx))
+                            .text_size(fonts::ui(cx, 11.))
+                            .text_color(muted)
                             .child(group.rows.len().to_string()),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -480,22 +500,19 @@ impl SettingsView {
                 .collect();
             super::card(rows, cx)
         });
-        v_flex().gap_2().child(header).children(rows)
+        v_flex().gap_2().child(header.pl_3()).children(rows)
     }
 
     fn claude_row(&self, row: &Row, muted: Hsla, cx: &mut Context<Self>) -> Div {
         let status = row.status.as_ref().map(|(tone, text)| {
-            let color = match tone {
-                Tone::Muted => muted,
-                Tone::Ok => cx.theme().success,
-                Tone::Warn => cx.theme().warning,
-                Tone::Err => cx.theme().danger,
+            let look = match tone {
+                Tone::Muted => Look::Neutral,
+                Tone::Ok => Look::Success,
+                Tone::Warn => Look::Warning,
+                Tone::Err => Look::Danger,
             };
-            h_flex()
-                .gap_1()
-                .items_center()
-                .child(div().size(px(7.)).rounded_full().bg(color))
-                .child(div().text_color(color).child(text.clone()))
+            let busy = *tone == Tone::Muted && text == "Checking…";
+            campo::status(look, busy, text.clone(), cx)
         });
         let control = match &row.control {
             Control::Plugin { ix, on, locked } => {
@@ -546,10 +563,10 @@ impl SettingsView {
                         format!("open-{kind}").into(),
                         *ix as u64,
                     ))
-                    .ghost()
                     .small()
                     .icon(IconName::ExternalLink)
                     .label("Open")
+                    .rounded_full()
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(SettingsEvent::Open {
                             path: path.clone(),
@@ -560,6 +577,8 @@ impl SettingsView {
             }
             Control::Soon => h_flex().child(aurora::soon(cx)),
         };
+        let query = self.query.as_str();
+        let size = fonts::ui(cx, 12.);
         super::setting(
             v_flex()
                 .gap(px(2.))
@@ -567,23 +586,35 @@ impl SettingsView {
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(
+                        .child(div().text_size(fonts::ui(cx, 13.)).child(campo::marked(
+                            &clamp(&row.name, 80),
+                            query,
+                            cx,
+                        )))
+                        .children(row.badge.clone().map(|b| {
                             div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(clamp(&row.name, 80)),
-                        )
-                        .children(row.badge.clone().map(|b| aurora::badge(clamp(&b, 80), cx))),
+                                .px(px(6.))
+                                .rounded_full()
+                                .bg(aurora::vidro(cx))
+                                .text_size(fonts::ui(cx, 11.))
+                                .text_color(muted)
+                                .child(campo::marked(&clamp(&b, 80), query, cx))
+                        })),
                 )
                 .children(row.path.clone().map(|p| {
                     div()
                         .font_family(fonts::editor_family(cx))
-                        .text_xs()
+                        .text_size(fonts::editor(cx, 11.))
                         .text_color(muted)
-                        .child(p)
+                        .child(campo::marked(&p, query, cx))
                 }))
-                .children(
-                    (row.summary.as_deref()).map(|s| div().text_color(muted).child(clamp(s, 160))),
-                )
+                .children((row.summary.as_deref()).map(|s| {
+                    div().text_size(size).text_color(muted).child(campo::marked(
+                        &clamp(s, 160),
+                        query,
+                        cx,
+                    ))
+                }))
                 .children(status),
             control,
         )
@@ -784,23 +815,23 @@ mod tests {
         );
         assert_eq!(
             line(&done(McpStatus::NeedsAuth), "a", true),
-            t(Tone::Warn, "Needs sign-in · run /mcp in Claude")
+            t(Tone::Warn, "Needs sign-in. Run /mcp in Claude")
         );
         assert_eq!(
             line(&done(McpStatus::Failed("HTTP 400".into())), "a", true),
-            t(Tone::Err, "Failed to connect · HTTP 400")
+            t(Tone::Err, "Failed to connect: HTTP 400")
         );
         assert_eq!(
             line(&done(McpStatus::Failed(String::new())), "a", true),
             t(Tone::Err, "Failed to connect")
         );
         let long = line(&done(McpStatus::Failed("x".repeat(200))), "a", true).1;
-        assert_eq!(long, format!("Failed to connect · {}…", "x".repeat(160)));
+        assert_eq!(long, format!("Failed to connect: {}…", "x".repeat(160)));
         assert_eq!(
             line(&done(McpStatus::Pending), "a", true),
             t(
                 Tone::Warn,
-                "Pending approval · start Claude in this project to approve"
+                "Pending approval. Start Claude in this project to approve"
             )
         );
         assert_eq!(

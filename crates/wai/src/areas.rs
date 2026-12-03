@@ -1,10 +1,10 @@
 //! Work areas: named sets of open sessions with their screen arrangement.
 
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 use wai_settings::WorkArea;
 
+use crate::campo;
 use crate::chat::ChatSession;
 use crate::workspace::{MAX_PANES, Pane, Workspace};
 
@@ -48,7 +48,9 @@ impl Workspace {
             return true;
         }
         if self.work_areas[ix].panes.len() >= MAX_PANES {
-            window.push_notification(Notification::warning(AREA_FULL), cx);
+            let notice =
+                campo::toast::warn(AREA_FULL, cx).message("Move a session out to add another.");
+            window.push_notification(notice, cx);
             return false;
         }
         if self.shown_area == Some(ix) {

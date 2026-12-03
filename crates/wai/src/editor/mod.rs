@@ -634,7 +634,7 @@ mod tests {
                 cx.debug_bounds("reload").is_none()
             }
         });
-        click("close-deleted", cx);
+        click("banner-close", cx);
         assert!(paths(&pane, cx).is_empty());
     }
 

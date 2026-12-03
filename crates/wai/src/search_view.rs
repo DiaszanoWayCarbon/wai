@@ -14,9 +14,9 @@ use gpui_kit::*;
 use wai_project::{MAX_MATCHES, Match, SearchHandle, SearchQuery, search_in};
 
 use crate::appearance::fonts;
-use crate::files::file_mark;
-use crate::sidebar;
+use crate::files::file_icon;
 use crate::workspace::folder_name;
+use crate::{aurora, campo, sidebar};
 
 /// Typing waits this long for the next key before it searches.
 const DEBOUNCE: Duration = Duration::from_millis(150);
@@ -95,6 +95,14 @@ impl SearchView {
             pending: None,
             _input: subscription,
         }
+    }
+
+    /// Scripted runs: the query as typed.
+    #[cfg(feature = "screenshot")]
+    pub fn type_query(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        self.schedule(cx);
     }
 
     pub fn query_focus(&self, cx: &App) -> FocusHandle {
@@ -239,7 +247,6 @@ impl SearchView {
                     .parent()
                     .and_then(|p| p.to_str())
                     .filter(|p| !p.is_empty());
-                let (text, mark) = file_mark(&name);
                 let chevron = match folded {
                     true => IconName::ChevronRight,
                     false => IconName::ChevronDown,
@@ -249,13 +256,9 @@ impl SearchView {
                     .pl(px(8.))
                     .child(Icon::new(chevron).with_size(px(12.)).text_color(muted))
                     .child(
-                        div()
-                            .w(px(12.))
-                            .flex_none()
-                            .text_center()
-                            .text_size(fonts::ui(cx, 10.))
-                            .text_color(mark.color(cx))
-                            .child(text),
+                        Icon::new(file_icon(&name))
+                            .with_size(px(14.))
+                            .text_color(muted),
                     )
                     .child(
                         h_flex()
@@ -290,8 +293,8 @@ impl SearchView {
                             .flex_none()
                             .px_1p5()
                             .rounded_full()
-                            .bg(muted.opacity(0.15))
-                            .text_size(fonts::ui(cx, 10.))
+                            .bg(aurora::vidro(cx))
+                            .text_size(fonts::ui(cx, 11.))
                             .text_color(muted)
                             .child(count.to_string())
                             .test_support(),
@@ -307,7 +310,7 @@ impl SearchView {
                     .as_ref()
                     .map_or_else(Vec::new, |re| highlights(&m.text, re));
                 let hl = HighlightStyle {
-                    background_color: Some(theme.warning.opacity(0.25)),
+                    background_color: Some(aurora::boreal(cx).opacity(0.22)),
                     ..Default::default()
                 };
                 let text = StyledText::new(m.text.clone())
@@ -322,7 +325,7 @@ impl SearchView {
                     .child(
                         div()
                             .flex_none()
-                            .text_xs()
+                            .min_w(px(28.))
                             .text_color(muted)
                             .child(m.line.to_string()),
                     )
@@ -405,7 +408,6 @@ fn thousands(n: usize) -> String {
 impl Render for SearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.status(cx);
-        let theme = cx.theme();
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
         let title = sidebar::panel_title("Search", cx).child(
             Button::new("search-collapse")
@@ -416,35 +418,33 @@ impl Render for SearchView {
                 .accessibility_label("Collapse all")
                 .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
         );
-        let field = h_flex()
+        let toggle = |button: Button, on: bool| {
+            campo::icon(button)
+                .xsmall()
+                .rounded_full()
+                .w_auto()
+                .h(px(20.))
+                .px_2()
+                .selected(on)
+        };
+        // A capsule: the field, then the two toggles inside it.
+        let field = campo::field(h_flex(), focused, cx)
+            .rounded_full()
             .mx_2()
-            .mb_1()
+            .mb_2()
+            .pl_2()
             .pr_1()
             .gap_1()
             .items_center()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(match focused {
-                true => theme.primary,
-                false => theme.border,
-            })
             .child(Input::new(&self.input).appearance(false).flex_1())
             .child(
-                Button::new("search-case")
-                    .ghost()
-                    .xsmall()
-                    .label("Aa")
+                toggle(Button::new("search-case").label("Aa"), self.case_sensitive)
                     .tooltip("Match case")
-                    .selected(self.case_sensitive)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle(false, cx))),
             )
             .child(
-                Button::new("search-regex")
-                    .ghost()
-                    .xsmall()
-                    .label(".*")
+                toggle(Button::new("search-regex").label(".*"), self.regex)
                     .tooltip("Regular expression")
-                    .selected(self.regex)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle(true, cx))),
             );
         v_flex()

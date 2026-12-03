@@ -9,7 +9,8 @@ use chrono::{DateTime, Utc};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
@@ -43,10 +44,10 @@ const FILTER_KEY: &str = if cfg!(target_os = "macos") {
 
 /// The groups' swatches, in the order new groups take them.
 pub(crate) const GROUP_COLORS: [fn(&App) -> Hsla; 6] = [
-    aurora::lilas,
+    aurora::tile_indigo,
     aurora::boreal,
     aurora::ceu,
-    aurora::magenta,
+    aurora::tile_pink,
     aurora::ambar,
     aurora::ok,
 ];
@@ -112,16 +113,6 @@ pub(crate) fn initials(title: &str) -> String {
         _ => return "?".into(),
     };
     letters.to_uppercase()
-}
-
-/// The status dot's colour, shared by the open list and the agent cards.
-pub(crate) fn status_color(state: &TurnState, theme: &gpui_kit::component::Theme) -> Hsla {
-    match state {
-        TurnState::Working => theme.cyan,
-        TurnState::NeedsYou => theme.warning,
-        TurnState::Idle => theme.muted_foreground,
-        TurnState::Error(_) => theme.danger,
-    }
 }
 
 /// What a session row says on its second line.
@@ -345,10 +336,24 @@ impl Workspace {
             .filter(|s| matches!(s.read(cx).status(), TurnState::NeedsYou))
             .count();
         let ring = theme.ring;
-        let lilas = aurora::lilas(cx);
+        let boreal = aurora::boreal(cx);
         let (idle, selected, accent) = (aurora::tinta_2(cx), aurora::tinta(cx), aurora::ceu(cx));
         let (fill, hover) = (theme.list_active, theme.list_hover);
         let item = |id: ElementId, label: SharedString, on: bool, mark: AnyElement| {
+            // The selection's fill fades in under the glyph; with "Reduce motion" it just is.
+            let selection = on.then(|| {
+                let fill = div().absolute().inset_0().rounded(px(7.)).bg(fill);
+                match crate::motion::reduced() {
+                    true => fill.into_any_element(),
+                    false => fill
+                        .with_animation(
+                            (id.clone(), "selected"),
+                            Animation::new(crate::motion::FADE).with_easing(ease_out_quint()),
+                            |el, t| el.opacity(0.05 + 0.95 * t),
+                        )
+                        .into_any_element(),
+                }
+            });
             div()
                 .id(id)
                 .relative()
@@ -374,14 +379,17 @@ impl Workspace {
                     move |window, cx| Tooltip::new(label.clone()).build(window, cx)
                 })
                 .map(|el| match on {
-                    true => el
-                        .bg(fill)
-                        .text_color(selected)
-                        .font_weight(FontWeight::SEMIBOLD),
+                    true => el.text_color(selected).font_weight(FontWeight::SEMIBOLD),
                     false => el.text_color(idle).hover(move |el| el.bg(hover)),
                 })
+                .children(selection)
                 .child(div().text_color(if on { accent } else { idle }).child(mark))
-                .child(div().max_w_full().px(px(2.)).truncate().child(label))
+                .child(
+                    div()
+                        .whitespace_nowrap()
+                        .text_size(fonts::ui(cx, 11.))
+                        .child(label),
+                )
         };
         let icon = |name: Lucide| Icon::new(name).size(px(20.));
         let tab_item = |tab: SidebarTab, id: ElementId, label: SharedString, body: AnyElement| {
@@ -437,7 +445,7 @@ impl Workspace {
                             .justify_center()
                             .bg(aurora::brasa(cx))
                             .text_color(aurora::on_boreal(cx))
-                            .text_size(fonts::ui(cx, 10.))
+                            .text_size(fonts::ui(cx, 11.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(count)
                             .test_support(),
@@ -474,7 +482,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(fonts::ui(cx, 9.))
+                    .text_size(fonts::ui(cx, 11.))
                     .child(initials(&title))
                     .into_any_element(),
             };
@@ -505,7 +513,6 @@ impl Workspace {
                 group: Some(p.ext_name.clone()),
             }))
             .collect();
-        let (ring, dark) = (theme.ring, theme.is_dark());
         let order = self.rail_keys(cx);
         let icons: Vec<AnyElement> = (order.clone().into_iter())
             .filter(|key| key == "wai.sessions" || self.shown(key))
@@ -537,10 +544,7 @@ impl Workspace {
                         })
                         .drag_over(move |style, drag: &RailDrag, _, _| {
                             let at = |k: &str| order.iter().position(|o| o == k);
-                            let line = match dark {
-                                true => lilas.alpha(0.45),
-                                false => ring,
-                            };
+                            let line = boreal.alpha(0.45);
                             match (at(&drag.key), at(&over)) {
                                 (Some(from), Some(to)) if from < to => {
                                     style.border_color(line).border_t_0().pt(px(2.))
@@ -578,6 +582,29 @@ impl Workspace {
             )
             .test_support()
         };
+        // More: the same pin/hide menu as the rail's context menu, from a click.
+        let more = {
+            let (entries, hidden, workspace) = (entries.clone(), hidden.clone(), workspace.clone());
+            Button::new("rail-more")
+                .ghost()
+                .w_full()
+                .h(px(50.))
+                .rounded(px(8.))
+                .accessibility_label("More")
+                .tooltip("More")
+                .child(
+                    v_flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .text_color(aurora::tinta_2(cx))
+                        .text_size(fonts::ui(cx, 11.))
+                        .child(icon(Lucide::Ellipsis))
+                        .child("More"),
+                )
+                .dropdown_menu(move |menu, _, _| {
+                    hide_menu(menu, &entries, &hidden, workspace.clone())
+                })
+        };
         v_flex()
             .id("rail")
             .debug_selector(|| "rail".into())
@@ -589,6 +616,7 @@ impl Workspace {
             .gap(px(2.))
             .child(rail_top(window))
             .children(icons)
+            .child(more)
             .child(div().flex_1())
             .child(foot(
                 "sidebar-extensions",
@@ -640,11 +668,33 @@ impl Workspace {
             .filter(|(_, draft)| shows(&filter, &draft_title(draft, cx)))
             .map(|(ix, draft)| self.draft_row(ix, draft, cx).into_any_element())
             .collect();
-        let ungrouped: Vec<_> = members(None)
-            .filter(|(_, session)| shown(session))
-            .map(|(ix, session)| self.open_row(ix, session, false, cx).into_any_element())
-            .collect();
-        let mut matched = !drafts.is_empty() || !ungrouped.is_empty();
+        // Sessions outside any group, by state: Needs you, Working, Done (each keeps its own
+        // order), then Drafts.
+        let mut by_state: [Vec<AnyElement>; 3] = Default::default();
+        for (ix, session) in members(None).filter(|(_, session)| shown(session)) {
+            let slot = match session.read(cx).status() {
+                TurnState::NeedsYou => 0,
+                TurnState::Working => 1,
+                _ => 2,
+            };
+            by_state[slot].push(self.open_row(ix, session, false, cx).into_any_element());
+        }
+        let mut matched = !drafts.is_empty() || by_state.iter().any(|rows| !rows.is_empty());
+        let mut ungrouped = Vec::new();
+        for (rows, (label, hot)) in
+            by_state
+                .into_iter()
+                .zip([("Needs you", true), ("Working", false), ("Done", false)])
+        {
+            if !rows.is_empty() {
+                ungrouped.push(sub_header(label, rows.len(), hot, cx).into_any_element());
+                ungrouped.extend(rows);
+            }
+        }
+        if !drafts.is_empty() {
+            ungrouped.push(sub_header("Drafts", drafts.len(), false, cx).into_any_element());
+            ungrouped.extend(drafts);
+        }
         let mut areas = Vec::new();
         for (ax, area) in self.work_areas.iter().enumerate() {
             let ids = self.area_now(ax, cx).panes;
@@ -696,11 +746,6 @@ impl Workspace {
         let count = self.drafts.len() + members(None).count();
         let title = panel_title("Sessions", cx)
             .child(
-                title_button("sessions-new", IconName::Plus, "New session").on_click(
-                    cx.listener(|this, _, window, cx| this.new_session(&NewSession, window, cx)),
-                ),
-            )
-            .child(
                 title_button("new-group", Lucide::FolderPlus, "New group")
                     .on_click(cx.listener(|this, _, window, cx| this.new_group(None, window, cx))),
             )
@@ -732,6 +777,7 @@ impl Workspace {
         v_flex()
             .size_full()
             .child(title)
+            .child(self.segmented(false, cx))
             .child(self.filter_field(cx))
             .children(no_match.then(|| no_match_hint(cx)))
             .child(
@@ -748,10 +794,10 @@ impl Workspace {
                             .pr(px(6.))
                             .pt(px(6.))
                             .pb(px(3.))
-                            .text_size(fonts::ui(cx, 10.5))
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(fonts::ui(cx, 11.))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.muted_foreground)
-                            .child(div().flex_1().child("WORK AREAS"))
+                            .child(div().flex_1().child("Work areas"))
                             .child(
                                 title_button("new-work-area", IconName::Plus, "New work area")
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -772,7 +818,7 @@ impl Workspace {
                                 this.group_session(dragged, None, cx)
                             }))
                             .child(open_header)
-                            .when(!open_folded, |el| el.children(drafts).children(ungrouped))
+                            .when(!open_folded, |el| el.children(ungrouped))
                             .test_support(),
                     )
                     .when(!open_folded, |el| el.children(groups)),
@@ -789,6 +835,71 @@ impl Workspace {
                     }))
                     .test_support(),
             )
+            .child(
+                div().flex_none().px(px(8.)).pt(px(4.)).child(
+                    Button::new("sessions-new")
+                        .ghost()
+                        .small()
+                        .w_full()
+                        .icon(IconName::Plus)
+                        .label("New session")
+                        .tooltip("New session")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.new_session(&NewSession, window, cx)
+                        })),
+                ),
+            )
+    }
+
+    /// The Open | History switch under a panel's title: a capsule track, the shown side raised.
+    fn segmented(&self, history: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (track, raised, line) = (
+            aurora::vidro(cx),
+            aurora::vidro_forte(cx),
+            aurora::borda_forte(cx),
+        );
+        let (on, off, ring) = (aurora::tinta(cx), aurora::nevoa(cx), cx.theme().ring);
+        let side = |id: &'static str, label: &'static str, tab: SidebarTab, shown: bool| {
+            div()
+                .id(id)
+                .flex_1()
+                .h(px(24.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_1()
+                .border_color(gpui_kit::transparent_black())
+                .cursor_pointer()
+                .text_size(fonts::ui(cx, 12.))
+                .role(Role::Tab)
+                .aria_label(label)
+                .aria_selected(shown)
+                .focus_visible(move |el| el.border_color(ring))
+                // Focusable, and Enter or Space clicks it.
+                .tab_index(0)
+                .map(|el| match shown {
+                    true => el
+                        .bg(raised)
+                        .border_color(line)
+                        .text_color(on)
+                        .font_weight(FontWeight::SEMIBOLD),
+                    false => el.text_color(off),
+                })
+                .child(label)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.show_tab(tab, cx)))
+                .test_support()
+        };
+        h_flex()
+            .flex_none()
+            .mx(px(8.))
+            .mb(px(6.))
+            .p(px(2.))
+            .gap(px(2.))
+            .rounded_full()
+            .bg(track)
+            .child(side("seg-open", "Open", SidebarTab::Sessions, !history))
+            .child(side("seg-history", "History", SidebarTab::History, history))
     }
 
     /// The filter field the Sessions and History panels share.
@@ -799,7 +910,7 @@ impl Workspace {
             .rounded(px(5.))
             .border_1()
             .border_color(cx.theme().border)
-            .text_size(fonts::ui(cx, 10.))
+            .text_size(fonts::ui(cx, 11.))
             .text_color(faint)
             .child(FILTER_KEY);
         div()
@@ -844,6 +955,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_settings(window, cx);
         self.show_tab(SidebarTab::Sessions, cx);
         self.sessions_filter
             .update(cx, |input, cx| input.focus(window, cx));
@@ -1067,7 +1179,7 @@ impl Workspace {
             .pl(px(4.))
             .pr(px(6.))
             .gap(px(2.))
-            .text_size(fonts::ui(cx, 11.5))
+            .text_size(fonts::ui(cx, 12.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(fg2(cx))
             .child(
@@ -1115,7 +1227,7 @@ impl Workspace {
                             .child(
                                 div()
                                     .flex_none()
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .font_weight(FontWeight::NORMAL)
                                     .text_color(faint)
                                     .child(count.to_string()),
                             )
@@ -1125,7 +1237,7 @@ impl Workspace {
                                 div()
                                     .id(("group-needs", ix))
                                     .flex_none()
-                                    .text_size(fonts::ui(cx, 10.5))
+                                    .text_size(fonts::ui(cx, 11.))
                                     .text_color(warn)
                                     .aria_label(text.clone())
                                     .child(text)
@@ -1187,7 +1299,7 @@ impl Workspace {
             .pl(px(4.))
             .pr(px(6.))
             .gap(px(2.))
-            .text_size(fonts::ui(cx, 11.5))
+            .text_size(fonts::ui(cx, 12.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(fg2(cx))
             .child(
@@ -1238,7 +1350,7 @@ impl Workspace {
                             .child(
                                 div()
                                     .flex_none()
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .font_weight(FontWeight::NORMAL)
                                     .text_color(faint)
                                     .child(count.to_string()),
                             )
@@ -1248,7 +1360,7 @@ impl Workspace {
                                 div()
                                     .id(("work-area-needs", ix))
                                     .flex_none()
-                                    .text_size(fonts::ui(cx, 10.5))
+                                    .text_size(fonts::ui(cx, 11.))
                                     .text_color(warn)
                                     .aria_label(text.clone())
                                     .child(text)
@@ -1297,6 +1409,7 @@ impl Workspace {
         v_flex()
             .size_full()
             .child(title)
+            .child(self.segmented(true, cx))
             .child(self.filter_field(cx))
             .children((self.filtering(cx) && rows == 0).then(|| no_match_hint(cx)))
             .map(|el| match self.default_agent() {
@@ -1341,7 +1454,8 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let s = session.read(cx);
-        let dot = status_color(s.status(), theme);
+        let glyph = status_glyph(s.status(), s.model.done, cx).mt(px(2.));
+        let agent = s.agent.clone();
         let title = session_title(s).to_string();
         // ponytail: repainted by the sessions' own ticks, so an idle row's time moves only when
         // something else repaints; a 1 s timer while any row shows a time if that matters.
@@ -1382,12 +1496,21 @@ impl Workspace {
                     div()
                         .id(("open-age", ix))
                         .flex_none()
-                        .text_size(fonts::ui(cx, 10.5))
+                        .text_size(fonts::ui(cx, 11.))
                         .text_color(faint)
                         .aria_label(age.clone())
                         .child(age)
                         .test_support()
-                })),
+                }))
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(px(56.))
+                        .truncate()
+                        .text_size(fonts::ui(cx, 11.))
+                        .text_color(faint)
+                        .child(agent),
+                ),
         });
         two_line_row(active, grouped, cx)
             .id(("open-row", ix))
@@ -1410,7 +1533,7 @@ impl Workspace {
                     .min_w_0()
                     .items_start()
                     .gap(px(9.))
-                    .child(status_dot(dot).mt(px(5.)))
+                    .child(glyph)
                     .child(v_flex().flex_1().min_w_0().child(line_one).child(detail))
                     .aria_label(title)
                     .on_action(cx.listener(|this, _: &Escape, window, cx| {
@@ -1469,7 +1592,10 @@ impl Workspace {
         let (open, end) = (draft.clone(), draft.clone());
         let starting = draft.read(cx).starting.as_ref().map(|chat| chat.read(cx));
         let title = draft_title(draft, cx);
-        let dot = starting.map(|s| status_color(s.status(), theme));
+        let glyph = match starting {
+            Some(s) => status_glyph(s.status(), s.model.done, cx),
+            None => status_glyph(&TurnState::Idle, false, cx),
+        };
         let line = match starting {
             Some(s) => line_two(
                 ("draft-detail", ix),
@@ -1496,19 +1622,7 @@ impl Workspace {
                     .min_w_0()
                     .items_start()
                     .gap(px(9.))
-                    .child(
-                        match dot {
-                            Some(dot) => status_dot(dot),
-                            None => div()
-                                .flex_none()
-                                .size(px(8.))
-                                .rounded_full()
-                                .border_1()
-                                .border_dashed()
-                                .border_color(faint(cx)),
-                        }
-                        .mt(px(5.)),
-                    )
+                    .child(glyph.mt(px(2.)))
                     .child(
                         v_flex()
                             .flex_1()
@@ -1618,10 +1732,7 @@ impl Workspace {
         let (muted, faint) = (cx.theme().muted_foreground, faint(cx));
         let elsewhere = self.elsewhere.contains(&summary.id)
             && self.session("claude", &summary.id, cx).is_none();
-        let amber = match cx.theme().is_dark() {
-            true => aurora::ambar(cx),
-            false => cx.theme().warning,
-        };
+        let amber = aurora::ambar(cx);
         aurora::tab(false, cx)
             .id(("history-row", ix))
             .group(ROW_GROUP)
@@ -1665,7 +1776,7 @@ impl Workspace {
                     .children(date.map(|date| {
                         div()
                             .flex_none()
-                            .text_size(fonts::ui(cx, 10.5))
+                            .text_size(fonts::ui(cx, 11.))
                             .text_color(faint)
                             .child(date)
                     }))
@@ -1757,18 +1868,12 @@ fn no_match_hint(cx: &App) -> impl IntoElement + use<> {
 
 /// Faint text: counts, times, the filter's key (the mockup's `--dim`).
 fn faint(cx: &App) -> Hsla {
-    match cx.theme().is_dark() {
-        true => aurora::nevoa_2(cx),
-        false => cx.theme().muted_foreground,
-    }
+    aurora::nevoa_2(cx)
 }
 
 /// Secondary text: group names (the mockup's `--fg2`).
 fn fg2(cx: &App) -> Hsla {
-    match cx.theme().is_dark() {
-        true => aurora::tinta_2(cx),
-        false => cx.theme().foreground,
-    }
+    aurora::tinta_2(cx)
 }
 
 /// A title row's icon button.
@@ -1809,8 +1914,8 @@ fn section_header(
         .border_1()
         .border_color(gpui_kit::transparent_black())
         .cursor_pointer()
-        .text_size(fonts::ui(cx, 10.5))
-        .font_weight(FontWeight::BOLD)
+        .text_size(fonts::ui(cx, 11.))
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.muted_foreground)
         .role(Role::Button)
         .aria_label(format!("{name} {note}"))
@@ -1819,27 +1924,67 @@ fn section_header(
         // Focusable, and Enter or Space clicks it.
         .tab_index(0)
         .child(Icon::new(chevron).size(px(10.)).text_color(faint))
-        .child(name.to_uppercase())
+        .child(name.to_string())
         .child(
             div()
                 .min_w_0()
                 .truncate()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(faint)
-                .child(note.to_uppercase()),
+                .child(note),
         )
 }
 
-/// A session's status dot, glowing in its colour.
-fn status_dot(color: Hsla) -> Div {
+/// A session's state as a glyph, never a bare dot: a spinner while it works, an alert while it
+/// needs the user, a check when done, a cross when it failed, a dashed circle when it has not run.
+pub(crate) fn status_glyph(state: &TurnState, done: bool, cx: &App) -> Div {
+    let faint = faint(cx);
+    let glyph = |name: Lucide, color: Hsla| {
+        Icon::new(name)
+            .size(px(14.))
+            .text_color(color)
+            .into_any_element()
+    };
+    let mark = match state {
+        TurnState::Working => Spinner::new()
+            .xsmall()
+            .color(aurora::ceu(cx))
+            .into_any_element(),
+        TurnState::NeedsYou => glyph(Lucide::CircleAlert, aurora::brasa(cx)),
+        TurnState::Error(_) => glyph(Lucide::CircleX, aurora::erro(cx)),
+        TurnState::Idle if done => glyph(Lucide::CircleCheck, aurora::ok(cx)),
+        TurnState::Idle => glyph(Lucide::CircleDashed, faint),
+    };
     div()
         .flex_none()
-        .size(px(8.))
-        .rounded_full()
-        .bg(color)
-        .shadow(vec![
-            BoxShadow::new(px(0.), px(0.), color.alpha(0.7)).blur_radius(px(4.)),
-        ])
+        .size(px(14.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(mark)
+}
+
+/// A label over a run of rows: "Needs you", "Working", "Done", "Drafts", with its count.
+fn sub_header(label: &'static str, count: usize, hot: bool, cx: &App) -> Div {
+    let color = match hot {
+        true => aurora::brasa_text(cx),
+        false => faint(cx),
+    };
+    h_flex()
+        .gap(px(6.))
+        .pl(px(12.))
+        .pr(px(8.))
+        .pt(px(8.))
+        .pb(px(2.))
+        .text_size(fonts::ui(cx, 11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color)
+        .child(label)
+        .child(
+            div()
+                .font_weight(FontWeight::NORMAL)
+                .child(count.to_string()),
+        )
 }
 
 /// The group the rows' hover chips follow.
@@ -1863,11 +2008,7 @@ fn two_line_row(active: bool, grouped: bool, cx: &App) -> Div {
 /// is hovered. Transparent otherwise, they stay in place for the screen reader. The chip lies
 /// over the row's own click: its buttons stop theirs.
 fn hover_chip(cx: &App) -> Div {
-    let theme = cx.theme();
-    let (fill, border) = match theme.is_dark() {
-        true => (aurora::card_fill(cx), aurora::borda(cx)),
-        false => (theme.background, theme.border),
-    };
+    let (fill, border) = (aurora::card_fill(cx), aurora::borda(cx));
     h_flex()
         .absolute()
         .top(px(2.))
@@ -1895,21 +2036,32 @@ fn chip_button(id: impl Into<ElementId>, icon: IconName, tip: &'static str) -> B
 /// then its live subagents. Its accessible name is the whole line.
 fn line_two(id: impl Into<ElementId>, detail: Detail, live: usize, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
+    let exited = matches!(detail, Detail::Exited);
     let (lead, rest) = match detail {
         Detail::Doing(text) => (None, text),
         Detail::Permission(title) => (Some(("Permission:", theme.warning)), format!(" {title}")),
         Detail::Question(text) => (Some(("Question:", theme.warning)), format!(" {text}")),
         Detail::Done => (Some(("✓ Done", theme.success)), String::new()),
         Detail::Idle => (None, "Idle".into()),
-        Detail::Exited => (Some(("Agent exited", theme.danger)), " · Restart".into()),
+        Detail::Exited => (Some(("Agent exited", theme.danger)), String::new()),
         Detail::Draft => (None, "Draft".into()),
     };
-    let mut text = format!("{}{}", lead.map_or("", |(l, _)| l), rest.replace('\n', " "));
+    let text = format!("{}{}", lead.map_or("", |(l, _)| l), rest.replace('\n', " "));
+    // Extra facts are their own elements, not joined by a middle dot.
+    let mut extras = Vec::new();
+    if exited {
+        extras.push("Restart".to_string());
+    }
     match live {
         0 => {}
-        1 => text.push_str(" · 1 subagent"),
-        n => text.push_str(&format!(" · {n} subagents")),
+        1 => extras.push("1 subagent".into()),
+        n => extras.push(format!("{n} subagents")),
     }
+    let name = [text.clone()]
+        .into_iter()
+        .chain(extras.clone())
+        .collect::<Vec<_>>()
+        .join(", ");
     let highlight = lead.map(|(l, color)| {
         let style = HighlightStyle {
             color: Some(color),
@@ -1917,13 +2069,19 @@ fn line_two(id: impl Into<ElementId>, detail: Detail, live: usize, cx: &App) -> 
         };
         (0..l.len(), style)
     });
-    div()
+    h_flex()
         .id(id)
-        .truncate()
+        .gap(px(6.))
         .text_size(fonts::ui(cx, 11.))
         .text_color(theme.muted_foreground)
-        .aria_label(text.clone())
-        .child(StyledText::new(text).with_highlights(highlight))
+        .aria_label(name)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(StyledText::new(text).with_highlights(highlight)),
+        )
+        .children(extras.into_iter().map(|e| div().flex_none().child(e)))
         .test_support()
 }
 
@@ -2005,11 +2163,9 @@ pub(crate) mod tests {
     use wai_agent::{SessionEvent, SessionSummary};
     use wai_settings::{AppState, SessionGroup, Settings, WorkArea};
 
-    use gpui_kit::component::ActiveTheme as _;
-
     use std::time::Duration;
 
-    use super::{Detail, TurnState, detail, initials, relative_date, short_age, status_color};
+    use super::{Detail, TurnState, detail, initials, relative_date, short_age};
     use crate::agents::RegistryEvent;
     use crate::chat::{ChatModel, ChatSession};
     use crate::workspace::Workspace;
@@ -2017,7 +2173,6 @@ pub(crate) mod tests {
         click, drag_to_pane, fake_settings, history_settings, launch, load_history, menu_item,
         open, open_at, question, reveal, start_now, wait_until,
     };
-    use crate::{app, aurora};
     use wai_agent::{ChoiceKind, PermissionChoice, PermissionRequest};
 
     #[test]
@@ -2078,15 +2233,6 @@ pub(crate) mod tests {
         assert_eq!(detail(&m), Detail::Doing("Waiting for you…".into()));
         m.state = TurnState::Error("exit 1".into());
         assert_eq!(detail(&m), Detail::Exited);
-    }
-
-    #[gpui_kit::test]
-    fn working_dot_is_boreal(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            app::init(&Settings::default(), cx);
-            let color = status_color(&TurnState::Working, cx.theme());
-            assert_eq!(aurora::hex(color), aurora::hex(aurora::boreal(cx)));
-        });
     }
 
     /// History has its own tab: its rows and the "All projects" switch show only there.

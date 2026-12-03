@@ -19,6 +19,10 @@
 //!   `panel/action` renders it again, its last text saying `last action: <id> <values as JSON>`.
 //!   Its form's initial values are `query` "is:open", `scope` "Mine", `done` false; after action
 //!   `reset`, they are "", "Team" and true.
+//! - `--api119`: after `initialize`, render the API 1.19 sample (`api119` below) on panel `main`:
+//!   a table with a selected, toned and nested rows and an `input` cell, a checkbox with `action`,
+//!   a select with swatches, copy buttons and an open `sheet` with id `pair`. The `panel/action`
+//!   `pair` (the sheet was closed) renders it again without the sheet.
 //! - `--oversized`: after `initialize`, send a 5 MB `notify` request titled `big`, then a `notify`
 //!   notification titled `after`.
 //! - `--call <method>[ <params>]` (repeatable): after `initialize`, call each method with its JSON
@@ -95,6 +99,36 @@ fn sample(last: &str, reset: bool) -> Value {
     ]})
 }
 
+/// The nodes API 1.19 added, with the sheet `pair` open or not.
+fn api119(sheet: bool) -> Value {
+    let mut kids = vec![
+        json!({"type": "table", "columns": [{"title": "Key"}, {"title": "Value", "width": 160}], "rows": [
+            {"id": "pr-1", "selected": true, "cells": ["EC-1 Fix login", {"type": "badge", "text": "3 PRs"}],
+             "children": [
+                {"cells": ["wai#12", {"type": "button", "id": "merge", "label": "Merge"}], "tone": "success"},
+                {"cells": ["wai#13", {"type": "button", "id": "fix", "label": "Fix CI"}], "tone": "danger"}]},
+            {"cells": ["API_URL", {"type": "input", "id": "api-url", "placeholder": "Value", "value": "https://x.y"}],
+             "tone": "added"},
+            {"cells": ["OLD_KEY", "removed"], "tone": "removed"},
+            {"cells": ["TOKEN", "held"], "tone": "warning"}]}),
+        json!({"type": "checkbox", "id": "deploy", "label": "Deploy this card", "checked": false, "action": true}),
+        json!({"type": "select", "id": "avatar", "value": "Sky",
+               "options": [{"label": "Sky", "swatch": "plate-1"}, {"label": "Plum", "swatch": "plate-2"}, "Plain"]}),
+        json!({"type": "row", "children": [
+            {"type": "button", "id": "copy-cmd", "label": "Copy", "icon": "copy", "copy": "tailscale serve 8080"},
+            {"type": "link", "text": "Copy URL", "copy": "https://example.com"}]}),
+    ];
+    if sheet {
+        kids.push(json!({"type": "sheet", "id": "pair", "title": "Pair a device", "icon": "smartphone",
+            "children": [
+                {"type": "text", "text": "Scan the code with the phone.", "muted": true},
+                {"type": "pixels", "scale": 3, "rows": ["#+#+#", "+###+", "#+#+#"]},
+                {"type": "progress", "value": 0.6}],
+            "actions": [{"type": "button", "id": "regen", "label": "New code", "style": "primary"}]}));
+    }
+    json!({"type": "column", "children": kids})
+}
+
 fn render(tree: Value) -> Value {
     json!({"jsonrpc": "2.0", "method": "panel/render", "params": {"panel": "main", "tree": tree}})
 }
@@ -162,6 +196,9 @@ fn main() {
                 if flag("--panel") {
                     send(render(sample("last action: none", reset)));
                 }
+                if flag("--api119") {
+                    send(render(api119(true)));
+                }
                 if flag("--oversized") {
                     let big = "x".repeat(5 << 20);
                     send(json!({"jsonrpc": "2.0", "id": 99, "method": "notify",
@@ -198,6 +235,9 @@ fn main() {
                         call(1000 + actions, c);
                     }
                     actions += 1;
+                }
+                if method == "panel/action" && flag("--api119") {
+                    send(render(api119(msg["params"]["action_id"] != "pair")));
                 }
                 if method == "panel/action" && flag("--panel") {
                     let p = &msg["params"];

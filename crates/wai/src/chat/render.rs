@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::message_scroller::MessageScroller;
@@ -18,25 +19,19 @@ use super::model::{ChatItem, NoticeKind, ToolItem, TurnState, UsageInfo, show_la
 use super::view::{ChatEvent, ChatSession, Mode};
 use super::{permission, question};
 use crate::appearance::fonts;
-use crate::aurora::{self, DISPLAY_FONT};
+use crate::aurora;
+use crate::campo;
 use crate::workspace::{Dragged, DraggedSession};
 
-/// The balloon of a message you sent (`.me`).
+/// The balloon of a message you sent (`.me`): `vidro`, no border.
 fn user_bubble(cx: &App) -> Div {
-    let theme = cx.theme();
-    let bubble = div()
+    div()
         .max_w(relative(0.7))
         .px(px(14.))
         .py(px(10.))
         .rounded(px(16.))
-        .border_1();
-    match theme.is_dark() {
-        true => bubble
-            .bg(aurora::lilas(cx).alpha(0.22))
-            .border_color(aurora::lilas(cx).alpha(0.5))
-            .text_color(aurora::tinta(cx)),
-        false => bubble.bg(theme.secondary).border_color(theme.border),
-    }
+        .bg(aurora::vidro(cx))
+        .text_color(aurora::tinta(cx))
 }
 
 /// A message waiting in the pinned stack: a dimmed balloon under a muted `caption`, its text
@@ -68,7 +63,7 @@ pub(super) fn pinned_message(
 }
 
 /// `43k`, `1M`, `1.5M`.
-pub(super) fn tokens(n: u64) -> String {
+pub(crate) fn tokens(n: u64) -> String {
     match n {
         0..1_000 => n.to_string(),
         1_000..1_000_000 => format!("{}k", n / 1_000),
@@ -122,52 +117,29 @@ pub(crate) fn card_edges(
     })
 }
 
-/// A card segment: the side borders always, the top (corners, padding) on the first row and the
-/// bottom on the last. Dark: a faint fill; light: a border only.
-fn card_segment(edges: CardEdges, cx: &App) -> Div {
-    let theme = cx.theme();
-    let seg = v_flex()
+/// A turn's segment: flat on the transcript, the top padding on the first row and the bottom
+/// on the last.
+fn card_segment(edges: CardEdges) -> Div {
+    v_flex()
         .w_full()
-        .px(px(14.))
-        .border_l_1()
-        .border_r_1()
-        .when(edges.first, |el| {
-            el.border_t_1().rounded_t(px(14.)).pt(px(10.))
-        })
-        .when(edges.last, |el| {
-            el.border_b_1().rounded_b(px(14.)).pb(px(10.))
-        });
-    match theme.is_dark() {
-        true => seg
-            .bg(hsla(0., 0., 1., 0.035))
-            .border_color(aurora::borda(cx)),
-        false => seg.border_color(theme.border),
-    }
+        .when(edges.first, |el| el.pt(px(4.)))
+        .when(edges.last, |el| el.pb(px(4.)))
 }
 
-/// `el` as glass (`.msg.claude`): a `vidro` fill and a `borda` border. Light mode: a border.
+/// `el` as glass (`.msg.claude`): a `vidro` fill and a `borda` border.
 pub(super) fn glass(el: Div, cx: &App) -> Div {
-    let theme = cx.theme();
-    let el = el.border_1();
-    match theme.is_dark() {
-        true => el.bg(aurora::vidro(cx)).border_color(aurora::borda(cx)),
-        false => el.border_color(theme.border),
-    }
+    el.border_1()
+        .bg(aurora::vidro(cx))
+        .border_color(aurora::borda(cx))
 }
 
 /// A step's status mark (`.step svg`): 14 px.
 fn status_icon(status: ToolStatus, cx: &App) -> Icon {
-    let theme = cx.theme();
-    let dark = theme.is_dark();
-    let (icon, color) = match (status, dark) {
-        (ToolStatus::Pending, true) => (IconName::Ellipsis, aurora::nevoa_2(cx)),
-        (ToolStatus::Pending, false) => (IconName::Ellipsis, theme.muted_foreground),
-        (ToolStatus::InProgress, true) => (IconName::Loader, aurora::nevoa(cx)),
-        (ToolStatus::InProgress, false) => (IconName::Loader, theme.foreground),
-        (ToolStatus::Completed, true) => (IconName::Check, aurora::ok(cx)),
-        (ToolStatus::Completed, false) => (IconName::Check, theme.success),
-        (ToolStatus::Failed, true) => (IconName::CircleX, aurora::erro(cx)),
-        (ToolStatus::Failed, false) => (IconName::CircleX, theme.danger),
+    let (icon, color) = match status {
+        ToolStatus::Pending => (IconName::Ellipsis, aurora::nevoa_2(cx)),
+        ToolStatus::InProgress => (IconName::Loader, aurora::nevoa(cx)),
+        ToolStatus::Completed => (IconName::Check, aurora::ok(cx)),
+        ToolStatus::Failed => (IconName::CircleX, aurora::erro(cx)),
     };
     Icon::new(icon).size(px(14.)).flex_none().text_color(color)
 }
@@ -193,19 +165,11 @@ pub(crate) fn code_ranges(title: &str) -> (String, Vec<std::ops::Range<usize>>) 
 
 /// A step title as one line of text, its code spans highlighted (`.step code`).
 fn step_title(title: &str, cx: &App) -> impl IntoElement + use<> {
-    let theme = cx.theme();
     let (text, ranges) = code_ranges(title);
-    let style = match theme.is_dark() {
-        true => HighlightStyle {
-            color: Some(aurora::tinta_2(cx)),
-            background_color: Some(aurora::vidro(cx)),
-            ..Default::default()
-        },
-        false => HighlightStyle {
-            color: Some(theme.foreground),
-            background_color: Some(theme.muted),
-            ..Default::default()
-        },
+    let style = HighlightStyle {
+        color: Some(aurora::tinta_2(cx)),
+        background_color: Some(aurora::vidro(cx)),
+        ..Default::default()
     };
     let mono = fonts::chat_code_family(cx);
     let overrides: Vec<_> = ranges.iter().map(|r| (r.clone(), mono.clone())).collect();
@@ -218,27 +182,19 @@ fn step_title(title: &str, cx: &App) -> impl IntoElement + use<> {
 
 /// A step's line (`.step`): no box, 13 px, muted and `tinta` on hover.
 pub(super) fn step_line(cx: &App) -> Div {
-    let theme = cx.theme();
-    let line = h_flex()
+    h_flex()
         .gap(px(8.))
         .py(px(3.))
         .text_size(fonts::chat(cx, 13.))
         .font_weight(FontWeight::NORMAL)
-        .cursor_pointer();
-    match theme.is_dark() {
-        true => line
-            .text_color(aurora::nevoa(cx))
-            .hover(|el| el.text_color(aurora::tinta(cx))),
-        false => line
-            .text_color(theme.muted_foreground)
-            .hover(|el| el.text_color(theme.foreground)),
-    }
+        .cursor_pointer()
+        .text_color(aurora::nevoa(cx))
+        .hover(|el| el.text_color(aurora::tinta(cx)))
 }
 
 /// A closed card's compact line (`.t`): glass, 13 px regular text, muted.
 pub(super) fn boxed_line(cx: &App) -> Div {
-    let theme = cx.theme();
-    let line = h_flex()
+    h_flex()
         .gap(px(6.))
         .px(px(9.))
         .py(px(5.))
@@ -246,38 +202,24 @@ pub(super) fn boxed_line(cx: &App) -> Div {
         .border_1()
         .text_size(fonts::chat(cx, 13.))
         .font_weight(FontWeight::NORMAL)
-        .cursor_pointer();
-    match theme.is_dark() {
-        true => line
-            .bg(aurora::vidro(cx))
-            .border_color(aurora::borda(cx))
-            .text_color(aurora::nevoa(cx)),
-        false => line
-            .border_color(theme.border)
-            .text_color(theme.muted_foreground),
-    }
+        .cursor_pointer()
+        .bg(aurora::vidro(cx))
+        .border_color(aurora::borda(cx))
+        .text_color(aurora::nevoa(cx))
 }
 
-/// The box under a step line (`.out`) that holds its output.
+/// The box under a step line (`.out`) that holds its output: recessed, in the code face.
 pub(super) fn output_box(cx: &App) -> Div {
-    let theme = cx.theme();
-    let out = v_flex()
-        .px(px(8.))
-        .py(px(6.))
-        .rounded(px(6.))
+    v_flex()
+        .px(px(12.))
+        .py(px(8.))
+        .rounded(px(8.))
         .border_1()
         .font_family(fonts::chat_code_family(cx))
-        .text_size(fonts::chat(cx, 11.));
-    match theme.is_dark() {
-        true => out
-            .bg(aurora::noite(cx))
-            .border_color(aurora::borda(cx))
-            .text_color(aurora::nevoa(cx)),
-        false => out
-            .bg(theme.muted)
-            .border_color(theme.border)
-            .text_color(theme.muted_foreground),
-    }
+        .text_size(fonts::chat(cx, 12.))
+        .bg(campo::recessed(cx))
+        .border_color(aurora::borda(cx))
+        .text_color(aurora::tinta_2(cx))
 }
 
 impl ChatSession {
@@ -291,23 +233,31 @@ impl ChatSession {
             title: title.clone().into(),
             source: Dragged::Open(cx.entity()),
         };
-        aurora::card_bar(cx)
-            .gap_3()
-            .px_3()
-            .py_2()
-            // R89: the title drags the session to another pane.
+        // The toolbar shows the title; what is left (the drag handle, the usage and cost chips,
+        // close) floats over the pane's top edge and shows while the pointer is over the pane.
+        let hover = |s: StyleRefinement| s.opacity(1.);
+        div()
+            .absolute()
+            .top(px(8.))
+            .left(px(12.))
+            .right(px(12.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .opacity(0.)
+            .group_hover("session-pane", hover)
+            // R89: the grip drags the session to another pane.
             .child(
                 div()
                     .id("session-title")
-                    .flex_shrink(1.)
-                    .min_w_0()
-                    .truncate()
+                    .flex_none()
+                    .p_1()
+                    .rounded_full()
                     .cursor_grab()
-                    .font_family(DISPLAY_FONT)
-                    .text_size(fonts::ui(cx, 14.))
-                    .font_weight(FontWeight::BOLD)
+                    .bg(aurora::vidro(cx))
+                    .text_color(aurora::nevoa(cx))
                     .aria_label(title.clone())
-                    .child(title)
+                    .child(Icon::new(Lucide::GripVertical).with_size(px(12.)))
                     .on_drag(dragged, DraggedSession::preview)
                     // Registers the id so tests can find and drag it.
                     .test_support(),
@@ -334,8 +284,8 @@ impl ChatSession {
             )
             .child(
                 Button::new("session-close")
-                    .ghost()
                     .xsmall()
+                    .rounded_full()
                     .icon(IconName::Close)
                     .tooltip("Close pane (the session stays open)")
                     .accessibility_label("Close pane")
@@ -387,30 +337,19 @@ impl ChatSession {
         Some(v_flex().child(head).children(row).into_any_element())
     }
 
-    /// The "✦ agent" header of a turn's card (`.agent-h`).
+    /// The agent's name above a turn's rows (`.agent-h`): small and faint.
     fn card_header(&self, ix: usize, cx: &App) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        let (star, name) = match theme.is_dark() {
-            true => (aurora::brasa(cx), aurora::brasa(cx)),
-            false => (theme.warning, theme.muted_foreground),
-        };
-        h_flex()
+        div()
             .id(("reply-head", ix))
-            .gap_1()
             .mb(px(6.))
-            .text_size(fonts::chat(cx, 12.5))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(div().text_color(star).child("✦"))
-            .child(
-                div()
-                    .text_color(name)
-                    .child(wai_settings::agent_label(&self.agent)),
-            )
+            .text_size(fonts::chat(cx, 12.))
+            .text_color(aurora::nevoa_2(cx))
+            .child(wai_settings::agent_label(&self.agent))
             // Registers the id so tests can find it.
             .test_support()
     }
 
-    /// The head of a run of steps: `3 steps · <each tool's title once>`, with the run's status. A
+    /// The head of a run of steps: `3 steps: <each tool's title once>`, with the run's status. A
     /// click unfolds the run into its step lines.
     fn render_group(
         &self,
@@ -449,10 +388,7 @@ impl ChatSession {
                 })
                 .size(px(12.))
                 .flex_none()
-                .text_color(match cx.theme().is_dark() {
-                    true => aurora::nevoa_2(cx),
-                    false => cx.theme().muted_foreground,
-                }),
+                .text_color(aurora::nevoa_2(cx)),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.open_groups.remove(&head) {
@@ -466,8 +402,7 @@ impl ChatSession {
     }
 
     fn render_row(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let (dark, muted) = (theme.is_dark(), theme.muted_foreground);
+        let muted = aurora::nevoa(cx);
         match &self.model.items[ix] {
             // `.me`
             ChatItem::User { text } | ChatItem::Steered { text } => h_flex()
@@ -512,10 +447,7 @@ impl ChatSession {
                         })
                 });
                 let say = div().flex_1().min_w_0().py(px(4.)).children(text);
-                let say = match dark {
-                    true => say.text_color(aurora::tinta(cx)),
-                    false => say,
-                };
+                let say = say.text_color(aurora::tinta(cx));
                 h_flex()
                     .items_start()
                     .gap_2()
@@ -530,12 +462,11 @@ impl ChatSession {
                     .child(
                         step_line(cx)
                             .id(("thought", ix))
-                            .child(Icon::new(IconName::Asterisk).size(px(14.)).text_color(
-                                match dark {
-                                    true => aurora::nevoa_2(cx),
-                                    false => muted,
-                                },
-                            ))
+                            .child(
+                                Icon::new(IconName::Asterisk)
+                                    .size(px(14.))
+                                    .text_color(aurora::nevoa_2(cx)),
+                            )
                             .child("Thought")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if !this.open_thoughts.remove(&ix) {
@@ -590,16 +521,14 @@ impl ChatSession {
                     .min_h(px(26.))
                     .py_1()
                     .max_w_full()
-                    .text_size(fonts::chat(cx, 11.5))
+                    .text_size(fonts::chat(cx, 12.))
                     .child(div().min_w_0().child(text.clone()));
-                let pill = match (kind, dark) {
-                    (NoticeKind::Info, true) => pill.text_color(aurora::nevoa_2(cx)),
-                    (NoticeKind::Error, true) => pill
+                let pill = match kind {
+                    NoticeKind::Info => pill.text_color(aurora::nevoa_2(cx)),
+                    NoticeKind::Error => pill
                         .text_color(aurora::erro(cx))
                         .bg(aurora::erro(cx).alpha(0.12))
                         .border_color(aurora::erro(cx).alpha(0.4)),
-                    (NoticeKind::Info, false) => pill.text_color(muted),
-                    (NoticeKind::Error, false) => pill.text_color(theme.danger),
                 };
                 h_flex()
                     .w_full()
@@ -653,10 +582,7 @@ impl ChatSession {
                     Icon::new(IconName::Bot)
                         .size(px(12.))
                         .flex_none()
-                        .text_color(match cx.theme().is_dark() {
-                            true => aurora::nevoa_2(cx),
-                            false => cx.theme().muted_foreground,
-                        })
+                        .text_color(aurora::nevoa_2(cx))
                 }),
             )
             .child(step_title(&title, cx))
@@ -713,7 +639,7 @@ impl ChatSession {
                 .into_iter()
                 .flatten()
                 .enumerate()
-                .map(|(k, d)| d.render(("diff", k).into(), &on_open, cx)),
+                .map(|(k, d)| d.render(("diff", k).into(), &on_open, None, cx)),
         )
     }
 
@@ -724,8 +650,6 @@ impl ChatSession {
             return None;
         }
         let sub = self.model.subagents.iter().find(|s| s.id == tool.id)?;
-        let theme = cx.theme();
-        let dark = theme.is_dark();
         let (mark, tone, _) = state_look(sub, cx);
         let pill = match sub.state {
             SubagentState::Done | SubagentState::Ended => "Done",
@@ -733,11 +657,7 @@ impl ChatSession {
             SubagentState::Unknown if sub.ended.is_none() => "Running",
             _ => "Failed",
         };
-        let violet = if dark {
-            aurora::lilas(cx)
-        } else {
-            theme.primary
-        };
+        let violet = aurora::ceu(cx);
         let (kind, task) = match &sub.kind {
             Some(kind) => (kind.as_str(), sub.title.as_str()),
             None => (sub.title.as_str(), ""),
@@ -765,7 +685,7 @@ impl ChatSession {
             .child(
                 div()
                     .flex_none()
-                    .text_size(fonts::chat(cx, 10.5))
+                    .text_size(fonts::chat(cx, 11.))
                     .rounded(px(6.))
                     .px(px(6.))
                     .py(px(1.))
@@ -778,12 +698,7 @@ impl ChatSession {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open_drawer(Some(id.clone()), cx);
             }));
-        let card = match dark {
-            true => card
-                .bg(hsla(0., 0., 1., 0.024))
-                .border_color(aurora::borda(cx)),
-            false => card.border_color(theme.border),
-        };
+        let card = card.bg(aurora::vidro(cx)).border_color(aurora::borda(cx));
         // Registers the id so tests can find and click it.
         Some(card.test_support().into_any_element())
     }
@@ -842,8 +757,29 @@ impl ChatSession {
                             this.answer(id, choice, cx);
                         }));
                     let diffs = self.card_diffs.get(&id).map_or(&[][..], Vec::as_slice);
-                    permission::card(request, diffs, on_choose, &on_open, k == 0, cx)
-                        .into_any_element()
+                    let page = self.diff_page.get(&id).copied().unwrap_or(0);
+                    let view = cx.weak_entity();
+                    let on_page: permission::OnPage = Rc::new(move |to, _, cx| {
+                        view.update(cx, |this, cx| {
+                            this.diff_page.insert(id, to);
+                            cx.notify();
+                        })
+                        .ok();
+                    });
+                    permission::card(
+                        request,
+                        diffs,
+                        permission::Pager {
+                            page,
+                            total: diffs.len(),
+                            on_page,
+                        },
+                        on_choose,
+                        &on_open,
+                        k == 0,
+                        cx,
+                    )
+                    .into_any_element()
                 }
                 ChatItem::Question { request, .. } => {
                     question::card(request, &mut self.questions, window, cx)
@@ -889,49 +825,25 @@ impl ChatSession {
         let height = canvas(
             move |bounds, _, cx| {
                 view.update(cx, |this, cx| {
-                    // The canvas fills the stack inside its 1 px border.
-                    this.set_waiting_height(bounds.size.height + px(2.), cx)
+                    // The canvas fills the stack.
+                    this.set_waiting_height(bounds.size.height, cx)
                 })
             },
             |_, _, _, _| {},
         )
         .absolute()
         .size_full();
-        let theme = cx.theme();
+        // The sheets are opaque cards; the stack itself draws nothing.
         let stack = v_flex()
             .id("waiting")
             .absolute()
-            .left_3()
-            .right_3()
+            .left_4()
+            .right_4()
             .bottom_2()
-            .max_h(relative(0.6))
+            .max_h(relative(0.7))
             .overflow_y_scroll()
             .occlude()
-            .gap_2()
-            .p_2();
-        let stack = match theme.is_dark() {
-            true => stack
-                .rounded(px(16.))
-                .border_1()
-                .border_color(aurora::borda_forte(cx))
-                .bg(aurora::noite_2(cx).alpha(0.72))
-                // CSS `0 12px 40px -12px`: GPUI's blur radius is half the CSS one.
-                .shadow(vec![
-                    BoxShadow::new(px(0.), px(12.), hsla(0., 0., 0., 0.8))
-                        .blur_radius(px(20.))
-                        .spread_radius(px(-12.)),
-                ]),
-            false => stack
-                .rounded(px(16.))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.background.opacity(0.92))
-                .shadow(vec![
-                    BoxShadow::new(px(0.), px(8.), hsla(0., 0., 0., 0.25))
-                        .blur_radius(px(12.))
-                        .spread_radius(px(-8.)),
-                ]),
-        };
+            .gap_2();
         Some(
             stack
                 .child(height)
@@ -983,7 +895,7 @@ impl Render for ChatSession {
                         let row = this.render_item(ix, cx);
                         let row = match (row, edges) {
                             (Some(row), Some(edges)) => Some(
-                                card_segment(edges, cx)
+                                card_segment(edges)
                                     .id(("card", ix))
                                     .children(edges.header.then(|| this.card_header(ix, cx)))
                                     .child(row)
@@ -1019,13 +931,15 @@ impl Render for ChatSession {
         let drawer = self.render_drawer(cx);
         v_flex()
             .key_context("ChatSession")
+            .relative()
+            .group("session-pane")
             .on_action(cx.listener(Self::cancel))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.attach(paths.paths(), window, cx)
             }))
             .size_full()
-            .child(self.render_header(cx))
             .child(messages.children(drawer).children(waiting))
+            .child(self.render_header(cx))
             .child(self.render_prompt(window, cx))
             .children(self.render_agents(cx))
     }

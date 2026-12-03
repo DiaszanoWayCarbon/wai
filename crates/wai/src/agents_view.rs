@@ -5,13 +5,16 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
-use wai_agent::{PlanEntry, SubagentState};
+use wai_agent::{ConfigCategory, PlanEntry, SubagentState};
 
 use crate::app::ToggleAgents;
+use crate::appearance::fonts;
 use crate::aurora;
-use crate::chat::{ChatSession, TurnState};
+use crate::chat::{
+    ChatItem, ChatSession, DiffLine, TurnState, bounded_diff, elapsed as elapsed_label, tokens,
+};
 use crate::sidebar::{SidebarTab, panel_title};
-use crate::workspace::{Dragged, DraggedSession, Workspace};
+use crate::workspace::{Dragged, DraggedSession, Pane, Workspace};
 
 /// A card was clicked: show this session in the focused pane.
 pub struct ShowSession(pub Entity<ChatSession>);
@@ -34,6 +37,16 @@ pub fn status_label(state: &TurnState, done: bool) -> Option<&'static str> {
         TurnState::NeedsYou => Some("Needs you"),
         TurnState::Error(_) => Some("Error"),
         TurnState::Idle => done.then_some("Done"),
+    }
+}
+
+/// The colour of a state word: `brasa_text` needs you, `erro` failed, else muted.
+fn status_tone(state: &TurnState, cx: &App) -> Hsla {
+    match state {
+        TurnState::NeedsYou => aurora::brasa_text(cx),
+        TurnState::Error(_) => aurora::erro(cx),
+        TurnState::Working => aurora::ceu(cx),
+        TurnState::Idle => aurora::nevoa(cx),
     }
 }
 
@@ -120,7 +133,7 @@ impl AgentsView {
         let theme = cx.theme();
         let s = session.read(cx);
         let m = &s.model;
-        let color = crate::sidebar::status_color(&s.model.state, theme);
+        let color = status_tone(&s.model.state, cx);
         let label = status_label(&m.state, m.done);
         let title = m.shown_title().unwrap_or("New session").to_string();
         let open = session.clone();
@@ -151,7 +164,7 @@ impl AgentsView {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(div().flex_none().size(px(8.)).rounded_full().bg(color))
+                    .child(crate::sidebar::status_glyph(&m.state, m.done, cx))
                     .child(
                         div()
                             .flex_1()
@@ -175,13 +188,7 @@ impl AgentsView {
                     .gap_2()
                     .text_xs()
                     .text_color(theme.foreground)
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(6.))
-                            .rounded_full()
-                            .bg(crate::sidebar::status_color(state, theme)),
-                    )
+                    .child(crate::sidebar::status_glyph(state, false, cx))
                     .child(div().flex_1().min_w_0().truncate().child(line.clone()))
             }))
             .children(m.current_tool().map(|t| {
@@ -197,17 +204,13 @@ impl AgentsView {
                     .w_full()
                     .h(px(3.))
                     .rounded(px(2.))
-                    .bg(rgba(0xffffff14))
+                    .bg(aurora::vidro_forte(cx))
                     .child(
                         div()
                             .h_full()
                             .w(relative(context_fraction(u.used, u.size)))
                             .rounded(px(2.))
-                            .bg(linear_gradient(
-                                90.,
-                                linear_color_stop(aurora::boreal(cx), 0.),
-                                linear_color_stop(aurora::lilas(cx), 1.),
-                            )),
+                            .bg(aurora::boreal(cx)),
                     )
             }))
             .child(
@@ -225,7 +228,7 @@ impl AgentsView {
             .h_auto()
             .p_2()
             .border_1()
-            .border_color(theme.border)
+            .border_color(aurora::borda(cx))
             .text_sm()
             .child(body)
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ShowSession(open.clone()))));
@@ -270,13 +273,16 @@ impl Workspace {
     }
 
     /// The view under its header: the button that moves it and, on the right, the one that
-    /// collapses it.
+    /// collapses it. On the right it is the inspector: Context and Proposed changes of the focused
+    /// session around the Agents cards.
     pub(crate) fn render_agents(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let (bar, icon, tip) = if self.agents_right {
-            let icon = IconName::PanelLeftOpen;
-            (aurora::card_bar(cx), icon, "Move to the sidebar")
-        } else {
-            (h_flex(), IconName::PanelRightOpen, "Move to the right")
+        let icon = match self.agents_right {
+            true => IconName::PanelLeftOpen,
+            false => IconName::PanelRightOpen,
+        };
+        let tip = match self.agents_right {
+            true => "Move to the sidebar",
+            false => "Move to the right",
         };
         let button = |id: &'static str, icon: IconName, tip: &'static str| {
             Button::new(id)
@@ -299,12 +305,198 @@ impl Workspace {
                     }),
                 )
             }));
-        let header = bar.px_1().py_1().items_center().child(title);
-        v_flex()
+        let session = (self.agents_right)
+            .then(|| self.panes.get(self.focused_pane).and_then(Pane::session))
+            .flatten();
+        let context = session.and_then(|s| context_section(s.read(cx), cx));
+        let changes = session.and_then(|s| changes_section(s.read(cx), cx));
+        let agents = v_flex()
             .size_full()
-            .child(header)
-            .child(div().flex_1().min_h_0().child(self.agents.clone()))
+            .child(h_flex().px_1().py_1().items_center().child(title))
+            .child(div().flex_1().min_h_0().child(self.agents.clone()));
+        match (context, changes) {
+            (None, None) => agents.into_any_element(),
+            (context, changes) => v_flex()
+                .id("inspector")
+                .size_full()
+                .children(context.map(|c| c.flex_none()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(px(120.))
+                        .overflow_hidden()
+                        .child(agents),
+                )
+                .children(changes.map(|c| c.flex_none()))
+                .into_any_element(),
+        }
     }
+}
+
+/// A section of the inspector: a semibold title over its body, a hairline above it.
+fn section(title: &'static str, body: impl IntoElement, cx: &App) -> Div {
+    v_flex()
+        .gap_2()
+        .p_4()
+        .border_t_1()
+        .border_color(aurora::borda(cx))
+        .child(
+            div()
+                .text_size(fonts::ui(cx, 13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(aurora::tinta(cx))
+                .child(title),
+        )
+        .child(body)
+}
+
+/// A `label  value` row, 12 px.
+fn fact(label: &'static str, value: String, cx: &App) -> Div {
+    h_flex()
+        .justify_between()
+        .gap_2()
+        .text_size(fonts::ui(cx, 12.))
+        .child(div().text_color(aurora::nevoa(cx)).child(label))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(aurora::tinta(cx))
+                .child(value),
+        )
+}
+
+/// The option of `category` as the agent shows it, e.g. `Opus`.
+fn option_name(s: &ChatSession, category: ConfigCategory) -> Option<String> {
+    let option = s.model.config.iter().find(|o| o.category == category)?;
+    let value = option.values.iter().find(|v| v.id == option.current);
+    Some(value.map_or(&option.current, |v| &v.name).clone())
+}
+
+/// Context: how full the window is, what it cost, how long the turn runs, model and mode.
+/// `None` when the session has nothing to say yet.
+fn context_section(s: &ChatSession, cx: &App) -> Option<Stateful<Div>> {
+    let usage = s.model.usage.as_ref();
+    let model = [ConfigCategory::Model, ConfigCategory::ThoughtLevel]
+        .into_iter()
+        .filter_map(|c| option_name(s, c))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mode = option_name(s, ConfigCategory::Mode).or_else(|| s.model.current_mode.clone());
+    if usage.is_none() && model.is_empty() && mode.is_none() {
+        return None;
+    }
+    let bar = usage.map(|u| {
+        let pct = (u.used * 100).checked_div(u.size).unwrap_or(0);
+        v_flex()
+            .id("inspector-context")
+            .gap_1()
+            .child(
+                div()
+                    .w_full()
+                    .h(px(6.))
+                    .rounded_full()
+                    .bg(aurora::vidro_forte(cx))
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(context_fraction(u.used, u.size)))
+                            .rounded_full()
+                            .bg(aurora::boreal(cx)),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .justify_between()
+                    .text_size(fonts::ui(cx, 12.))
+                    .text_color(aurora::nevoa(cx))
+                    .child(format!("{} of {}", tokens(u.used), tokens(u.size)))
+                    .child(format!("{pct}%")),
+            )
+    });
+    let cost = usage.and_then(|u| u.cost_usd).map(|c| format!("${c:.2}"));
+    let elapsed = s.turn_started().filter(|_| s.busy());
+    let facts = v_flex()
+        .gap_1()
+        .children(cost.map(|c| fact("Cost", c, cx)))
+        .children(elapsed.map(|at| fact("Elapsed", elapsed_label(at.elapsed().as_secs()), cx)))
+        .children((!model.is_empty()).then(|| fact("Model", model, cx)))
+        .children(mode.map(|m| fact("Mode", m, cx)));
+    Some(
+        section("Context", v_flex().gap_2().children(bar).child(facts), cx)
+            .border_t_0()
+            .id("inspector-context-section"),
+    )
+}
+
+/// Proposed changes: the files this session edited, with their added and removed lines.
+fn changes_section(s: &ChatSession, cx: &App) -> Option<Stateful<Div>> {
+    let mut files: Vec<(std::path::PathBuf, usize, usize)> = Vec::new();
+    for item in &s.model.items {
+        let ChatItem::Edits { turn, .. } = item else {
+            continue;
+        };
+        for diff in s.model.turn_edits(*turn) {
+            let (mut add, mut del) = (0, 0);
+            for line in bounded_diff(diff.old_text.as_deref().unwrap_or(""), &diff.new_text) {
+                match line {
+                    DiffLine::Text(t) if t.starts_with('+') => add += 1,
+                    DiffLine::Text(t) if t.starts_with('-') => del += 1,
+                    _ => {}
+                }
+            }
+            match files.iter_mut().find(|(p, ..)| *p == diff.path) {
+                Some(f) => (f.1, f.2) = (f.1 + add, f.2 + del),
+                None => files.push((diff.path.clone(), add, del)),
+            }
+        }
+    }
+    if files.is_empty() {
+        return None;
+    }
+    let rows = files.into_iter().map(|(path, add, del)| {
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into());
+        let dir = path.strip_prefix(&s.cwd).unwrap_or(&path).parent();
+        let dir = dir.map(wai_settings::shown).unwrap_or_default();
+        h_flex()
+            .gap_2()
+            .items_start()
+            .child(
+                Icon::new(IconName::File)
+                    .size(px(14.))
+                    .text_color(aurora::nevoa(cx)),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(fonts::ui(cx, 13.))
+                            .text_color(aurora::tinta(cx))
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(fonts::ui(cx, 11.))
+                            .text_color(aurora::nevoa_2(cx))
+                            .child(dir),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .text_size(fonts::ui(cx, 12.))
+                    .child(div().text_color(aurora::ok(cx)).child(format!("+{add}")))
+                    .child(div().text_color(aurora::erro(cx)).child(format!("-{del}"))),
+            )
+    });
+    Some(section("Proposed changes", v_flex().gap_2().children(rows), cx).id("inspector-changes"))
 }
 
 pub(crate) fn plan_row(entry: &PlanEntry, cx: &App) -> impl IntoElement {

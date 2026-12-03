@@ -4,18 +4,17 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, Position};
-use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::file::{self, Loaded, OpenError, OpenMode, Stamp};
 use super::recovery::{self, Recovered};
+use crate::appearance::fonts;
+use crate::{aurora, campo};
 
 /// The banner of a tab reopened from the last run's unsaved edits.
 pub(crate) const RECOVERED: &str = "Recovered unsaved changes";
@@ -35,6 +34,8 @@ pub struct FileEditor {
     /// read-only); the banner asks what to do.
     pub disk_changed: bool,
     pub editor: Entity<EditorState>,
+    /// The project folder, to show the path below it in the breadcrumb; empty shows the tail.
+    pub root: PathBuf,
     /// The file as last read, saved or seen changed.
     stamp: Option<Stamp>,
     /// The resolved real path at load.
@@ -53,6 +54,7 @@ pub struct FileEditor {
     /// A failed backup was shown (R61): the next one is not, until a backup works again.
     warned: bool,
     _edits: Subscription,
+    _caret: Subscription,
 }
 
 impl FileEditor {
@@ -69,6 +71,7 @@ impl FileEditor {
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
                 .soft_wrap(false)
+                .indent_guides(false)
                 .language(language);
             state.set_value(loaded.text, window, cx);
             state
@@ -87,6 +90,8 @@ impl FileEditor {
                 }
             },
         );
+        // The position line follows the caret, which notifies the state but sends no event.
+        let caret = cx.observe(&editor, |_, _, cx| cx.notify());
         Self {
             path,
             dirty: false,
@@ -94,6 +99,7 @@ impl FileEditor {
             scratch,
             disk_changed: false,
             editor,
+            root: PathBuf::new(),
             stamp: loaded.stamp,
             real: loaded.real,
             crlf: loaded.crlf,
@@ -103,6 +109,7 @@ impl FileEditor {
             recovered: false,
             warned: false,
             _edits: edits,
+            _caret: caret,
         }
     }
 
@@ -156,7 +163,7 @@ impl FileEditor {
             io::ErrorKind::FileTooLarge => format!("Too large to back up: {}", self.name()),
             _ => format!("Could not back up unsaved changes: {error}"),
         };
-        window.push_notification(Notification::error(notice).autohide(false), cx);
+        window.push_notification(campo::toast::fail(notice, cx).autohide(false), cx);
     }
 
     /// Writes the unsaved edits to the recovery file, now: after typing pauses, and at quit.
@@ -220,14 +227,14 @@ impl FileEditor {
             && Some(&now) != self.real.as_ref()
         {
             let notice = "File was replaced by a link — reopen it to edit";
-            window.push_notification(Notification::error(notice), cx);
+            window.push_notification(campo::toast::fail(notice, cx), cx);
             return false;
         }
         // The stamp catches what no watcher reports (a file outside the project).
         if self.disk_changed || file::stamp(&self.path) != self.stamp {
             self.disk_changed = true;
             let notice = file::changed_notice(&self.name(), self.dirty);
-            window.push_notification(Notification::warning(notice), cx);
+            window.push_notification(campo::toast::warn(notice, cx), cx);
             cx.notify();
             return false;
         }
@@ -246,7 +253,7 @@ impl FileEditor {
             }
             Err(e) => {
                 let notice = format!("Could not save {}: {e}", self.name());
-                window.push_notification(Notification::error(notice).autohide(false), cx);
+                window.push_notification(campo::toast::fail(notice, cx).autohide(false), cx);
                 false
             }
         }
@@ -321,7 +328,7 @@ impl FileEditor {
                 // R31: the buffer no longer shows the file; a Save must not pass for one.
                 self.disk_changed = true;
                 let notice = format!("Could not reload {}: {e}", self.name());
-                window.push_notification(Notification::error(notice), cx);
+                window.push_notification(campo::toast::fail(notice, cx), cx);
             }
         }
         cx.notify();
@@ -337,17 +344,96 @@ fn language(path: &Path, read_only: bool) -> String {
     }
 }
 
-fn banner(cx: &App) -> Div {
-    let theme = cx.theme();
+/// The language shown at the right of the position line.
+fn language_name(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("rs") => "Rust",
+        Some("ts" | "tsx") => "TypeScript",
+        Some("js" | "jsx" | "mjs") => "JavaScript",
+        Some("go") => "Go",
+        Some("py") => "Python",
+        Some("md") => "Markdown",
+        Some("toml") => "TOML",
+        Some("json") => "JSON",
+        Some("css") => "CSS",
+        Some("html") => "HTML",
+        Some("sh" | "bash" | "zsh") => "Shell",
+        _ => "Plain text",
+    }
+}
+
+/// A strip under the tabs: the notice of a tab. `warn` is the yellow one (the file changed on
+/// disk); the others are a neutral fill.
+fn banner(warn: bool, cx: &App) -> Div {
+    let (fill, text) = match warn {
+        true => (aurora::ambar(cx).opacity(0.16), aurora::ambar_text(cx)),
+        false => (aurora::vidro(cx), aurora::tinta(cx)),
+    };
     h_flex()
-        .w_full()
+        .mx_3()
+        .mb_2()
         .px_3()
-        .py_1()
+        .py_2()
         .gap_2()
-        .text_sm()
-        .bg(theme.warning.opacity(0.15))
-        .border_b_1()
-        .border_color(theme.border)
+        .items_center()
+        .rounded(px(10.))
+        .text_size(fonts::ui(cx, 12.))
+        .text_color(text)
+        .bg(fill)
+}
+
+impl FileEditor {
+    /// `crates > wai > src > terminals.rs` with `Ln 46, Col 9`, the encoding and the language at
+    /// the right.
+    fn crumbs(&self, cx: &App) -> impl IntoElement + use<> {
+        let name = |c: std::path::Component| c.as_os_str().to_string_lossy().into_owned();
+        let names: Vec<String> = match self.path.strip_prefix(&self.root) {
+            Ok(shown) => shown.components().map(name).collect(),
+            Err(_) => {
+                let tail = self.path.components().rev().take(4).map(name);
+                tail.collect::<Vec<_>>().into_iter().rev().collect()
+            }
+        };
+        let muted = aurora::nevoa(cx);
+        let last = names.len().saturating_sub(1);
+        let mut trail = h_flex().min_w_0().gap_1().overflow_hidden();
+        for (ix, name) in names.into_iter().enumerate() {
+            if ix > 0 {
+                trail = trail.child(
+                    Icon::new(IconName::ChevronRight)
+                        .with_size(px(10.))
+                        .text_color(aurora::nevoa_2(cx)),
+                );
+            }
+            trail = trail.child(match ix == last {
+                true => div()
+                    .flex_none()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(aurora::tinta(cx))
+                    .child(name),
+                false => div().flex_none().child(name),
+            });
+        }
+        let at = self.editor.read(cx).cursor_position();
+        h_flex()
+            .debug_selector(|| "editor-crumbs".into())
+            .flex_none()
+            .h(px(24.))
+            .px_4()
+            .gap_3()
+            .justify_between()
+            .text_size(fonts::ui(cx, 12.))
+            .text_color(muted)
+            .child(trail)
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_3()
+                    .child(format!("Ln {}, Col {}", at.line + 1, at.character + 1))
+                    .child("UTF-8")
+                    .child(language_name(&self.path)),
+            )
+    }
 }
 
 impl Render for FileEditor {
@@ -356,18 +442,20 @@ impl Render for FileEditor {
             true => "Read-only: a tool call's full output.",
             false => "Read-only: files over 20 MB open read-only in wai.",
         };
+        let strong = |text: &'static str| div().font_weight(FontWeight::SEMIBOLD).child(text);
         v_flex()
             .size_full()
+            .child(self.crumbs(cx))
             .when(self.recovered && self.dirty, |el| {
                 el.child(
-                    banner(cx)
+                    banner(false, cx)
                         .debug_selector(|| "recovered-banner".into())
                         .child(RECOVERED),
                 )
             })
             .when(self.read_only, |el| {
                 el.child(
-                    banner(cx)
+                    banner(false, cx)
                         .debug_selector(|| "read-only-banner".into())
                         .child(why),
                 )
@@ -375,37 +463,47 @@ impl Render for FileEditor {
             .when(self.disk_changed, |el| {
                 // A clean tab has no edits to keep: it reloads, or closes when the file is gone.
                 let gone = !self.dirty && self.deleted;
+                let name = self.name();
+                let (head, rest) = match gone {
+                    true => ("Deleted on disk.", "was removed outside wai."),
+                    false => (
+                        "Changed on disk.",
+                        "was edited outside wai. Reload or keep your version before saving.",
+                    ),
+                };
                 el.child(
-                    banner(cx)
-                        .child(div().flex_1().child(if gone {
-                            "Deleted on disk"
-                        } else {
-                            "Changed on disk"
-                        }))
+                    banner(true, cx)
+                        .debug_selector(|| "disk-banner".into())
+                        .child(
+                            Icon::new(Lucide::TriangleAlert)
+                                .with_size(px(14.))
+                                .text_color(aurora::ambar(cx)),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(strong(head))
+                                .child(div().min_w_0().truncate().child(format!("{name} {rest}"))),
+                        )
                         .when(!gone, |el| {
                             el.child(div().debug_selector(|| "reload".into()).child(
-                                Button::new("reload").xsmall().label("Reload").on_click(
+                                campo::button(Button::new("reload").label("Reload"), cx).on_click(
                                     cx.listener(|this, _, window, cx| {
                                         this.reload(true, window, cx)
                                     }),
                                 ),
                             ))
                         })
-                        .when(gone, |el| {
-                            el.child(
-                                Button::new("close-deleted")
-                                    .xsmall()
-                                    .label("Close")
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(CloseRequest))),
-                            )
-                        })
+                        .child(
+                            campo::button(Button::new("banner-close").label("Close"), cx)
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(CloseRequest))),
+                        )
                         .when(self.dirty, |el| {
                             el.child(
                                 div().debug_selector(|| "keep-mine".into()).child(
-                                    Button::new("keep-mine")
-                                        .xsmall()
-                                        .ghost()
-                                        .label("Keep mine")
+                                    campo::primary(Button::new("keep-mine").label("Keep mine"), cx)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             // What is on disk now is what the next Save replaces.
                                             this.stamp = file::stamp(&this.path);
@@ -507,7 +605,7 @@ impl EditorPane {
         }
         let title = format!("Save changes to {}?", tab.read(cx).name());
         let pane = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, _| {
+        window.open_dialog(cx, move |dialog, _, cx| {
             let answer = |save: bool| {
                 let (pane, tab) = (pane.clone(), tab.clone());
                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -527,28 +625,24 @@ impl EditorPane {
                     .ok();
                 }
             };
-            dialog
-                .title(title.clone())
-                .child("Your changes are lost if you don't save them.")
-                .footer(
-                    DialogFooter::new()
-                        .child(
-                            Button::new("cancel")
-                                .label("Cancel")
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        )
-                        .child(
-                            Button::new("dont-save")
-                                .label("Don't save")
-                                .on_click(answer(false)),
-                        )
-                        .child(
-                            Button::new("save")
-                                .primary()
-                                .label("Save")
-                                .on_click(answer(true)),
-                        ),
-                )
+            let actions = [
+                campo::primary(Button::new("save").label("Save").on_click(answer(true)), cx),
+                campo::button(
+                    Button::new("dont-save")
+                        .label("Don't save")
+                        .on_click(answer(false)),
+                    cx,
+                ),
+                campo::button(
+                    Button::new("cancel")
+                        .label("Cancel")
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                    cx,
+                ),
+            ];
+            let body = "Your changes are lost if you don't save them.";
+            campo::alert(dialog, Lucide::Save, title.clone(), body, cx)
+                .footer(campo::alert_actions(actions, cx))
         });
     }
 
@@ -581,15 +675,15 @@ impl Render for EditorPane {
                 tab.name()
             };
             let active = ix == self.active;
-            crate::aurora::tab(active, cx)
+            aurora::capsule_tab(active, cx)
                 .id(("editor-tab", ix))
-                .h(px(30.))
+                .role(Role::Tab)
+                .aria_selected(active)
+                .aria_label(label.clone())
                 .pl_3()
                 .pr_1()
                 .gap_1()
-                .rounded(px(10.))
-                .text_sm()
-                .child(label)
+                .child(div().whitespace_nowrap().child(label))
                 .child(
                     Button::new(("editor-tab-close", ix))
                         .ghost()
@@ -605,11 +699,12 @@ impl Render for EditorPane {
         v_flex()
             .size_full()
             .child(
-                crate::aurora::card_bar(cx)
+                h_flex()
                     .w_full()
                     .flex_none()
                     .overflow_x_hidden()
-                    .p_1()
+                    .px_3()
+                    .py_2()
                     .gap_1()
                     .children(tabs),
             )

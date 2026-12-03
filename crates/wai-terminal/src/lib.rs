@@ -95,8 +95,8 @@ pub struct TerminalModel {
 }
 
 /// Default text and background colours; a run with `DEFAULT_BG` has no background of its own.
-pub const DEFAULT_FG: Rgb = Rgb(0xd9, 0xde, 0xf5);
-pub const DEFAULT_BG: Rgb = Rgb(0x0a, 0x0e, 0x24);
+pub const DEFAULT_FG: Rgb = Rgb(0xee, 0xee, 0xef);
+pub const DEFAULT_BG: Rgb = Rgb(0x1e, 0x1e, 0x1f);
 /// Lines kept above the screen.
 const SCROLLBACK: usize = 10_000;
 

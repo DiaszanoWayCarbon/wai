@@ -219,6 +219,8 @@ pub struct ChatSession {
     pub(super) diffs: HashMap<usize, Vec<DiffView>>,
     /// Per waiting `Permission` card, by request id.
     pub(super) card_diffs: HashMap<u64, Vec<DiffView>>,
+    /// The file of a waiting card's diff the pager shows, by request id.
+    pub(super) diff_page: HashMap<u64, usize>,
     pub(super) open_thoughts: HashSet<usize>,
     /// How the steps show (`conversation.processing`).
     pub(super) processing: Processing,
@@ -332,6 +334,7 @@ impl ChatSession {
             sub_texts: HashMap::new(),
             diffs: HashMap::new(),
             card_diffs: HashMap::new(),
+            diff_page: HashMap::new(),
             open_thoughts: HashSet::new(),
             processing: Processing::default(),
             open_steps: HashSet::new(),
@@ -753,6 +756,7 @@ impl ChatSession {
         self.update_model(cx, |m| m.on_permission_resolved(id));
         self.report_resolved(before, cx);
         self.card_diffs.remove(&id);
+        self.diff_page.remove(&id);
         self.sync_rows(None, cx);
         cx.notify();
     }
@@ -3205,7 +3209,7 @@ mod tests {
             assert!(!shows(hidden, cx), "{hidden:?}");
         }
         let label = session.read_with(cx, |s, _| s.model.run_label(1..4));
-        assert_eq!(label, "3 steps · Read README.md");
+        assert_eq!(label, "3 steps: Read README.md");
         assert!(last_agent_text(&session, cx).is_some());
 
         click_edits(None, ("group", 1usize), cx);
@@ -3241,7 +3245,7 @@ mod tests {
         });
         assert!(shows(("group", 0usize), cx), "main's step heads the run");
         let label = session.read_with(cx, |s, _| s.model.run_label(0..2));
-        assert_eq!(label, "1 step · Read README.md");
+        assert_eq!(label, "1 step: Read README.md");
         assert!(!shows(("step", 1usize), cx));
         click_edits(None, ("group", 0usize), cx);
         assert!(shows(("step", 1usize), cx));
@@ -4436,7 +4440,7 @@ mod tests {
         leave(&workspace, cx);
     }
 
-    /// The strip sits on the prompt box's top edge, not in the header, and stays inside it.
+    /// The strip sits inside the prompt capsule, not in the header, and stays inside it.
     #[gpui_kit::test]
     fn composer_strip_sits_on_the_prompt_box(cx: &mut TestAppContext) {
         strip_on_box(cx, false);
@@ -4473,33 +4477,23 @@ mod tests {
                 bounds("prompt-box"),
                 bounds("transcript"),
             );
+            // The chips sit inside the capsule, at its top.
             assert!(
-                (strip.bottom() - field.top()).abs() < px(0.5),
+                strip.top() > field.top() && strip.left() >= field.left(),
                 "{strip:?} {field:?}"
             );
-            assert!(((strip.left() - field.left()) - px(18.)).abs() < px(0.5));
             assert!(
                 strip.right() <= field.right() + px(0.5),
                 "{strip:?} {field:?}"
             );
-            // Wide, the tab is as wide as its chips; narrow, the chips shrank to fill the box
-            // and stay inside the tab.
-            let gap = field.right() - strip.right();
-            match narrow {
-                true => assert!(
-                    gap < px(1.),
-                    "the chips did not shrink: {strip:?} {field:?}"
-                ),
-                false => assert!(gap > px(100.), "{strip:?} {field:?}"),
-            }
             for id in ["pill-folder", "pill-branch", "pill-agent"] {
                 let chip = bounds(id);
-                assert!(chip.bottom() <= field.top() + px(0.5), "{id} {chip:?}");
                 assert!(
                     chip.top() > list.bottom() - px(0.5),
                     "{id} is in the header"
                 );
-                assert!(chip.right() <= strip.right() + px(0.5), "{id} {chip:?}");
+                assert!(chip.bottom() <= field.bottom(), "{id} {chip:?}");
+                assert!(chip.right() <= field.right() + px(0.5), "{id} {chip:?}");
             }
         });
         leave(&workspace, cx);

@@ -3,11 +3,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::input::CursorBlink;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Theme, TitleBar, WindowExt as _};
 use gpui_kit::*;
 use wai_settings::{Settings, Template, unapproved};
 
+use crate::campo;
 use crate::settings_view::Section;
 use crate::workspace::{CHOOSE_AI, Workspace};
 
@@ -39,8 +39,18 @@ actions!(
 /// Everything a window needs before it opens: components, theme, caret blink, keymap.
 pub fn init(settings: &Settings, cx: &mut App) {
     gpui_kit::init(cx);
-    crate::aurora::register(cx);
     crate::appearance::apply(settings, None, &[], None, cx);
+    // Toasts sit above the status bar at the right, clear of the toolbar and the inspector's top.
+    Theme::update(cx, |theme| {
+        theme.notification.placement = Anchor::BottomRight;
+        theme.notification.margins = gpui_kit::component::Edges {
+            top: px(16.),
+            right: px(16.),
+            bottom: px(40.),
+            left: px(16.),
+        };
+        theme.notification.width = px(340.);
+    });
     // A focused editor otherwise blinks its caret forever (~0.9% CPU while idle).
     Theme::update(cx, |theme| {
         theme.cursor_blink = CursorBlink::default().with_idle_timeout(Duration::from_secs(5))
@@ -203,13 +213,13 @@ pub fn run(
                 });
                 if let Some((text, failed)) = update_notice {
                     let note = match failed {
-                        true => Notification::warning(text).autohide(false),
-                        false => Notification::success(text),
+                        true => campo::toast::warn(text, cx).autohide(false),
+                        false => campo::toast::done(text, cx),
                     };
                     window.push_notification(note, cx);
                 }
                 for notice in template_notices {
-                    window.push_notification(Notification::warning(notice).autohide(false), cx);
+                    window.push_notification(campo::toast::warn(notice, cx).autohide(false), cx);
                 }
             })
             .expect("window just opened");
@@ -352,16 +362,22 @@ fn type_text(text: &str, window: &mut Window, cx: &mut App) {
 /// `WAI_SHOT_AGENTS=1` (with `WAI_SHOT_PROMPT`): the Agents tab (fase-2-agents.png).
 /// `WAI_SHOT_FILES=<dir>`: the Files tab with `<dir>` (relative to the project) expanded, and
 /// no terminal (fase-2-files.png).
+/// `WAI_SHOT_EDITOR=1` (with `WAI_SHOT_OPEN`): the Files tab with `crates/wai/src` expanded,
+/// the terminal under the editor, and the "changed on disk" banner on the active tab.
+/// `WAI_SHOT_SEARCH=<query>`: the Search tab with `<query>` searched.
+/// `WAI_SHOT_SETTINGS=<page key>[?<search>]`: Settings open on that page (`ai`, `appearance`,
+/// `mcp`...), with the search typed.
 /// `WAI_SHOT_TEMPLATES=1`: the open template menu (fase-2-templates.png).
 /// `WAI_SHOT_SCROLLBACK=<command>`: the terminal scrolled back with a selection
 /// (fase-2-terminal.png).
 /// `WAI_SHOT_CONSENT=<absolute extension folder>`: the Extensions view with the consent dialog
 /// for that folder (fase-3-consent.png).
+/// `WAI_SHOT_EXTENSIONS=<id>[:<tab>][@available]`: Settings > Extensions on that extension and tab.
 /// `WAI_SHOT_PANEL=1`: the first extension panel's tab, an enabled extension having rendered it
 /// (fase-3-panel.png).
 /// `WAI_SHOT_PALETTE=1`: the command palette open (fase-3-palette.png).
 /// `WAI_SHOT_DRAFT=1`: the new-session draft (fix-draft.png).
-/// `WAI_SHOT_TREE=<file.json>`: that panel tree alone, in a 1320x620 window, drawn as a wide
+/// `WAI_SHOT_TREE=<file.json>` (and `WAI_SHOT_SIZE=<w>x<h>`): that panel tree alone, in a 1320x620 window, drawn as a wide
 /// sidebar panel is (see `shot_tree`).
 /// `WAI_SHOT_HISTORY=1`, with any of the above: the sidebar's History tab.
 /// `WAI_SHOT_DRAG=left|center|right`: see `drag_open_row`.
@@ -414,6 +430,60 @@ fn screenshot(
                 });
                 executor.timer(Duration::from_millis(500)).await;
             }
+        } else if std::env::var("WAI_SHOT_EDITOR").is_ok() {
+            executor.timer(Duration::from_secs(1)).await;
+            workspace.update(cx, |w, cx| {
+                w.sidebar_tab = crate::sidebar::SidebarTab::Files;
+                for dir in ["crates", "crates/wai", "crates/wai/src"] {
+                    let dir = w.project.join(dir);
+                    w.files.update(cx, |files, cx| files.toggle(dir, cx));
+                }
+            });
+            run_in_terminal(window, "echo wai", cx).await;
+            workspace.update(cx, |w, cx| {
+                for pane in &w.panes {
+                    if let crate::workspace::Pane::Editor(pane) = pane {
+                        let tab = pane.read(cx).tabs[pane.read(cx).active].clone();
+                        tab.update(cx, |tab, cx| {
+                            tab.disk_changed = true;
+                            tab.dirty = true;
+                            cx.notify();
+                        });
+                    }
+                }
+            });
+            executor.timer(Duration::from_millis(500)).await;
+        } else if let Ok(query) = std::env::var("WAI_SHOT_SEARCH") {
+            window
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |w, cx| {
+                        w.sidebar_tab = crate::sidebar::SidebarTab::Search;
+                        w.search
+                            .update(cx, |search, cx| search.type_query(&query, window, cx));
+                    })
+                })
+                .ok();
+            executor.timer(Duration::from_secs(1)).await;
+        } else if let Ok(spec) = std::env::var("WAI_SHOT_SETTINGS") {
+            let (key, query) = spec.split_once('?').unwrap_or((&spec, ""));
+            let section = crate::settings_view::NAV
+                .iter()
+                .flat_map(|(_, sections)| sections.iter().copied())
+                .find(|s| s.key() == key)
+                .unwrap_or(crate::settings_view::Section::Ai);
+            window
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |w, cx| {
+                        w.open_settings(section, None, window, cx);
+                        if let Some(view) = w.settings_view() {
+                            view.update(cx, |v, cx| {
+                                v.search.update(cx, |s, cx| s.set_value(query, window, cx))
+                            });
+                        }
+                    })
+                })
+                .ok();
+            executor.timer(Duration::from_secs(2)).await;
         } else if std::env::var("WAI_SHOT_TEMPLATES").is_ok() {
             // `WAI_SHOT_TEMPLATES=1`: the "New from template" menu open (fase-2-templates.png).
             window
@@ -431,6 +501,65 @@ fn screenshot(
                         let source = wai_ext::Source::Folder(dir.into());
                         view.update(cx, |v, cx| v.review(source, None, window, cx));
                     })
+                })
+                .ok();
+            executor.timer(Duration::from_secs(1)).await;
+        } else if let Ok(spec) = std::env::var("WAI_SHOT_EXTENSIONS") {
+            window
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |w, cx| {
+                        let view = w.show_extensions(window, cx);
+                        view.update(cx, |v, cx| v.pick(&spec, cx));
+                    })
+                })
+                .ok();
+            executor.timer(Duration::from_secs(1)).await;
+        } else if let Ok(kind) = std::env::var("WAI_SHOT_DIALOG") {
+            window
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |w, cx| match kind.as_str() {
+                        "confirm" => w.confirm(
+                            "This session is still working".into(),
+                            "Ending it stops its turn. End it anyway?",
+                            "End session",
+                            |_, _, _| {},
+                            window,
+                            cx,
+                        ),
+                        "approval" => {
+                            let approval = wai_settings::Approval::Shell {
+                                old: None,
+                                new: "/opt/homebrew/bin/fish".into(),
+                            };
+                            w.ask_approval(vec![approval], window, cx)
+                        }
+                        _ => {}
+                    })
+                })
+                .ok();
+            executor.timer(Duration::from_millis(800)).await;
+        } else if std::env::var("WAI_SHOT_TOAST").is_ok() {
+            window
+                .update(cx, |_, window, cx| {
+                    use crate::campo::toast;
+                    let notes = [
+                        toast::needs_you("Fix flaky ext_host tests needs you", cx)
+                            .message("Claude wants to edit 2 files.")
+                            .autohide(false),
+                        toast::warn("At most 8 terminals", cx)
+                            .message("Close one to open another.")
+                            .autohide(false),
+                        toast::fail("Could not install Remote", cx)
+                            .message("The download failed. Check your network and try again.")
+                            .autohide(false),
+                        toast::done("Updated Routines to 0.4.0", cx).autohide(false),
+                        toast::info("wai 0.34.0 is available", cx)
+                            .message("It downloads in the background.")
+                            .autohide(false),
+                    ];
+                    for note in notes {
+                        window.push_notification(note, cx);
+                    }
                 })
                 .ok();
             executor.timer(Duration::from_secs(1)).await;
@@ -534,10 +663,17 @@ fn shot_tree(json: PathBuf, png: String, options: WindowOptions, cx: &mut App) {
     let value: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&json).expect("read WAI_SHOT_TREE"))
             .expect("WAI_SHOT_TREE json");
+    // `WAI_SHOT_SIZE=<w>x<h>` resizes the window (default 1320x620).
+    let (w, h) = (std::env::var("WAI_SHOT_SIZE").ok())
+        .and_then(|s| {
+            let (w, h) = s.split_once('x')?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        })
+        .unwrap_or((1320., 620.));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(1320.), px(620.)),
+            size(px(w), px(h)),
             cx,
         ))),
         ..options

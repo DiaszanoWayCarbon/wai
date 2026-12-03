@@ -20,7 +20,7 @@ use super::input::{
 use super::mentions::{self, Mentions};
 use super::view::ChatSession;
 use crate::appearance::fonts;
-use crate::aurora::{self, DISPLAY_FONT};
+use crate::aurora;
 use crate::campo;
 use crate::git::{self, Repo};
 use crate::workspace::{Dragged, DraggedSession, START_KEY};
@@ -114,7 +114,7 @@ impl Tones {
             ambar: aurora::ambar(cx),
             nevoa: aurora::nevoa(cx),
             small: fonts::chat(cx, 12.),
-            count: fonts::chat(cx, 11.5),
+            count: fonts::chat(cx, 12.),
         }
     }
 
@@ -257,7 +257,7 @@ fn glyph(agent: &str, cx: &App) -> Lead {
         "claude" => Lead::Glyph("✳", aurora::brasa(cx)),
         "codex" => Lead::Glyph("◎", aurora::tinta_2(cx)),
         "copilot" => Lead::Glyph("◉", aurora::ceu(cx)),
-        "antigravity" => Lead::Glyph("▲", aurora::magenta(cx)),
+        "antigravity" => Lead::Glyph("▲", aurora::tile_pink(cx)),
         _ => Lead::None,
     }
 }
@@ -595,7 +595,7 @@ impl DraftView {
         let url = cx
             .new(|cx| InputState::new(window, cx).placeholder("https://github.com/owner/repo.git"));
         let this = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, _| {
+        window.open_dialog(cx, move |dialog, _, cx| {
             let (field, this) = (url.clone(), this.clone());
             let choose = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                 let text = field.read(cx).value().trim().to_string();
@@ -613,23 +613,26 @@ impl DraftView {
                 })
                 .detach();
             };
-            dialog
-                .title("Clone repository")
-                .child(div().id("clone-url").child(Input::new(&url)).test_support())
-                .footer(
-                    DialogFooter::new()
-                        .child(
-                            Button::new("clone-cancel")
-                                .label("Cancel")
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        )
-                        .child(
-                            Button::new("clone-choose")
-                                .primary()
-                                .label("Choose folder…")
-                                .on_click(choose),
-                        ),
-                )
+            let cancel = campo::button(
+                Button::new("clone-cancel")
+                    .label("Cancel")
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                cx,
+            );
+            let choose = campo::primary(
+                Button::new("clone-choose")
+                    .label("Choose folder…")
+                    .on_click(choose),
+                cx,
+            );
+            campo::sheet(
+                dialog,
+                gpui_kit::assets::IconName::GitFork,
+                "Clone repository",
+                cx,
+            )
+            .child(div().id("clone-url").child(Input::new(&url)).test_support())
+            .footer(DialogFooter::new().child(cancel).child(choose))
         });
     }
 
@@ -744,8 +747,8 @@ impl DraftView {
                 .unwrap_or_else(|| "Detached HEAD".into());
             let detail = match repo.dirty {
                 0 => "Current".to_string(),
-                1 => "Current · 1 uncommitted file".to_string(),
-                n => format!("Current · {n} uncommitted files"),
+                1 => "Current, 1 uncommitted file".to_string(),
+                n => format!("Current, {n} uncommitted files"),
             };
             items.push(Pick {
                 detail: Some(detail.into()),
@@ -914,11 +917,7 @@ impl Render for DraftView {
             return chat.clone().into_any_element();
         }
         let theme = cx.theme();
-        let dark = theme.is_dark();
-        let muted = match dark {
-            true => aurora::nevoa_2(cx),
-            false => theme.muted_foreground,
-        };
+        let muted = aurora::nevoa_2(cx);
         let dragged = DraggedSession {
             title: "New session".into(),
             source: Dragged::Draft(cx.entity()),
@@ -933,9 +932,8 @@ impl Render for DraftView {
                     .flex_shrink(1.)
                     .min_w_0()
                     .truncate()
-                    .font_family(DISPLAY_FONT)
                     .text_size(fonts::ui(cx, 14.))
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .cursor_grab()
                     .child("New session")
                     .on_drag(dragged, DraggedSession::preview)
@@ -946,11 +944,8 @@ impl Render for DraftView {
                 aurora::pill(cx)
                     .flex_none()
                     .border_dashed()
-                    .text_color(match dark {
-                        true => aurora::nevoa(cx),
-                        false => theme.muted_foreground,
-                    })
-                    .child("Draft · starts when you send"),
+                    .text_color(aurora::nevoa(cx))
+                    .child("Draft: starts when you send"),
             );
         let missing = (self.installed() == Some(false)).then(|| {
             let label = agent_label(&self.agent);
@@ -1084,19 +1079,10 @@ impl Render for DraftView {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.focus(window, cx)),
             );
-        let prompt = match (dark, focused) {
-            (true, true) => prompt
-                .bg(aurora::noite_2(cx).alpha(0.78))
-                .border_color(theme.ring)
-                .shadow(campo::halo(cx)),
-            (true, false) => prompt
-                .bg(aurora::noite_2(cx).alpha(0.78))
-                .border_color(aurora::borda_forte(cx)),
-            (false, true) => prompt
-                .bg(theme.background)
-                .border_color(theme.ring)
-                .shadow(campo::halo(cx)),
-            (false, false) => prompt.bg(theme.background).border_color(theme.input),
+        let prompt = prompt.bg(aurora::noite(cx));
+        let prompt = match focused {
+            true => prompt.border_color(theme.ring).shadow(campo::halo(cx)),
+            false => prompt.border_color(aurora::borda_forte(cx)),
         };
         let content = v_flex()
             .gap_2()
@@ -1172,9 +1158,8 @@ impl Render for DraftView {
                     .mb(px(34.))
                     .child(
                         div()
-                            .font_family(DISPLAY_FONT)
-                            .text_size(fonts::ui(cx, 42.))
-                            .font_weight(FontWeight::EXTRA_BOLD)
+                            .text_size(fonts::ui(cx, 22.))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .mb(px(6.))
                             .child("What are we building?"),
                     )

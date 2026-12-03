@@ -27,6 +27,7 @@ mod instance;
 mod layout;
 mod log;
 mod marketplace;
+mod motion;
 mod notify;
 mod palette;
 mod path_field;

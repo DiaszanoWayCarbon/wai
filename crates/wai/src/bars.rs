@@ -359,6 +359,7 @@ pub(crate) fn ordered(default: &[String], order: &[String]) -> Vec<String> {
 }
 
 /// One hideable item in a bar's menu; entries with a group list under its heading.
+#[derive(Clone)]
 pub(crate) struct HideEntry {
     pub key: String,
     pub label: SharedString,
@@ -509,8 +510,7 @@ impl Workspace {
             .text_xs()
             .border_t_1()
             .border_color(theme.title_bar_border)
-            // Transparent over the aurora in dark mode, like the top bar.
-            .when(!theme.is_dark(), |el| el.bg(theme.title_bar))
+            .bg(theme.title_bar)
             .children(mcp)
             .children(stopped)
             .children(ext_items)
@@ -567,6 +567,10 @@ impl Workspace {
             if self.tab_key(self.sidebar_tab, cx).as_deref() == Some(key) {
                 self.sidebar_tab = SidebarTab::Sessions;
             }
+        }
+        if let Some(view) = &self.extensions {
+            let hidden = self.hidden_items.clone();
+            view.update(cx, |v, cx| v.set_hidden(hidden, cx));
         }
         self.save_state(cx);
         cx.notify();

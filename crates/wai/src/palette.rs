@@ -3,17 +3,62 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::WindowExt as _;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex};
 use gpui_kit::*;
 use wai_ext::panel::clamp;
 use wai_ext::{CommandSpec, ExtId};
 use wai_settings::agent_label;
 
 use crate::app::{NewSession, OpenFolder, OpenPalette, ToggleSidebar, ToggleTerminal};
+use crate::appearance::fonts;
 use crate::settings_view::Section;
 use crate::sidebar::SidebarTab;
 use crate::workspace::Workspace;
+use crate::{aurora, campo};
+
+/// The groups with the rows whose label holds `query` (lowercase); a group with none goes.
+fn filter(groups: &[Group], query: &str) -> Vec<Group> {
+    let rows = |rows: &Vec<(SharedString, Entry)>| {
+        (rows.iter())
+            .filter(|(label, _)| label.to_lowercase().contains(query))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    (groups.iter())
+        .map(|(heading, list)| (*heading, rows(list)))
+        .filter(|(_, list)| !list.is_empty())
+        .collect()
+}
+
+/// What the theme's accent was before the palette painted its selected row blue.
+struct Accent(Hsla, Hsla);
+impl Global for Accent {}
+
+/// The command paints its selected row with the theme's `accent`: the palette's is the blue.
+/// Menus and buttons read `tokens.accent` and keep the grey. `restore_accent` puts it back.
+fn blue_rows(cx: &mut App) {
+    if cx.has_global::<Accent>() {
+        return;
+    }
+    let boreal = aurora::boreal(cx);
+    let on = crate::appearance::colors::Palette::global(cx).on_boreal;
+    let theme = gpui_kit::component::Theme::global_mut(cx);
+    let saved = Accent(theme.accent, theme.accent_foreground);
+    (theme.accent, theme.accent_foreground) = (boreal, on);
+    cx.set_global(saved);
+}
+
+/// Gives the theme's accent back once no dialog is open.
+pub(crate) fn restore_accent(cx: &mut App) {
+    if let Some(Accent(accent, foreground)) = cx.try_global::<Accent>().map(|a| Accent(a.0, a.1)) {
+        let theme = gpui_kit::component::Theme::global_mut(cx);
+        (theme.accent, theme.accent_foreground) = (accent, foreground);
+        cx.remove_global::<Accent>();
+    }
+}
 
 /// A label an extension wrote (a title, a template or agent name), one line.
 pub(crate) const TITLE_CHARS: usize = 80;
@@ -32,6 +77,43 @@ pub(crate) enum Entry {
     Template(usize),
     Command(ExtId, CommandSpec),
     NewSessionWith(String),
+}
+
+impl Entry {
+    /// The icon at the start of the row.
+    fn icon(&self) -> Lucide {
+        match self {
+            Entry::NewSession => Lucide::Plus,
+            Entry::ToggleTerminal => Lucide::SquareTerminal,
+            Entry::ToggleSidebar => Lucide::PanelLeft,
+            Entry::OpenFolder => Lucide::FolderOpen,
+            Entry::Tab(SidebarTab::Search) => Lucide::Search,
+            Entry::Tab(SidebarTab::History) => Lucide::RotateCcwClock,
+            Entry::Tab(SidebarTab::Files) => Lucide::FolderTree,
+            Entry::Tab(_) => Lucide::Bot,
+            Entry::MoveAgents => Lucide::PanelRight,
+            Entry::Extensions => Lucide::Blocks,
+            Entry::Settings => Lucide::Settings,
+            Entry::CopyDiagnostics => Lucide::Copy,
+            Entry::Template(_) => Lucide::LayoutTemplate,
+            Entry::Command(..) => Lucide::Zap,
+            Entry::NewSessionWith(_) => Lucide::Bot,
+        }
+    }
+
+    /// The shortcut shown at the right of the row, when the entry has one.
+    fn keys(&self) -> Option<&'static str> {
+        let mac = cfg!(target_os = "macos");
+        let pick = |mac_keys, other| Some(if mac { mac_keys } else { other });
+        match self {
+            Entry::NewSession => pick("⌘N", "Ctrl+N"),
+            Entry::ToggleTerminal => pick("⌃`", "Ctrl+`"),
+            Entry::ToggleSidebar => pick("⌘B", "Ctrl+B"),
+            Entry::OpenFolder => pick("⌘O", "Ctrl+O"),
+            Entry::Settings => pick("⌘,", "Ctrl+,"),
+            _ => None,
+        }
+    }
 }
 
 /// A heading and its rows, each a label and what it runs.
@@ -92,23 +174,98 @@ impl Workspace {
         if window.has_active_dialog(cx) {
             return;
         }
-        let groups = Rc::new(self.palette(cx));
+        let all = self.palette(cx);
         let state = cx.new(|cx| CommandState::new(window, cx));
+        // The capsule field is ours (the command's own search row is a plain line), so the
+        // palette filters too: the command shows the rows that hold what was typed.
+        let field = cx.new(|cx| InputState::new(window, cx).placeholder("Run a command…"));
+        let typed = cx.subscribe_in(&field, window, |_, _, event: &InputEvent, window, _| {
+            if matches!(event, InputEvent::Change) {
+                window.refresh();
+            }
+        });
         let (this, palette) = (cx.entity().downgrade(), state.clone());
-        window.open_dialog(cx, move |dialog, _, _| {
-            let (groups, this) = (groups.clone(), this.clone());
+        let input = field.clone();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let _typed = &typed;
+            blue_rows(cx);
+            let query = input.read(cx).value().trim().to_lowercase();
+            let groups = Rc::new(filter(&all, &query));
+            let this = this.clone();
+            let input = input.clone();
             let command =
                 (groups.iter()).fold(Command::new(&palette), |command, (heading, rows)| {
-                    let items = rows
-                        .iter()
-                        .map(|(label, _)| CommandItem::new().label(label.clone()));
+                    let items = rows.iter().map(|(label, entry)| {
+                        let (text, icon, keys) = (label.clone(), entry.icon(), entry.keys());
+                        // The row draws its own icon and shortcut; the label still filters.
+                        CommandItem::new().label(label.clone()).child(move |_, cx| {
+                            let faint = aurora::nevoa(cx);
+                            h_flex()
+                                .w_full()
+                                .gap_2()
+                                .items_center()
+                                .child(Icon::new(icon).with_size(px(14.)).text_color(faint))
+                                .child(div().flex_1().min_w_0().truncate().child(text.clone()))
+                                .children(keys.map(|keys| {
+                                    div()
+                                        .flex_none()
+                                        .text_size(fonts::ui(cx, 12.))
+                                        .text_color(faint)
+                                        .child(keys)
+                                }))
+                        })
+                    });
                     command.group(CommandGroup::new().label(*heading).items(items))
                 });
             let command = command
                 .bordered(false)
+                .searchable(false)
                 // Room for the extensions' groups below wai's own.
                 .max_h(px(480.))
-                .placeholder("Run a command…")
+                .bg(gpui_kit::transparent_black())
+                .header(move |_, _, cx| {
+                    let faint = aurora::nevoa(cx);
+                    let field = campo::field(h_flex(), false, cx)
+                        .h(px(36.))
+                        .rounded_full()
+                        .pl_3()
+                        .pr_2()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Icon::new(Lucide::Search)
+                                .with_size(px(15.))
+                                .text_color(faint),
+                        )
+                        .child(Input::new(&input).appearance(false).flex_1())
+                        .child(
+                            div()
+                                .text_size(fonts::ui(cx, 12.))
+                                .text_color(faint)
+                                .child("Esc"),
+                        );
+                    div().px_3().pt_3().pb_2().child(field)
+                })
+                .footer(|_, _, cx| {
+                    let hint = |keys: &'static str, what: &'static str| {
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .child(campo::keycap(keys, cx))
+                            .child(what)
+                    };
+                    h_flex()
+                        .px_3()
+                        .py_2()
+                        .gap_4()
+                        .border_t_1()
+                        .border_color(aurora::borda(cx))
+                        .text_size(fonts::ui(cx, 12.))
+                        .text_color(aurora::nevoa(cx))
+                        .child(hint("↑↓", "to move"))
+                        .child(hint("Return", "to run"))
+                        .child(hint("Esc", "to close"))
+                })
                 .on_confirm(move |ix, window, cx| {
                     let entry = (groups.get(ix.section))
                         .and_then(|(_, rows)| rows.get(ix.row))
@@ -119,9 +276,17 @@ impl Workspace {
                             .ok();
                     }
                 });
-            dialog.close_button(false).child(command)
+            dialog
+                .close_button(false)
+                .w(px(680.))
+                .margin_top(px(72.))
+                .rounded(px(16.))
+                .p_0()
+                .bg(aurora::glass(cx))
+                .border_color(aurora::borda_forte(cx))
+                .child(command)
         });
-        state.update(cx, |s, cx| s.focus(window, cx));
+        field.update(cx, |f, cx| f.focus(window, cx));
     }
 
     fn run_entry(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<Self>) {

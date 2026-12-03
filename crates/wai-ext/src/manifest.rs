@@ -45,6 +45,37 @@ pub struct Manifest {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Requires {
     pub claude_plugins: Vec<RequiredPlugin>,
+    /// Programs the host looks for on PATH (API 1.19).
+    pub commands: Vec<String>,
+    /// Apps the host looks for in `/Applications` (API 1.19).
+    pub apps: Vec<String>,
+}
+
+/// What a requirement probe found, for the extension's page in the manager.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Requirement {
+    pub name: String,
+    pub app: bool,
+    /// `None`: missing.
+    pub found: Option<PathBuf>,
+}
+
+impl Requires {
+    /// Looks up each `commands` entry on PATH and each `apps` entry as `/Applications/<name>.app`.
+    pub fn probe(&self) -> Vec<Requirement> {
+        let commands = self.commands.iter().map(|name| Requirement {
+            found: wai_settings::find_program(Path::new(name)),
+            name: name.clone(),
+            app: false,
+        });
+        let apps = self.apps.iter().map(|name| Requirement {
+            found: Some(Path::new("/Applications").join(format!("{name}.app")))
+                .filter(|path| path.is_dir()),
+            name: name.clone(),
+            app: true,
+        });
+        commands.chain(apps).collect()
+    }
 }
 
 /// `name` is a bare plugin name; `marketplace` is `owner/repo` or an `https://` URL.
@@ -97,11 +128,21 @@ pub struct McpServerSpec {
 
 /// The extension API this wai speaks: `initialize` sends it, and a manifest's `api` may not be
 /// newer.
-pub const API: &str = "1.17";
+pub const API: &str = "1.19";
 
 pub const MAX_ITEMS: usize = 3;
 
 pub const MAX_REQUIRED_PLUGINS: usize = 5;
+
+/// At most this many `requires.commands`, and as many `requires.apps`.
+pub const MAX_REQUIRED_PROBES: usize = 5;
+
+/// A bare program name: `[A-Za-z0-9._+-]`, 1-64 chars, no leading `-`. An app's name also takes
+/// spaces; neither may hold a `/`.
+fn probe_name_ok(name: &str, app: bool) -> bool {
+    let byte = |b: u8| b.is_ascii_alphanumeric() || b"._+-".contains(&b) || (app && b == b' ');
+    (1..=64).contains(&name.len()) && !name.starts_with(['-', ' ', '.']) && name.bytes().all(byte)
+}
 
 /// `[A-Za-z0-9._-]`, 1-214 chars, no leading `-`.
 pub fn plugin_name_ok(name: &str) -> bool {
@@ -298,6 +339,10 @@ struct RawManifest {
 struct RawRequires {
     #[serde(default)]
     claude_plugins: Vec<RequiredPlugin>,
+    #[serde(default)]
+    commands: Vec<String>,
+    #[serde(default)]
+    apps: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -477,6 +522,20 @@ pub fn parse_manifest(text: &str, _ext_dir: &Path) -> Result<Manifest, ManifestE
             )));
         }
     }
+    for (names, app) in [(&raw.requires.commands, false), (&raw.requires.apps, true)] {
+        let kind = if app { "apps" } else { "commands" };
+        if names.len() > MAX_REQUIRED_PROBES {
+            return Err(ManifestError::Unknown(format!(
+                "at most {MAX_REQUIRED_PROBES} required {kind}, found {}",
+                names.len()
+            )));
+        }
+        if let Some(name) = names.iter().find(|n| !probe_name_ok(n, app)) {
+            return Err(ManifestError::Unknown(format!(
+                "invalid required {kind} entry {name:?}"
+            )));
+        }
+    }
     let c = raw.contributes;
     if !c.panels.is_empty() {
         need(Permission::Panels)?;
@@ -560,6 +619,8 @@ pub fn parse_manifest(text: &str, _ext_dir: &Path) -> Result<Manifest, ManifestE
         permissions,
         requires: Requires {
             claude_plugins: raw.requires.claude_plugins,
+            commands: raw.requires.commands,
+            apps: raw.requires.apps,
         },
         contributes: Contributes {
             templates: c

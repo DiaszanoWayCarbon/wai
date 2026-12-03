@@ -21,42 +21,38 @@ const ROW: f32 = 22.;
 const GAP: f32 = 1.;
 const ROWS: f32 = 6.;
 
-/// `9s`, `done · 32s`, then ` · ↓ 46k tokens` when the agent reports them.
+/// `9s`, `done in 32s`, then `, ↓ 46k tokens` when the agent reports them.
 // ponytail: live times repaint on the turn clock's ticks; a background subagent's time holds
 // still between turns. Give the session a 1 s tick while one runs if that matters.
 pub(super) fn sub_stat(sub: &Subagent) -> String {
     let time = match sub.ended {
-        Some(end) => format!("done · {}", elapsed((end - sub.started).as_secs())),
+        Some(end) => format!("done in {}", elapsed((end - sub.started).as_secs())),
         None => elapsed(sub.started.elapsed().as_secs()),
     };
     match sub.used {
-        Some(n) => format!("{time} · ↓ {} tokens", tokens(n)),
+        Some(n) => format!("{time}, ↓ {} tokens", tokens(n)),
         None => time,
     }
 }
 
 /// A subagent's state mark, its colour and its word, as the list, the drawer and the card show it.
 pub(super) fn state_look(sub: &Subagent, cx: &App) -> (&'static str, Hsla, &'static str) {
-    let theme = cx.theme();
-    let pick = |aurora: Hsla, light: Hsla| if theme.is_dark() { aurora } else { light };
-    let cyan = pick(aurora::boreal(cx), theme.info);
+    let (blue, warn, ok, erro, muted) = (
+        aurora::ceu(cx),
+        aurora::ambar(cx),
+        aurora::ok(cx),
+        aurora::erro(cx),
+        aurora::nevoa(cx),
+    );
     match sub.state {
-        SubagentState::Running => ("○", cyan, "running"),
-        SubagentState::NeedsYou => ("○", pick(aurora::ambar(cx), theme.warning), "needs you"),
-        SubagentState::Done | SubagentState::Ended => {
-            ("✓", pick(aurora::ok(cx), theme.success), "done")
-        }
-        SubagentState::Stopped => ("✗", pick(aurora::erro(cx), theme.danger), "stopped"),
-        SubagentState::Failed => ("✗", pick(aurora::erro(cx), theme.danger), "failed"),
+        SubagentState::Running => ("○", blue, "running"),
+        SubagentState::NeedsYou => ("○", warn, "needs you"),
+        SubagentState::Done | SubagentState::Ended => ("✓", ok, "done"),
+        SubagentState::Stopped => ("✗", erro, "stopped"),
+        SubagentState::Failed => ("✗", erro, "failed"),
         // Parked by the agent's exit (`wind_down`).
-        SubagentState::Unknown if sub.ended.is_some() => {
-            ("✗", pick(aurora::erro(cx), theme.danger), "stopped")
-        }
-        SubagentState::Unknown => (
-            "○",
-            pick(aurora::nevoa(cx), theme.muted_foreground),
-            "starting",
-        ),
+        SubagentState::Unknown if sub.ended.is_some() => ("✗", erro, "stopped"),
+        SubagentState::Unknown => ("○", muted, "starting"),
     }
 }
 
@@ -75,13 +71,11 @@ impl ChatSession {
             return None;
         }
         let theme = cx.theme();
-        let dark = theme.is_dark();
-        let pick = |aurora: Hsla, light: Hsla| if dark { aurora } else { light };
         let (fg, fg2, muted, faint) = (
-            pick(aurora::tinta(cx), theme.foreground),
-            pick(aurora::tinta_2(cx), theme.foreground),
-            pick(aurora::nevoa(cx), theme.muted_foreground),
-            pick(aurora::nevoa_2(cx), theme.muted_foreground),
+            aurora::tinta(cx),
+            aurora::tinta_2(cx),
+            aurora::nevoa(cx),
+            aurora::nevoa_2(cx),
         );
         // The cursor's row while the list has the keys, else the open drawer's, else `main`.
         let cursor = self.agent_cursor.map(|c| c.min(subs.len()));
@@ -126,7 +120,7 @@ impl ChatSession {
                 .child(
                     div()
                         .flex_none()
-                        .text_size(fonts::chat(cx, 11.5))
+                        .text_size(fonts::chat(cx, 12.))
                         .text_color(faint)
                         .child(stat),
                 )
@@ -134,10 +128,10 @@ impl ChatSession {
         let turn = (self.turn_started()).map(|at| elapsed(at.elapsed().as_secs()));
         let used = (self.model.usage.as_ref()).map(|u| format!("↓ {} tokens", tokens(u.used)));
         let stat: Vec<String> = [turn, used].into_iter().flatten().collect();
-        let stat = stat.join(" · ");
+        let stat = stat.join(", ");
         let on = selected(0, None);
         let name = div()
-            .font_weight(FontWeight::BOLD)
+            .font_weight(FontWeight::SEMIBOLD)
             .text_color(fg)
             .child("main");
         let mark = ("●", if on { fg } else { fg2 });
@@ -210,9 +204,9 @@ impl ChatSession {
                 .px(px(14.))
                 .pt(px(2.))
                 .font_family(theme.font_family.clone())
-                .text_size(fonts::chat(cx, 10.5))
+                .text_size(fonts::chat(cx, 11.))
                 .text_color(faint)
-                .child("↑↓ navigate · Enter open · Esc back to main")
+                .child("↑↓ navigate, Enter open, Esc back to main")
                 // Registers the id so tests can find it.
                 .test_support()
         });
@@ -312,22 +306,12 @@ impl ChatSession {
             }
         }
         let sub = &self.model.subagents[si];
-        let theme = cx.theme();
-        let dark = theme.is_dark();
-        let (fg, fg2, muted, faint) = match dark {
-            true => (
-                aurora::tinta(cx),
-                aurora::tinta_2(cx),
-                aurora::nevoa(cx),
-                aurora::nevoa_2(cx),
-            ),
-            false => (
-                theme.foreground,
-                theme.foreground,
-                theme.muted_foreground,
-                theme.muted_foreground,
-            ),
-        };
+        let (fg, fg2, muted, faint) = (
+            aurora::tinta(cx),
+            aurora::tinta_2(cx),
+            aurora::nevoa(cx),
+            aurora::nevoa_2(cx),
+        );
         let (mark, color, _) = state_look(sub, cx);
         let (name, task) = match &sub.kind {
             Some(kind) => (kind.as_str(), sub.title.as_str()),
@@ -393,11 +377,7 @@ impl ChatSession {
                 .px(px(12.))
                 .py(px(6.))
                 .border_b_1()
-                .border_color(if dark {
-                    aurora::borda(cx)
-                } else {
-                    cx.theme().border
-                })
+                .border_color(aurora::borda(cx))
                 .children(sub.plan.iter().take(MAX_PLAN_ROWS).map(|e| plan_row(e, cx)))
                 .children((sub.plan.len() > MAX_PLAN_ROWS).then(|| {
                     div()
@@ -407,7 +387,6 @@ impl ChatSession {
                 }))
                 .test_support()
         });
-        let theme = cx.theme();
         let close = Button::new("subagent-drawer-close")
             .ghost()
             .xsmall()
@@ -435,16 +414,12 @@ impl ChatSession {
             .px(px(12.))
             .py(px(7.))
             .border_b_1()
-            .border_color(if dark {
-                aurora::borda(cx)
-            } else {
-                theme.border
-            })
+            .border_color(aurora::borda(cx))
             .text_size(fonts::chat(cx, 12.))
             .child(div().text_color(color).child(mark))
             .child(
                 div()
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(fg)
                     .child(name.to_string()),
             )
@@ -481,7 +456,7 @@ impl ChatSession {
             .overflow_y_scroll()
             .track_scroll(&self.drawer_scroll)
             .font_family(fonts::chat_code_family(cx))
-            .text_size(fonts::chat(cx, 11.5))
+            .text_size(fonts::chat(cx, 12.))
             .text_color(fg2)
             .children(body_rows)
             .children(answer);
@@ -495,20 +470,12 @@ impl ChatSession {
             .child(head)
             .children(plan)
             .child(body);
-        let panel = match dark {
-            true => panel
-                .border_color(theme.list_active_border)
-                .bg(aurora::noite_2(cx).alpha(0.95))
-                .shadow(vec![
-                    BoxShadow::new(px(0.), px(-10.), hsla(0., 0., 0., 0.5)).blur_radius(px(20.)),
-                ]),
-            false => panel
-                .border_color(theme.list_active_border)
-                .bg(theme.background.opacity(0.95))
-                .shadow(vec![
-                    BoxShadow::new(px(0.), px(-6.), hsla(0., 0., 0., 0.2)).blur_radius(px(12.)),
-                ]),
-        };
+        let panel = panel
+            .border_color(aurora::borda_forte(cx))
+            .bg(aurora::noite(cx))
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(-6.), aurora::shadow(cx).alpha(0.2)).blur_radius(px(12.)),
+            ]);
         // 46 % of the transcript above the waiting cards, shrunk to the room left there when a
         // tall card leaves less. The wrapper has no listeners, so clicks pass through it.
         Some(
@@ -553,8 +520,8 @@ mod tests {
             plan: Vec::new(),
             can_stop: false,
         };
-        assert_eq!(sub_stat(&sub), "9s · ↓ 46k tokens");
+        assert_eq!(sub_stat(&sub), "9s, ↓ 46k tokens");
         (sub.ended, sub.used) = (Some(started + Duration::from_secs(32)), None);
-        assert_eq!(sub_stat(&sub), "done · 32s");
+        assert_eq!(sub_stat(&sub), "done in 32s");
     }
 }

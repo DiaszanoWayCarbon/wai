@@ -46,11 +46,11 @@ The palette is `Palette` in `crates/wai/src/appearance/colors.rs`, built by `app
 | Focus ring | theme `ring` (`theme.ring`) | #59a0f9 | #3a85ea |
 | Danger button label | theme `button.danger.foreground` | #ff655a | #db2c2b |
 
-`magenta`, `mark_orange` (the `rs` file mark), `backdrop.*` and `backdrop.glow_*` exist but are legacy; do not use them in new UI.
+`ambar_text` is the yellow text on a warning fill (`#815c0a` light, `#f6d476` dark; falls back to `warning`). `shadow` is the ink of a panel shadow (`aurora::shadow`). `lilas`, `magenta`, `mark_orange`, `backdrop.*` and `backdrop.glow_*` are gone: a theme file that still sets them is ignored.
 
 **Fallbacks.** An imported Zed theme or a user theme may lack any `"wai"` key. `Palette::from` then derives it from the theme's base colours: `noite` from `background`, `boreal` and `lilas` from `primary`, `ceu` from `info`, `brasa` and `ambar` from `warning`, `erro` from `danger`, `ok` from `success`, `tinta` from `foreground`, `nevoa` from `muted.foreground`, `vidro` and `vidro_forte` as 5.5% and 9% of `foreground`, `borda` from `border`, `glass` from `background` (opaque), `on_boreal` from `primary.foreground`. A value that does not parse is reported and derived too. Because of this, a component must work when `brasa` equals `ambar` or `glass` is opaque: never tell states apart by colour alone, add a word or an icon.
 
-Light mode: `aurora::tab`, `card`, `pill`, `badge` and `soon` branch on `theme.is_dark()` and fall back to theme tokens. New code should not branch; use a palette role that both themes define.
+No helper branches on `theme.is_dark()` for a colour any more; `aurora::tab`, `card`, `pill`, `badge` and `soon` paint palette roles. New code must not branch either; use a role that both themes define. (`campo::halo` and `campo::tint` still pick an alpha by mode.)
 
 ## Type
 
@@ -58,9 +58,9 @@ Families are settings, not constants. `appearance/mod.rs` builds `FontDefaults` 
 
 - UI text: `fonts::ui(cx, base)`. Chat transcript and prompt: `fonts::chat(cx, base)`, family `fonts::chat_family(cx)`. Editor, mono labels, paths: `fonts::editor(cx, base)`, family `fonts::editor_family(cx)`. Chat code and diffs: `fonts::chat_code(cx, base)`, `fonts::chat_code_family(cx)`. Terminal: `fonts::terminal(cx)`.
 - `base` is the size in px at the default font size of that area (UI 16, editor 13, chat 13). The helper scales it with the user's setting, to the nearest half pixel. Never pass a scaled size in.
-- Bundled display face: Nunito Bold, `aurora::DISPLAY_FONT`, used only for the settings title. Plan: drop it for the system font.
+- No bundled fonts. The UI face is gpui's `.SystemUIFont` (San Francisco on macOS). The mono face is SF Mono when the machine has it installed (`appearance::mono_default`), else the theme default (Menlo). A family set in settings overrides both.
 
-The ramp as written in code (`fonts::ui(cx, N)`), all regular unless noted:
+The ramp is DESIGN.md's: caption 11, footnote 12, body 13, prose 14, title3 15, title2 17, title1 22. `fonts::ui`, `chat`, `editor` and `chat_code` literals are only these values; two weights only (`NORMAL`, `SEMIBOLD`; no `MEDIUM` or `BOLD`, except the terminal's ANSI bold). As written in code (`fonts::ui(cx, N)`), all regular unless noted:
 
 | Use | Base px | Weight |
 |---|---|---|
@@ -69,9 +69,9 @@ The ramp as written in code (`fonts::ui(cx, N)`), all regular unless noted:
 | Body: rows, buttons, menus, fields | 12 to 13 (`campo::button` 12 semibold; `two_line_row` 13) | regular |
 | Footnote: status bar, chips, badges | 11 to 12 (`text_xs`, `aurora::badge` 11) | regular or semibold |
 | Rail label | 11 | semibold when selected |
-| Tag, rail count | 10 to 10.5 (`campo::badge` 10.5 bold, rail badge 10 semibold) | semibold |
+| Tag, rail count | 11 (`campo::badge`, rail badge) | semibold |
 
-Sizes between 9 and 20 appear as literals across files; use the closest row above. Use `FontWeight::SEMIBOLD` for emphasis. `campo::badge` uses `BOLD` and `campo::label` uppercases its text: both predate the redesign, do not copy them.
+Use the closest row above. Use `FontWeight::SEMIBOLD` for emphasis. `campo::badge` is medium, `campo::label` is semibold sentence case.
 
 ## Spacing, radii, sizes
 
@@ -83,13 +83,15 @@ Almost none of these are constants. They are literals in each file. Use the cano
 | Size | Value | Where |
 |---|---|---|
 | Rail width | 72 px | literal `.w(px(72.))` at the end of `render_rail`, `crates/wai/src/sidebar.rs` |
-| Rail item | 50 px tall, 20 px icon, 11 px label | `render_rail` (literals) |
+| Rail item | 50 px tall, 20 px icon, 10.5 px label, never truncated | `render_rail` (literals) |
 | Top row (traffic-light gap, sidebar header, toolbar) | 44 px | `sidebar::TOP_ROW` (const) |
 | Sidebar width | 264 px | `SIDEBAR_WIDTH` in `crates/wai/src/workspace.rs` (const) |
 | Inspector width | 264 px, same const | `SIDEBAR_WIDTH`, fixed panel `agents-panel` |
 | Status bar height | 24 px | literal in `render_bottom_bar`, `crates/wai/src/bars.rs` |
 | Control height | 28 px | `campo::H` (const); also `sidebar::ROW_HEIGHT` 28 |
-| Chip, toolbar capsule | 26 px | literal in `aurora::pill` |
+| Chip | 26 px | literal in `aurora::pill` |
+| Toolbar capsule | 38 px | `aurora::pill(cx).h(px(38.))` in `render_top_bar` |
+| Composer capsule | radius 22, chips 24 px, send button 32 px | `render_prompt`, `chat/composer.rs` |
 | Panel gap (inset around cards) | 4 px (`p_1`) | `Workspace::render` |
 
 ## Components
@@ -97,15 +99,34 @@ Almost none of these are constants. They are literals in each file. Use the cano
 Use a helper before you write styling. Colours in these helpers come from the palette or the theme.
 
 - **Glass panel:** `aurora::card(focused, cx).bg(aurora::glass(cx))` in `crates/wai/src/aurora.rs`. Radius 16, hairline border, clips its content. Plain `aurora::card(false, cx)` is the opaque content card. `aurora::card_bar` is a card's header strip.
-- **Toolbar capsule:** `aurora::pill(cx)`: 26 px, capsule, `vidro` fill, hairline. See the status capsule in `render_top_bar`, `crates/wai/src/topbar.rs` (selector `topbar-status`).
+- **Toolbar capsule:** `aurora::pill(cx).h(px(38.))`: 38 px, capsule, `vidro` fill, hairline. See the status capsule in `render_top_bar`, `crates/wai/src/topbar.rs` (selector `topbar-status`).
 - **Rail item:** the `item` closure in `Workspace::render_rail`, `crates/wai/src/sidebar.rs`: icon over label, selected = `theme.list_active` fill and `ceu` glyph, `focus_visible` ring, `tab_index(0)`, tooltip.
 - **Sidebar row:** `two_line_row(active, grouped, cx)` in `sidebar.rs`, built on `aurora::tab(active, cx)`. Hover chip actions: `hover_chip`, `chip_button`. Section titles: `section_header`, `panel_title(label, cx)`.
-- **Buttons:** default `campo::button(b, cx)` (28 px, glass). Primary `campo::primary(b, cx)`, once per view. Icon only `campo::icon(b)`. Destructive: `campo::danger(b, cx)` today draws a red tint and border; the target is grey with a red label (see not implemented). Custom fill: `aurora::filled(button, fill, hover, text, cx)`.
+- **Motion:** `crate::motion`. `motion::reduced()` reads macOS "Reduce motion" (objc FFI, no dependency; false elsewhere); skip every transition when it is true. `motion::FADE` (180 ms) is the transition length: opacity or transform only. A spinner (`gpui_kit::component::spinner::Spinner`) always turns. The rail's selection fill fades in (`render_rail`).
+- **Segmented control:** `Workspace::segmented(history, cx)` in `sidebar.rs`: `vidro` track, the shown side `vidro_forte` with a `borda_forte` hairline. Open | History under the Sessions and History titles.
+- **Session state glyph:** `status_glyph(state, done, cx)` in `sidebar.rs`: spinner (working), alert (`brasa`), check (`ok`), cross (`erro`), dashed circle (not run). `sub_header` labels a run of rows (Needs you, Working, Done, Drafts) with its count.
+- **Buttons:** default `campo::button(b, cx)` (28 px, glass). Primary `campo::primary(b, cx)`, once per view. Icon only `campo::icon(b)`. Destructive: `campo::danger(b, cx)`: grey like the default button, red label (the theme's `button.danger.*` backgrounds equal `button.*`). Custom fill: `aurora::filled(button, fill, hover, text, cx)`.
 - **Badges, counters:** `aurora::badge(text, cx)` for a neutral label, `campo::badge(text, tone, cx)` for a toned one, `aurora::pill` for a chip, `aurora::soon(cx)` for "Coming soon". The rail count is a literal in `render_rail` (`sessions-badge`: `brasa` fill, `on_boreal` text).
-- **Banners, toasts, alerts:** toasts are `window.push_notification(Notification::warning(text), cx)` (also `success`, `error`); see `crates/wai/src/areas.rs`. Add `.autohide(false)` for failures. Inline alerts in extension panels: `Node::Alert` in `crates/wai/src/ext_panel.rs`, tinted by `campo::tint(tone, cx)`. Needs-you notices use `brasa`; other warnings use `ambar`; failures use `erro`.
+- **Toasts:** `campo::toast::{needs_you, warn, fail, done, info}(title, cx)` return a `Notification` with a tone icon and a semibold title; chain `.message(detail)`, `.action(..)` (a button at the right) and `.autohide(false)` for failures. They sit bottom right above the status bar, 340 px (`app::init` sets the placement), so the update toast never covers the inspector's top. Orange (`needs_you`) is only for a session; Settings, which covers the rail's badge, raises one when a session needs the user. Several stack collapsed until hovered. Inline alerts in extension panels: `Node::Alert` in `crates/wai/src/ext_panel.rs`, tinted by `campo::tint(tone, cx)`.
+- **Alerts and sheets:** `campo::alert(dialog, icon, title, body, cx)` is the macOS alert (300 px, centred, `alert_tile`, no close button) with `campo::alert_actions([...], cx)`: one column of full-width buttons, the blue default first (`campo::primary`), destructive `campo::danger`, Cancel last. `campo::sheet(dialog, icon, title, cx)` is the 420 px form sheet (blue tile, title in a row); its `DialogFooter` ends with Cancel then the one primary. Used by every confirm, Save changes, Revert, Open elsewhere, Clone, the extension consent and index/git-url forms, Uninstall.
+- **Empty and error states:** `campo::empty(icon, title, body, actions, cx)`: 36 px glyph, 15 px title, 12 px line, buttons. The empty pane ("No session open", agent signed out or failed to start) uses it.
 - **Inputs:** gpui-kit `Input::new(&state)` and `Select`, wrapped with `campo::field(el, focused, cx)` (28 px, recessed, 8 radius, hairline; the halo is `campo::halo`). Pass `focused = false` for gpui-kit inputs: they draw the ring from the theme.
 - **Menus:** gpui-kit `PopupMenu`, `PopupMenuItem` and `.dropdown_menu(...)`; context menus via `ContextMenuExt`. Examples: `sidebar.rs` (row menus) and `ext_panel.rs` (`Node::Menu`). They take `noite_2` and the theme.
 - **Sheets, dialogs:** `window.open_dialog(cx, |dialog, window, cx| ...)` with `DialogFooter`. Example with a confirm button: `ext_panel.rs` near line 529, and `extensions_view.rs`. The dialog has one primary button.
+- **Permission sheet:** `permission::frame(title, cx)` is the opaque sheet (`noite`, `borda_forte`, radius 16, shadow, `brasa` tile); `permission::card` adds the diff (`DiffView::render`: file row with `+N -N`, `Pager` "N of M" for several files, `ok`/`erro` tinted lines) and the actions: Reject Always left, the rest right, Allow Once the one `campo::primary`, a number hint on each (keys 1 to 4 answer from the prompt). The question card reuses `frame`.
+- **Transcript:** flat, no turn card. `step_line` (activity line: muted, `tinta` on hover), `output_box` (recessed tool result), `boxed_line`, `user_bubble` (`vidro`). All palette roles, no `is_dark`.
+- **Composer:** one capsule (`prompt-box`): the strip of chips (`composer::strip`, `strip_label`: folder, branch, agent as `vidro` capsules), the field, then the bar (attach, mode, context, model and effort chips, stop, send). The waiting line (`turn-status`) shows the word, the time, then "Esc to stop" at the right.
+- **Capsule tab:** `aurora::capsule_tab(active, cx)`: 26 px, `vidro` fill when selected, `list_hover` under the pointer. Editor tabs (`editor/pane.rs`) and terminal tabs (`terminals.rs`, on the terminal's own colours).
+- **Key cap:** `campo::keycap(text, cx)`: 18 px box, `vidro` fill, hairline. The palette footer ("Return to run").
+- **Editor:** `FileEditor::crumbs` (path under the project, then `Ln N, Col M`, UTF-8 and the language), the notice strips `banner(warn, cx)` in `editor/pane.rs` (neutral `vidro`, or `ambar` at 16% for "Changed on disk" with Reload, Close and the one primary Keep mine; text is `ambar_text`). No indent guides. The gutter is the theme's `editor.gutter.background` (the card fill). Syntax colours are the theme's `syntax` object.
+- **File icons:** `files::file_icon(name)`: Lucide `File`, `FileCode`, `FileText`, `FileCog`, `FileBraces`, muted; folders `Folder` / `FolderOpen` in `ceu`. Used by the Files tree and the Search results.
+- **Search:** capsule field (`campo::field` + `rounded_full`) with the Aa and .* toggles inside; results grouped by file (name, folder, count capsule), one ellipsized line per hit, the match `boreal` at 22%.
+- **Command palette:** a gpui-kit `Command` in a 680 px dialog (`glass`, radius 16). Its own search row is off: the capsule field is an `Input` in the command's header and `palette::filter` keeps the rows whose label holds the text. The selected row is `boreal`: `palette::blue_rows` lends the theme's `accent` while the dialog is open (`restore_accent`, called from `Workspace::render`, gives it back). Each row draws its icon, label and shortcut; the footer is key caps.
+- **Session pane controls:** the drag grip (`session-title`), usage and cost chips and close float over the pane's top edge and show on pane hover (`chat/render.rs` `render_header`). The title is only in the toolbar.
+- **Settings:** a full-window view (`Workspace::settings_view`, drawn in place of the rail, sidebar, panes and inspector; the status bar stays). `settings_view.rs`: a glass nav card (traffic-light gap, search capsule, sections with `campo::tile` icon tiles, selected = `boreal` fill) and an opaque card with the toolbar (Back capsule `settings-close`, page title, "Esc closes settings") over a `control_recessed` page with inset groups (`card`: `noite_2`, radius 10; `titled` adds the heading and help text). Esc and Back emit `SettingsEvent::Close`; New session and Filter close it too. Rows are `setting` (label + hint left, control right). The search is global: the nav lists only pages with matches and their counts, the pane stacks the matching rows per page, `campo::marked` marks hits. The extensions manager is its Extensions page.
+- **Segmented control:** `campo::segmented(options, on_pick, cx)`: `vidro` track, chosen capsule `noite` with a `borda_forte` hairline. Settings Mode and Processing.
+- **Status line:** `campo::status(tone, busy, text, cx)`: toned icon (check `ok`, alert `ambar`, cross `erro`, dashed circle, spinner while busy) and `tinta_2` words. No dots.
+- **Tile colours:** `Palette` keys `tile.grey`, `tile.purple`, `tile.teal`, `tile.pink`, `tile.indigo` (blue, orange and green reuse `boreal`, `brasa`, `ok`); glyph is `noite`.
 - **Resize handles:** `aurora::handle()`: draws nothing at rest, a `drag_border` line while dragged.
 - **Bottom-bar item:** `bars::bottom_item(id, &status, icon, clickable, cx)`; extension items go through `bars::ext_item`.
 
@@ -123,7 +144,7 @@ Window anatomy, left to right and top to bottom:
 - **Sidebar:** the active tab's body, with `panel_title` on the top row. Sessions are in `render_sessions`.
 - **Toolbar:** `Workspace::render_top_bar`, `topbar.rs`. Pane title left, status capsule centre (project, branch, status), actions right. It sits inside the main panel, not across the window.
 - **Content:** panes are `aurora::card` in an `h_resizable`, with the terminal below (`TERMINAL_HEIGHT` 288). All assembled in `Workspace::render`, `crates/wai/src/workspace.rs`.
-- **Inspector:** `render_agents` (`agents_view.rs`), shown when `agents_right` is on, in `agents-panel`.
+- **Inspector:** `render_agents` (`agents_view.rs`), on by default (`agents_right`), in `agents-panel`: Context (`context_section`), the Agents cards, Proposed changes (`changes_section`). `section(title, body, cx)` is its hairline-topped block.
 - **Status bar:** `render_bottom_bar`, `bars.rs`. Built-in items (MCP, usage, version) plus extension items declared with `bar = "bottom"`.
 
 `crates/wai/src/layout.rs` is not window layout: it is the rules for dropping a session onto a pane.
@@ -134,13 +155,17 @@ Extensions do not style themselves. They send nodes and the host draws them with
 
 | Tone | Colour | Where it shows |
 |---|---|---|
-| `neutral` | `muted_foreground` | default |
-| `info` | theme `info` (blue) | `ext_panel::tone_color`, `campo::tint` |
-| `success` | theme `success` (`ok`, green) | same |
-| `warning` | theme `warning` (`ambar`) | same |
-| `danger` | theme `danger` (`erro`) | same; an `alert` with `neutral` also draws as danger |
+| `neutral` | `nevoa` | default |
+| `info` | `ceu` (blue) | `campo::tone_color`, `campo::tint` |
+| `success` | `ok` (green) | same |
+| `warning` | `ambar` (yellow) | same |
+| `danger` | `erro` (red) | same; an `alert` with `neutral` also draws as danger |
 
 An extension's `needs you` signal is not a tone. Orange is reserved for sessions, so an extension asks for attention with `warning`. Button `style`: `primary` is the one blue button, `danger` uses `campo::danger`. Bar items go through `bars::ext_item`.
+
+**Nodes (part 6a).** A `card` and a framed `column` are `campo::card` (`noite_2`, `borda`, radius 10; selected = `boreal` border and 10% fill). A non-plain `list` is one group: `noite_2` rows with a hairline between, the ends rounded; plain rows float, selected = `boreal` 14%, hover `vidro_forte`. `table`: sentence-case 12 px heads over a `borda_forte` hairline, every other row a `tinta` 4.5% stripe, the last column right-aligned. `badge` is a capsule with a glyph for each tone (`campo::tag`). `alert` is a flat tinted row with a tone icon. `progress` is `boreal` on `vidro_forte`, `ambar` or `erro` by `tone`. Tabs and segmented selects are the `vidro` capsule track with a `noite` chosen pill. `log` is recessed with no border. `bubble` is `noite_2` tinted by tone with an outlined tail. Capsule fields: `campo::field` is `rounded_full`. `pixels` palette names map in `campo::swatch`: `ink`=`tinta`, `dim`=`nevoa`, `accent`=`boreal`, `signal`=`brasa`, `ok`, `warn`=`ambar`, `danger`=`erro`, `info`=`ceu`, `plate-1..6` and `plate-ink` (palette keys `plate.1..6`, `plate.ink`).
+
+**Extensions manager.** `extensions_view/page.rs`: list (Installed or Available `campo::segmented_fill`, tile 32, state word with glyph, grey Update, Manage menu) and detail (tile 64, Update primary, Disable grey, Uninstall `campo::danger`, crash card with Restart and Copy Log, two-column facts, the "Show <name>'s panel in the sidebar bar" checkbox that drives the rail's hidden set, segmented Details/Features/Permissions, permission rows with tile icons). Tiles use `Tile` colours, never orange.
 
 ## Checklist for a new component
 
@@ -159,12 +184,13 @@ An extension's `needs you` signal is not a tone. Orange is reserved for sessions
 
 Surfaces that still have the old look, in plan order:
 
-- Sidebar content: Open/History segmented control, Needs You / Working / Done / Drafts sections, 2-line rows with a state glyph. History is still a rail item. The rail "More" item is not built.
-- Rail and sidebar are two glass cards, not one panel. The inspector is not yet a glass panel and is off by default (`agents_right: false`).
-- Chat surface: activity viewer lines, the attached permission sheet with its diff, composer capsule row. Many `is_dark()` branches remain.
-- Editor, search, command palette, settings, extensions manager and panels, dialogs, toasts and empty states.
+- Sidebar: History is still also a rail item; the footer lacks the template and more buttons; work-area and group rows keep their old look; no row-selection fade.
+- `shadow-panel` is on the rail, sidebar, agents panel and settings nav (`aurora::panel_shadow`, in the card's padded wrapper). gpui paints a shadow under a translucent fill, so it is painted in four content-masked strips around the card, never under it.
+- Chat surface: the sheet floats over the transcript bottom instead of being attached to the turn. Remaining `is_dark()` in `edits.rs` and `view.rs` none; `aurora::tab`, `card`, `pill`, `badge`, `soon` still branch.
+- Draft and start-screen states keep their part 5 look; the draft's error and clone states are not the mockup's `empty` card.
 - Light mode keeps the old chrome of the plain `card`; not tuned.
-- Fonts: the system font is not the default yet, Nunito remains, and the themes are still named "wai Aurora".
-- `campo::danger` is still a red tint; `campo::label` still uppercases; `aurora::pill` is 26 px, not the 38 px toolbar capsule; status bar items are 5 px rounded, not capsules.
+- The themes are still named "wai Aurora" on purpose.
+- Status bar items are 5 px rounded, not capsules. Middle dots remain in a few accessibility labels (`agents_view::summary`, the agents toggle).
 - Extension repos are not restyled. `wai-rotinas` has a new bottom item; it needs a `chore:` release.
+- Editor: the terminal keeps its dark ground (`DEFAULT_BG` in `wai-terminal`) in light mode; no git status letters in the Files tree; no file filter field in Search; the palette selection is the grey `list_active`, not a blue fill; no add/del line backgrounds inside the editor (none exist there).
 - No palette key yet for the diff pair (add/del), the yellow text colour or a segmented-control track.

@@ -381,17 +381,19 @@ fn api_versions() {
     assert!(with_api("\"1.15\"", "").is_ok());
     assert!(with_api("\"1.16\"", "").is_ok());
     assert!(with_api("\"1.17\"", "").is_ok());
-    let newer = with_api("\"1.18\"", "").unwrap_err();
+    assert!(with_api("\"1.18\"", "").is_ok());
+    assert!(with_api("\"1.19\"", "").is_ok());
+    let newer = with_api("\"1.20\"", "").unwrap_err();
     assert_eq!(
         newer.to_string(),
-        "Go Tools needs a newer wai (extension API 1.18; this wai has 1.17)"
+        "Go Tools needs a newer wai (extension API 1.20; this wai has 1.19)"
     );
     // Even when the newer API's fields would fail the strict parse.
     assert_eq!(
         with_api("\"2.0\"", "\nfuture = true\n")
             .unwrap_err()
             .to_string(),
-        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.17)"
+        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.19)"
     );
     // Numeric, not lexical: 1.20 is newer than 1.12, and 1.9 older.
     assert!(matches!(
@@ -626,12 +628,63 @@ fn mentions_permission_parses() {
 }
 
 #[test]
-fn api_is_1_17() {
-    assert_eq!(API, "1.17");
+fn api_is_1_19() {
+    assert_eq!(API, "1.19");
     let with_api = |api: &str| parse(&format!("api = \"{api}\"\n{FULL}"));
-    assert!(with_api("1.17").is_ok());
+    assert!(with_api("1.19").is_ok());
     assert_eq!(
-        with_api("1.18").unwrap_err().to_string(),
-        "Go Tools needs a newer wai (extension API 1.18; this wai has 1.17)"
+        with_api("1.20").unwrap_err().to_string(),
+        "Go Tools needs a newer wai (extension API 1.20; this wai has 1.19)"
     );
+}
+
+#[test]
+fn requirement_probes_parse_and_are_checked() {
+    let head = "id = \"x\"\nname = \"X\"\nversion = \"1\"\n";
+    let m = parse(&format!(
+        "{head}[requires]\ncommands = [\"npx\"]\napps = [\"Google Chrome\"]\n"
+    ))
+    .unwrap();
+    assert_eq!(m.requires.commands, ["npx"]);
+    assert_eq!(m.requires.apps, ["Google Chrome"]);
+    for bad in [
+        "commands = [\"a/b\"]",
+        "commands = [\"-x\"]",
+        "commands = [\"a b\"]",
+        "commands = [\"\"]",
+        "apps = [\"../x\"]",
+        "apps = [\"a/b\"]",
+        "apps = [\".hidden\"]",
+        "commands = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\"]",
+    ] {
+        assert!(
+            parse(&format!("{head}[requires]\n{bad}\n")).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn requirement_probe_finds_a_command_and_an_app() {
+    let requires = Requires {
+        commands: vec!["sh".into(), "wai-no-such-program-7c1e".into()],
+        apps: vec!["Wai No Such App 7c1e".into()],
+        ..Requires::default()
+    };
+    let found = requires.probe();
+    assert!(found[0].found.is_some() && !found[0].app);
+    assert!(found[1].found.is_none());
+    assert!(found[2].found.is_none() && found[2].app);
+    if let Ok(dir) = std::fs::read_dir("/Applications")
+        && let Some(app) = dir.flatten().find_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            name.strip_suffix(".app").map(str::to_owned)
+        })
+    {
+        let requires = Requires {
+            apps: vec![app],
+            ..Requires::default()
+        };
+        assert!(requires.probe()[0].found.is_some());
+    }
 }

@@ -903,7 +903,7 @@ impl ChatModel {
         ix - before..ix + after
     }
 
-    /// A run of steps as the grouped mode heads it: `3 steps · <each tool's title once>`. A
+    /// A run of steps as the grouped mode heads it: `3 steps: <each tool's title once>`. A
     /// subagent's calls, shown only in its drawer, are not counted.
     pub fn run_label(&self, run: Range<usize>) -> String {
         let items = self.items.get(run).unwrap_or_default();
@@ -922,8 +922,8 @@ impl ChatModel {
             }
         }
         match titles.is_empty() {
-            true => format!("{steps} · Thinking"),
-            false => format!("{steps} · {}", titles.join(", ")),
+            true => format!("{steps}: Thinking"),
+            false => format!("{steps}: {}", titles.join(", ")),
         }
     }
 
@@ -1386,7 +1386,7 @@ mod tests {
         assert_eq!(steps, [false, true, true, true, true, false]);
         assert!(!m.items[3].is_edit(), "not written yet");
         assert_eq!(m.run(2, ChatItem::is_step), 1..5);
-        assert_eq!(m.run_label(1..5), "4 steps · t, Edit /p/a");
+        assert_eq!(m.run_label(1..5), "4 steps: t, Edit /p/a");
 
         m.apply(&SessionEvent::ToolCallUpdate(ToolCallPatch {
             id: "e".into(),
@@ -1398,9 +1398,9 @@ mod tests {
         assert!(m.items[3].is_edit() && !m.items[3].is_step());
         assert_eq!(m.run(2, ChatItem::is_step), 1..3);
         assert_eq!(m.run(4, ChatItem::is_step), 4..5);
-        assert_eq!(m.run_label(1..3), "2 steps · t");
-        assert_eq!(m.run_label(4..5), "1 step · t");
-        assert_eq!(m.run_label(1..2), "1 step · Thinking");
+        assert_eq!(m.run_label(1..3), "2 steps: t");
+        assert_eq!(m.run_label(4..5), "1 step: t");
+        assert_eq!(m.run_label(1..2), "1 step: Thinking");
     }
 
     #[test]
@@ -1415,7 +1415,7 @@ mod tests {
         ));
         m.apply(&call("2", "Read README.md", ToolStatus::Completed, None));
         m.apply(&call("3", "`git status`", ToolStatus::Completed, None));
-        assert_eq!(m.run_label(1..4), "3 steps · git status, Read README.md");
+        assert_eq!(m.run_label(1..4), "3 steps: git status, Read README.md");
     }
 
     #[test]

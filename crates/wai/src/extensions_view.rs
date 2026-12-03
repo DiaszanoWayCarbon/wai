@@ -5,13 +5,14 @@
 mod page;
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 // A manifest's text goes through `clamp`: a hostile one cannot push the permissions out of the
@@ -21,6 +22,7 @@ use wai_ext::panel::clamp;
 use wai_ext::{ExtId, ExtStore, Installed, Permission, RequiredPlugin, Source, Staged};
 use wai_settings::{Change, Settings, write_change};
 
+use crate::campo;
 use crate::claude_plugins::{self, INSTALL_TIMEOUT};
 use crate::ext_host::ExtHost;
 use crate::marketplace::{self, Entry, Listings};
@@ -43,6 +45,23 @@ pub fn permission_text(permission: &Permission) -> String {
         Permission::Listen => "Listen for connections on a network port".into(),
         Permission::Fs(path) => format!("Access {} (not enforced)", path.display()),
         Permission::Events(id) => format!("Receive events from the {} extension", id.as_str()),
+    }
+}
+
+/// A permission's icon in the extension's page.
+pub fn permission_icon(permission: &Permission) -> Lucide {
+    match permission {
+        Permission::Process => Lucide::Terminal,
+        Permission::SessionsRead | Permission::SessionsControl | Permission::SessionsContent => {
+            Lucide::MessagesSquare
+        }
+        Permission::Mentions => Lucide::AtSign,
+        Permission::Notify => Lucide::Bell,
+        Permission::Panels | Permission::Bar => Lucide::LayoutPanelTop,
+        Permission::Network => Lucide::Globe,
+        Permission::Listen => Lucide::Radio,
+        Permission::Fs(_) => Lucide::Folder,
+        Permission::Events(_) => Lucide::Plug,
     }
 }
 
@@ -112,11 +131,26 @@ pub struct ExtensionsView {
     /// The extension whose page shows; `current` falls back when it is gone.
     selected: Option<ExtId>,
     tab: DetailTab,
-    /// INSTALLED, AVAILABLE.
-    closed: [bool; 2],
+    /// Installed or Available.
+    list: ListTab,
+    /// The rail keys (`<ext>/<panel>`) the workspace hides; see `ToggleRail`.
+    hidden: BTreeSet<String>,
     _host_changed: Subscription,
     _search_changed: Subscription,
 }
+
+/// The list's two views.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListTab {
+    Installed,
+    Available,
+}
+
+/// The user ticked or cleared "Show <name>'s panel in the sidebar bar": the panels' rail keys,
+/// and whether they are shown from now on. The workspace owns what the rail hides.
+pub struct ToggleRail(pub Vec<String>, pub bool);
+
+impl EventEmitter<ToggleRail> for ExtensionsView {}
 
 /// The tabs of an extension's page; a listing has only Details.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,7 +183,8 @@ impl ExtensionsView {
             search,
             selected: None,
             tab: DetailTab::Details,
-            closed: [false; 2],
+            list: ListTab::Installed,
+            hidden: BTreeSet::new(),
         }
     }
 
@@ -229,7 +264,7 @@ impl ExtensionsView {
                 this.staging = None;
                 cx.notify();
                 let refused = |e: String, window: &mut Window, cx: &mut App| {
-                    let notice = Notification::error(format!("Could not install: {e}"));
+                    let notice = campo::toast::fail(format!("Could not install: {e}"), cx);
                     window.push_notification(notice.autohide(false), cx)
                 };
                 let staged = match staged {
@@ -322,29 +357,28 @@ impl ExtensionsView {
                         .child(d)
                 }));
             let (install, this) = (pending.clone(), this.clone());
-            dialog.title(format!("{verb} {name}?")).child(body).footer(
-                DialogFooter::new()
-                    .child(
-                        Button::new("consent-cancel")
-                            .label("Cancel")
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("consent-install")
-                            .primary()
-                            .label(verb)
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                let Some(staged) = install.borrow_mut().0.take() else {
-                                    return;
-                                };
-                                this.update(cx, |this, cx| {
-                                    this.install(staged, updating, window, cx)
-                                })
-                                .ok();
-                            }),
-                    ),
-            )
+            let cancel = campo::button(
+                Button::new("consent-cancel")
+                    .label("Cancel")
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                cx,
+            );
+            let go = campo::primary(
+                Button::new("consent-install")
+                    .label(verb)
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        let Some(staged) = install.borrow_mut().0.take() else {
+                            return;
+                        };
+                        this.update(cx, |this, cx| this.install(staged, updating, window, cx))
+                            .ok();
+                    }),
+                cx,
+            );
+            campo::sheet(dialog, Lucide::Blocks, format!("{verb} {name}?"), cx)
+                .child(body)
+                .footer(DialogFooter::new().child(cancel).child(go))
         });
     }
 
@@ -376,11 +410,11 @@ impl ExtensionsView {
             Ok(()) => {
                 self.install_required(required, window, cx);
                 let did = if updating { "Updated" } else { "Installed" };
-                Notification::success(format!("{did} {name}"))
+                campo::toast::done(format!("{did} {name}"), cx)
             }
             Err(e) => {
                 let did = if updating { "update" } else { "install" };
-                Notification::error(format!("Could not {did} {name}: {e}")).autohide(false)
+                campo::toast::fail(format!("Could not {did} {name}: {e}"), cx).autohide(false)
             }
         };
         window.push_notification(notice, cx);
@@ -413,11 +447,12 @@ impl ExtensionsView {
                 cx.update(|window, cx| {
                     let notice = match done {
                         Ok(()) => {
-                            Notification::success(format!("Installed Claude Code plugin {name}"))
+                            campo::toast::done(format!("Installed Claude Code plugin {name}"), cx)
                         }
-                        Err(e) => Notification::error(format!(
-                            "Could not install Claude Code plugin {name}: {e}"
-                        ))
+                        Err(e) => campo::toast::fail(
+                            format!("Could not install Claude Code plugin {name}: {e}"),
+                            cx,
+                        )
                         .autohide(false),
                     };
                     window.push_notification(notice, cx);
@@ -457,25 +492,26 @@ impl ExtensionsView {
                     .child("A GitHub repo (owner/repo) or an https URL."),
             );
             let this = this.clone();
-            dialog.title("Add an extension index").child(body).footer(
-                DialogFooter::new()
-                    .child(
-                        Button::new("index-cancel")
-                            .label("Cancel")
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("index-add")
-                            .primary()
-                            .label("Add")
-                            .disabled(index_url(&input).is_none())
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                this.update(cx, |this, cx| this.add_index(&input, window, cx))
-                                    .ok();
-                            }),
-                    ),
-            )
+            let cancel = campo::button(
+                Button::new("index-cancel")
+                    .label("Cancel")
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                cx,
+            );
+            let add = campo::primary(
+                Button::new("index-add")
+                    .label("Add")
+                    .disabled(index_url(&input).is_none())
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        this.update(cx, |this, cx| this.add_index(&input, window, cx))
+                            .ok();
+                    }),
+                cx,
+            );
+            campo::sheet(dialog, Lucide::Link, "Add an extension index", cx)
+                .child(body)
+                .footer(DialogFooter::new().child(cancel).child(add))
         });
     }
 
@@ -490,25 +526,26 @@ impl ExtensionsView {
                     .child("wai clones it, then shows what it asks for before it installs."),
             );
             let this = this.clone();
-            dialog.title("Install from a git URL").child(body).footer(
-                DialogFooter::new()
-                    .child(
-                        Button::new("git-cancel")
-                            .label("Cancel")
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("git-install")
-                            .primary()
-                            .label("Install")
-                            .disabled(empty)
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                this.update(cx, |this, cx| this.install_url(window, cx))
-                                    .ok();
-                            }),
-                    ),
-            )
+            let cancel = campo::button(
+                Button::new("git-cancel")
+                    .label("Cancel")
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                cx,
+            );
+            let install = campo::primary(
+                Button::new("git-install")
+                    .label("Install")
+                    .disabled(empty)
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        this.update(cx, |this, cx| this.install_url(window, cx))
+                            .ok();
+                    }),
+                cx,
+            );
+            campo::sheet(dialog, Lucide::GitFork, "Install from a git URL", cx)
+                .child(body)
+                .footer(DialogFooter::new().child(cancel).child(install))
         });
     }
 
@@ -519,7 +556,7 @@ impl ExtensionsView {
         };
         match write_change(&self.config_dir, &Change::AddIndex(url)) {
             Err(e) => {
-                let notice = Notification::warning(format!("Could not save settings: {e}"));
+                let notice = campo::toast::warn(format!("Could not save settings: {e}"), cx);
                 window.push_notification(notice, cx);
             }
             Ok(()) => {
@@ -559,10 +596,50 @@ impl ExtensionsView {
         }
     }
 
+    /// `WAI_SHOT_EXTENSIONS=<id>[:<tab>][@available]`: that extension's page on that tab (details,
+    /// features, permissions), on the Available list with `@available`.
+    #[cfg(feature = "screenshot")]
+    pub(crate) fn pick(&mut self, spec: &str, cx: &mut Context<Self>) {
+        let (spec, available) = match spec.strip_suffix("@available") {
+            Some(spec) => (spec, true),
+            None => (spec, false),
+        };
+        let (id, tab) = spec.split_once(':').unwrap_or((spec, "details"));
+        if let Ok(id) = ExtId::new(id) {
+            self.selected = Some(id);
+        }
+        self.tab = match tab {
+            "features" => DetailTab::Features,
+            "permissions" => DetailTab::Permissions,
+            _ => DetailTab::Details,
+        };
+        self.list = if available {
+            ListTab::Available
+        } else {
+            ListTab::Installed
+        };
+        cx.notify();
+    }
+
+    /// What the workspace hides from the rail, for the "sidebar bar" checkbox.
+    pub(crate) fn set_hidden(&mut self, hidden: BTreeSet<String>, cx: &mut Context<Self>) {
+        if self.hidden != hidden {
+            self.hidden = hidden;
+            cx.notify();
+        }
+    }
+
+    /// Stops the extension's process; the host starts it again from the same folder.
+    fn restart(&mut self, id: &ExtId, cx: &mut Context<Self>) {
+        self.host.update(cx, |host, cx| host.stop(id, cx));
+        self.sync_host(cx);
+        cx.notify();
+    }
+
     fn set_enabled(&mut self, id: &ExtId, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(e) = self.store.set_enabled(id, on) {
             let notice = format!("Could not change {}: {e}", id.as_str());
-            window.push_notification(Notification::error(notice), cx);
+            window.push_notification(campo::toast::fail(notice, cx), cx);
         }
         self.sync_host(cx);
         cx.notify();
@@ -570,6 +647,45 @@ impl ExtensionsView {
 
     /// Its process is killed first (Review Focus 3). The folder leaves `extensions/` at once;
     /// its files are deleted off the main thread.
+    /// Asks first: an uninstall deletes the extension's folder.
+    pub(crate) fn confirm_uninstall(
+        &mut self,
+        id: &ExtId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = (self.store.list().into_iter())
+            .find(|e| e.manifest.id == *id)
+            .map_or(id.as_str().to_string(), |e| {
+                clamp(&e.manifest.name, NAME_CHARS)
+            });
+        let (this, id) = (cx.entity().downgrade(), id.clone());
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let (this, id) = (this.clone(), id.clone());
+            let go = campo::danger(Button::new("uninstall-confirm").label("Uninstall"), cx)
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    this.update(cx, |this, cx| this.uninstall(&id, window, cx))
+                        .ok();
+                });
+            let cancel = campo::button(
+                Button::new("uninstall-cancel")
+                    .label("Cancel")
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                cx,
+            );
+            let body = "Its folder and settings are deleted.";
+            campo::alert(
+                dialog,
+                Lucide::Blocks,
+                format!("Uninstall {name}?"),
+                body,
+                cx,
+            )
+            .footer(campo::alert_actions([go, cancel], cx))
+        });
+    }
+
     fn uninstall(&mut self, id: &ExtId, window: &mut Window, cx: &mut Context<Self>) {
         self.host.update(cx, |host, cx| host.stop(id, cx));
         match self.store.uninstall(id) {
@@ -578,7 +694,7 @@ impl ExtensionsView {
                 .detach(),
             Err(e) => {
                 let notice = format!("Could not uninstall {}: {e}", id.as_str());
-                window.push_notification(Notification::error(notice).autohide(false), cx);
+                window.push_notification(campo::toast::fail(notice, cx).autohide(false), cx);
             }
         }
         cx.notify();
@@ -768,6 +884,7 @@ pub(crate) mod tests {
         click(("ext-enabled", 0usize), cx);
         assert!(!installed(&view, cx)[0].enabled);
         click(("ext-uninstall", 0usize), cx);
+        click("uninstall-confirm", cx);
         assert!(installed(&view, cx).is_empty());
         assert!(!config.join("extensions/sample").exists());
         assert_eq!(staged(&config), 0, "deleted off the main thread");
@@ -947,6 +1064,7 @@ pub(crate) mod tests {
         let second = started(&pid_file, cx);
 
         click(("ext-uninstall", 0usize), cx);
+        click("uninstall-confirm", cx);
         wait_gone(&second);
         assert_eq!(host.read_with(cx, |h, _| h.status(&id).cloned()), None);
     }
@@ -1089,6 +1207,7 @@ pub(crate) mod tests {
             "the user's index, and the official one failing"
         );
 
+        click("ext-list-available", cx);
         click(("ext-available", 0usize), cx);
         assert!(consent(cx), "no consent dialog");
         cx.update(|window, cx| window.render_frame(cx));
@@ -1122,6 +1241,7 @@ pub(crate) mod tests {
             &entry("sample", "1.3.0", &url, &sha),
         );
         click("ext-refresh", cx);
+        click("ext-list-installed", cx);
         click(("ext-update", 0usize), cx);
         assert!(consent(cx), "no update dialog");
         cx.update(|window, cx| window.render_frame(cx));
@@ -1420,22 +1540,43 @@ pub(crate) mod tests {
         let (_, view, cx) = shown(&config, cx);
         search(&view, "sample", cx);
         assert!(!shows("ext-no-match: installed", cx));
+        click("ext-list-available", cx);
         assert!(shows("ext-no-match: available", cx));
         search(&view, "other", cx);
-        assert!(shows("ext-no-match: installed", cx));
         assert!(!shows("ext-no-match: available", cx));
+        click("ext-list-installed", cx);
+        assert!(shows("ext-no-match: installed", cx));
+    }
+
+    /// "Show <name>'s panel in the sidebar bar" hides and shows the extension's rail icon.
+    #[gpui_kit::test]
+    fn rail_checkbox_hides_the_panel_from_the_rail(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let paneled = format!(
+            "{PLAIN}permissions = [\"panels\"]\n[[contributes.panels]]\nid = \"main\"\ntitle = \"Sample\"\n"
+        );
+        install_all(&config, tmp.path(), &[&paneled]);
+        let (workspace, _, cx) = shown(&config, cx);
+        let key = "sample/main";
+        assert!(workspace.read_with(cx, |w, _| w.shown(key)));
+        click(("ext-rail", 0usize), cx);
+        assert!(!workspace.read_with(cx, |w, _| w.shown(key)));
+        cx.update(|window, cx| window.render_frame(cx));
+        click(("ext-rail", 0usize), cx);
+        assert!(workspace.read_with(cx, |w, _| w.shown(key)));
     }
 
     #[gpui_kit::test]
-    fn sections_collapse(cx: &mut TestAppContext) {
+    fn list_tabs_switch_between_installed_and_available(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
         let config = tmp.path().join("config");
         install_all(&config, tmp.path(), &[PLAIN]);
         let (_, _, cx) = shown(&config, cx);
         assert!(has(("ext-row", 0usize), cx));
-        click("ext-section-installed", cx);
+        click("ext-list-available", cx);
         assert!(!has(("ext-row", 0usize), cx));
-        click("ext-section-installed", cx);
+        click("ext-list-installed", cx);
         assert!(has(("ext-row", 0usize), cx));
     }
 
@@ -1474,7 +1615,7 @@ pub(crate) mod tests {
         assert!(has(("ext-update", 0usize), cx));
         assert!(!has(("ext-listing", 0usize), cx));
         assert_eq!(view.read_with(cx, |v, _| v.updates()), 1);
-        assert!(settings.read_with(cx, |s, cx| s.nav_dot(Section::Extensions, cx)));
+        assert!(settings.read_with(cx, |s, cx| s.nav_updates(Section::Extensions, cx) > 0));
         assert!(shows("settings-nav-dot-extensions", cx));
     }
 
@@ -1533,6 +1674,7 @@ pub(crate) mod tests {
         click(("ext-row", 1usize), cx);
         assert!(shows("ext-detail: other", cx));
         click(("ext-uninstall", 1usize), cx);
+        click("uninstall-confirm", cx);
         assert_eq!(installed(&view, cx).len(), 1);
         assert!(shows("ext-detail: sample", cx));
     }

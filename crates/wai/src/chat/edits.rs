@@ -20,8 +20,8 @@ use std::rc::Rc;
 use std::time::Duration;
 use std::{fmt, fs, io, iter};
 
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
@@ -407,7 +407,7 @@ impl ChatSession {
             .rounded(px(12.))
             .child(
                 div()
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(format!("Edits ({count})")),
             )
             .children(rows)
@@ -503,24 +503,21 @@ impl ChatSession {
             }
             let (this, undo) = (this.clone(), undo.clone());
             let body = div().debug_selector(move || says.into()).child(body);
-            dialog.title(title.clone()).child(body).footer(
-                DialogFooter::new()
-                    .child(campo::button(
-                        Button::new("cancel")
-                            .label("Cancel")
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                        cx,
-                    ))
-                    .child(
-                        campo::danger(Button::new("revert-confirm").label("Revert"), cx)
-                            .track_focus(&focus)
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                this.update(cx, |this, cx| this.revert_file(ix, file, &undo, cx))
-                                    .ok();
-                            }),
-                    ),
-            )
+            let revert = campo::danger(Button::new("revert-confirm").label("Revert"), cx)
+                .track_focus(&focus)
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    this.update(cx, |this, cx| this.revert_file(ix, file, &undo, cx))
+                        .ok();
+                });
+            let cancel = campo::button(
+                Button::new("cancel")
+                    .label("Cancel")
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                cx,
+            );
+            campo::alert(dialog, Lucide::Undo2, title.clone(), body, cx)
+                .footer(campo::alert_actions([revert, cancel], cx))
         });
     }
 

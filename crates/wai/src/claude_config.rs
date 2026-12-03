@@ -5,13 +5,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 use wai_settings::claude::{
     Stamp, WriteError, parse_mcp_list, project_key_for, read_claude, set_mcp_enabled,
     set_plugin_enabled,
 };
 
+use crate::campo;
 use crate::settings_view::claude::McpCheck;
 use crate::workspace::Workspace;
 
@@ -118,13 +118,15 @@ impl Workspace {
                 .await;
             this.update_in(cx, |this, window, cx| {
                 let notice = match result {
-                    Ok(_) => Notification::success("Applies to new Claude sessions"),
-                    Err(WriteError::Changed) => Notification::warning(
+                    Ok(_) => campo::toast::done("Applies to new Claude sessions", cx),
+                    Err(WriteError::Changed) => campo::toast::warn(
                         "Claude's settings changed since they were shown; showing them again",
+                        cx,
                     ),
-                    Err(e) => Notification::warning(format!(
-                        "Could not change ~/.claude/settings.json: {e}"
-                    )),
+                    Err(e) => campo::toast::warn(
+                        format!("Could not change ~/.claude/settings.json: {e}"),
+                        cx,
+                    ),
                 };
                 window.push_notification(notice, cx);
                 this.write_done(cx);
@@ -160,12 +162,13 @@ impl Workspace {
                 .await;
             this.update_in(cx, |this, window, cx| {
                 let notice = match result {
-                    Ok(()) => Notification::success("Applies to new Claude sessions"),
-                    Err(WriteError::Changed) => Notification::warning(
+                    Ok(()) => campo::toast::done("Applies to new Claude sessions", cx),
+                    Err(WriteError::Changed) => campo::toast::warn(
                         "Could not change ~/.claude.json: Claude was writing it; try again",
+                        cx,
                     ),
                     Err(e) => {
-                        Notification::warning(format!("Could not change ~/.claude.json: {e}"))
+                        campo::toast::warn(format!("Could not change ~/.claude.json: {e}"), cx)
                     }
                 };
                 window.push_notification(notice, cx);

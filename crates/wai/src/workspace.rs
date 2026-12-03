@@ -1,11 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, h_resizable, resizable_panel, v_flex,
     v_resizable,
@@ -42,19 +41,18 @@ use crate::editor::{self, EditorPane, Emptied, FileEditor, Saved, TabsChanged, r
 use crate::ext_host::{ExtHost, ExtMention, ExtStatus, PanelIcon, SessionCall};
 use crate::ext_panel::ExtPanel;
 use crate::ext_sessions::{self, Feed};
-use crate::extensions_view::{ExtensionsView, InstallPlugin};
+use crate::extensions_view::{ExtensionsView, InstallPlugin, ToggleRail};
 use crate::files::{FileTree, OpenFile};
 use crate::git;
 use crate::layout::{self, Slot, Zone};
-use crate::notify::{self, should_notify};
+use crate::notify::{self, NotifyKind, should_notify};
 use crate::search_view::{OpenMatch, SearchView};
 use crate::settings_view::{
-    AgentRow, RowStatus, Section, SettingsData, SettingsEvent, SettingsView, open_modal,
+    AgentRow, RowStatus, Section, SettingsData, SettingsEvent, SettingsView,
 };
 use crate::sidebar::{GROUP_COLORS, SidebarTab, canonical};
 use crate::terminal_view;
 use crate::terminals::TerminalTab;
-use crate::topbar::BRAND;
 use crate::update::{self, Outcome, UpdateStatus};
 use crate::{aurora, campo};
 
@@ -271,7 +269,8 @@ pub struct Workspace {
     watch: Option<(ProjectWatcher, Task<()>)>,
     settings_watch: Option<(ProjectWatcher, Task<()>)>,
     /// The open Settings modal; the dialog owns the view.
-    settings_view: Option<WeakEntity<SettingsView>>,
+    /// The open Settings page: it replaces the rail, sidebar, panes and inspector.
+    settings_view: Option<Entity<SettingsView>>,
     /// The load notices already shown: a reload pushes only new ones.
     load_notices: Vec<String>,
     /// The enabled extensions' theme files, as the last `appearance::apply` got them.
@@ -490,7 +489,7 @@ impl Workspace {
             claude_program: None,
             registry,
             agents,
-            agents_right: false,
+            agents_right: true,
             agents_collapsed: false,
             sidebar_hidden: false,
             prompt_slots: PromptSlots::default(),
@@ -650,7 +649,7 @@ impl Workspace {
             Ok((new, notices)) => self.apply_settings(new, notices, window, cx),
             Err(e) => {
                 let text = e.to_string();
-                window.push_notification(Notification::warning(text.clone()), cx);
+                window.push_notification(campo::toast::warn(text.clone(), cx), cx);
                 self.settings_error = Some(text);
                 self.sync_settings_view(cx);
             }
@@ -695,7 +694,7 @@ impl Workspace {
         self.enforce(cx);
         for notice in &notices {
             if !self.load_notices.contains(notice) {
-                let shown = Notification::warning(notice.clone()).autohide(false);
+                let shown = campo::toast::warn(notice.clone(), cx).autohide(false);
                 window.push_notification(shown, cx);
             }
         }
@@ -737,7 +736,7 @@ impl Workspace {
         window.refresh();
         for notice in &notices {
             if !self.load_notices.contains(notice) {
-                let shown = Notification::warning(notice.clone()).autohide(false);
+                let shown = campo::toast::warn(notice.clone(), cx).autohide(false);
                 window.push_notification(shown, cx);
                 self.load_notices.push(notice.clone());
             }
@@ -762,7 +761,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         for notice in &notices {
-            let shown = Notification::warning(notice.clone()).autohide(false);
+            let shown = campo::toast::warn(notice.clone(), cx).autohide(false);
             window.push_notification(shown, cx);
         }
         self.load_notices = notices;
@@ -815,7 +814,7 @@ impl Workspace {
         };
         let text = approval_text(&approval);
         let this = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, _| {
+        window.open_dialog(cx, move |dialog, _, cx| {
             let answer = |allow: bool| {
                 let (this, approval) = (this.clone(), approval.clone());
                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -827,26 +826,22 @@ impl Workspace {
             let title = div()
                 .debug_selector(|| "approval-title".into())
                 .child("Run a new command?");
-            dialog
-                .close_button(false)
+            let allow = campo::primary(
+                Button::new("approval-allow")
+                    .label("Allow")
+                    .on_click(answer(true)),
+                cx,
+            );
+            let deny = campo::button(
+                Button::new("approval-deny")
+                    .label("Don't allow")
+                    .on_click(answer(false)),
+                cx,
+            );
+            campo::alert(dialog, Lucide::Terminal, title, text.clone(), cx)
                 .overlay_closable(false)
                 .keyboard(false)
-                .title(title)
-                .child(text.clone())
-                .footer(
-                    DialogFooter::new()
-                        .child(
-                            Button::new("approval-deny")
-                                .label("Don't allow")
-                                .on_click(answer(false)),
-                        )
-                        .child(
-                            Button::new("approval-allow")
-                                .primary()
-                                .label("Allow")
-                                .on_click(answer(true)),
-                        ),
-                )
+                .footer(campo::alert_actions([allow, deny], cx))
         });
     }
 
@@ -987,6 +982,10 @@ impl Workspace {
         self.main_closed = state.main_closed && !state.sidebar_hidden;
         self.open_folded = state.open_folded;
         self.hidden_items = state.hidden;
+        if let Some(view) = &self.extensions {
+            let hidden = self.hidden_items.clone();
+            view.update(cx, |v, cx| v.set_hidden(hidden, cx));
+        }
         self.rail_order = state.rail_order;
         if let Some(ix) = state.shown_area.filter(|&ix| ix < self.work_areas.len()) {
             self.focused_pane = self.lay_out_area(ix, None, cx);
@@ -1033,6 +1032,7 @@ impl Workspace {
                         continue;
                     }
                     let tab = cx.new(|cx| FileEditor::recovered(found, window, cx));
+                    tab.update(cx, |tab, _| tab.root = this.project.clone());
                     this.add_tab(tab, None, window, cx);
                 }
                 this.restore_files(files, active, window, cx);
@@ -1409,6 +1409,28 @@ impl Workspace {
             {
                 let (title, body) = notify::message(kind, model);
                 notify::notify(&title, &body);
+            }
+            // Settings covers the rail's badge: a session that needs the user says so in a toast.
+            if this.settings_view.is_some()
+                && !this.is_hidden(session)
+                && matches!(event, ChatEvent::StateChanged)
+                && model.state == TurnState::NeedsYou
+            {
+                let (title, body) = notify::message(NotifyKind::NeedsYou, model);
+                let back = cx.entity().downgrade();
+                let notice = campo::toast::needs_you(title, cx)
+                    .message(body)
+                    .autohide(false)
+                    .action(move |_, _, cx| {
+                        let (back, notice) = (back.clone(), cx.entity());
+                        Button::new("needs-you-open").label("Open").on_click(
+                            move |_, window, cx| {
+                                notice.update(cx, |n, cx| n.dismiss(window, cx));
+                                back.update(cx, |w, cx| w.close_settings(window, cx)).ok();
+                            },
+                        )
+                    });
+                window.push_notification(notice, cx);
             }
             cx.notify();
         })
@@ -1897,8 +1919,10 @@ impl Workspace {
                     this.show(session.clone(), true, window, cx);
                     session.update(cx, |s, cx| s.load(false, window, cx));
                 }
-                Err(e) => window
-                    .push_notification(Notification::error(fork_failure(&e)).autohide(false), cx),
+                Err(e) => window.push_notification(
+                    campo::toast::fail(fork_failure(&e), cx).autohide(false),
+                    cx,
+                ),
             })
             .ok();
         })
@@ -1945,6 +1969,7 @@ impl Workspace {
         let Some(agent) = self.default_agent() else {
             return self.open_settings(Section::Ai, Some(CHOOSE_AI), window, cx);
         };
+        self.close_settings(window, cx);
         self.open_draft(agent, None, window, cx)
     }
 
@@ -2689,7 +2714,7 @@ impl Workspace {
             n => format!("Save changes to {n} files?"),
         };
         let this = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, _| {
+        window.open_dialog(cx, move |dialog, _, cx| {
             let answer = |save: bool| {
                 let (this, then, dirty) = (this.clone(), then.clone(), dirty.clone());
                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -2708,28 +2733,29 @@ impl Workspace {
                         .ok();
                 }
             };
-            dialog
-                .title(title.clone())
-                .child("Your changes are lost if you don't save them.")
-                .footer(
-                    DialogFooter::new()
-                        .child(
-                            Button::new("cancel")
-                                .label("Cancel")
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        )
-                        .child(
-                            Button::new("discard")
-                                .label("Discard")
-                                .on_click(answer(false)),
-                        )
-                        .child(
-                            Button::new("save-all")
-                                .primary()
-                                .label("Save all")
-                                .on_click(answer(true)),
-                        ),
-                )
+            let actions = [
+                campo::primary(
+                    Button::new("save-all")
+                        .label("Save all")
+                        .on_click(answer(true)),
+                    cx,
+                ),
+                campo::button(
+                    Button::new("discard")
+                        .label("Discard")
+                        .on_click(answer(false)),
+                    cx,
+                ),
+                campo::button(
+                    Button::new("cancel")
+                        .label("Cancel")
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                    cx,
+                ),
+            ];
+            let body = "Your changes are lost if you don't save them.";
+            campo::alert(dialog, Lucide::Save, title.clone(), body, cx)
+                .footer(campo::alert_actions(actions, cx))
         });
     }
 
@@ -2875,7 +2901,7 @@ impl Workspace {
     fn announce_update(&self, status: &UpdateStatus, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         let notice = match status {
-            UpdateStatus::Ready(staged) => Notification::info(staged.text())
+            UpdateStatus::Ready(staged) => campo::toast::info(staged.text(), cx)
                 .autohide(false)
                 .action(move |_, _, cx| {
                     let (this, notice) = (this.clone(), cx.entity());
@@ -2889,7 +2915,7 @@ impl Workspace {
                 }),
             UpdateStatus::Available { release, .. } => {
                 let page = release.page.clone();
-                Notification::info(release.text()).action(move |_, _, cx| {
+                campo::toast::info(release.text(), cx).action(move |_, _, cx| {
                     let (page, notice) = (page.clone(), cx.entity());
                     Button::new("update-open")
                         .label("Open release page")
@@ -2913,7 +2939,7 @@ impl Workspace {
             Ok(()) => cx.quit(),
             Err(e) => {
                 let message = format!("{e:#}");
-                window.push_notification(Notification::error(message.clone()), cx);
+                window.push_notification(campo::toast::fail(message.clone(), cx), cx);
                 self.set_update(UpdateStatus::Failed(message), cx);
             }
         }
@@ -2950,23 +2976,20 @@ impl Workspace {
                 .aria_label(title.clone())
                 .test_support()
                 .child(title.clone());
-            dialog.title(heading).child(body).footer(
-                DialogFooter::new()
-                    .child(campo::button(
-                        Button::new("cancel")
-                            .label("Cancel")
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                        cx,
-                    ))
-                    .child(
-                        campo::danger(Button::new("confirm").label(confirm), cx)
-                            .track_focus(&focus)
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                this.update(cx, |this, cx| then(this, window, cx)).ok();
-                            }),
-                    ),
-            )
+            let confirm = campo::danger(Button::new("confirm").label(confirm), cx)
+                .track_focus(&focus)
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    this.update(cx, |this, cx| then(this, window, cx)).ok();
+                });
+            let cancel = campo::button(
+                Button::new("cancel")
+                    .label("Cancel")
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                cx,
+            );
+            campo::alert(dialog, Lucide::TriangleAlert, heading, body, cx)
+                .footer(campo::alert_actions([confirm, cancel], cx))
         });
     }
 
@@ -3041,7 +3064,7 @@ impl Workspace {
                 Ok(()) => this.open(path, None, true, window, cx),
                 Err(e) => {
                     let notice = format!("Could not write {}: {e}", shown(&path));
-                    window.push_notification(Notification::error(notice), cx)
+                    window.push_notification(campo::toast::fail(notice, cx), cx)
                 }
             })
             .ok();
@@ -3074,7 +3097,7 @@ impl Workspace {
                     Ok(loaded) => loaded,
                     Err(e) => {
                         let name = folder_name(&path);
-                        let notice = Notification::error(e.to_string()).title(name);
+                        let notice = campo::toast::fail(e.to_string(), cx).title(name);
                         return window.push_notification(notice, cx);
                     }
                 };
@@ -3103,6 +3126,7 @@ impl Workspace {
         let keep = self.recovery_dir().filter(|_| !scratch);
         let keep = keep.map(|dir| recovery::next_file(&dir, &mut self.next_recovery));
         let tab = cx.new(|cx| FileEditor::new(path.clone(), loaded, scratch, keep, window, cx));
+        tab.update(cx, |tab, _| tab.root = self.project.clone());
         self.add_tab(tab, line, window, cx);
         #[cfg(feature = "demo")]
         eprintln!(
@@ -3311,24 +3335,20 @@ impl Workspace {
         .detach();
     }
 
-    /// The open Settings modal, if any.
+    /// The open Settings page, if any.
     pub(crate) fn settings_view(&self) -> Option<Entity<SettingsView>> {
-        self.settings_view.as_ref().and_then(|v| v.upgrade())
+        self.settings_view.clone()
     }
 
-    /// Closes the Settings modal when it is open.
+    /// Goes back from Settings to the workspace when it is open.
     pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .settings_view
-            .take()
-            .and_then(|v| v.upgrade())
-            .is_some()
-        {
-            window.close_dialog(cx);
+        if self.settings_view.take().is_some() {
+            self.focus.focus(window, cx);
+            cx.notify();
         }
     }
 
-    /// Shows the settings modal at `section`, with `notice` in it; one already open follows.
+    /// Shows the settings page at `section`, with `notice` in it; one already open follows.
     pub fn open_settings(
         &mut self,
         section: Section,
@@ -3354,6 +3374,7 @@ impl Workspace {
             &view,
             window,
             |this, _, event: &SettingsEvent, window, cx| match event {
+                SettingsEvent::Close => this.close_settings(window, cx),
                 SettingsEvent::Change(change) => this.change_setting(change.clone(), window, cx),
                 SettingsEvent::OpenFile => {
                     let path = this.user_dir.join("settings.toml");
@@ -3391,8 +3412,10 @@ impl Workspace {
             },
         )
         .detach();
-        self.settings_view = Some(view.downgrade());
-        open_modal(view, window, cx);
+        let focus = view.read(cx).focus.clone();
+        focus.focus(window, cx);
+        self.settings_view = Some(view);
+        cx.notify();
     }
 
     /// Writes `change` to the user's file; the watcher applies it. A command or shell not
@@ -3425,7 +3448,7 @@ impl Workspace {
     fn write_setting(&self, change: &Change, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(e) = write_change(&self.user_dir, change) {
             let text = format!("Could not save settings: {e}");
-            window.push_notification(Notification::warning(text), cx);
+            window.push_notification(campo::toast::warn(text, cx), cx);
         }
     }
 
@@ -3471,7 +3494,7 @@ impl Workspace {
         let (templates, notices) = load_templates(&self.user_dir, Some(&self.project));
         self.templates = templates;
         for notice in notices {
-            window.push_notification(Notification::warning(notice).autohide(false), cx);
+            window.push_notification(campo::toast::warn(notice, cx).autohide(false), cx);
         }
         self.reload_settings(window, cx);
         self.suggest_extensions(window, cx);
@@ -3502,6 +3525,16 @@ impl Workspace {
             },
         )
         .detach();
+        cx.subscribe(&view, |this, _, ToggleRail(keys, show), cx| {
+            for key in keys {
+                if this.shown(key) != *show {
+                    this.toggle_hidden(key, cx);
+                }
+            }
+        })
+        .detach();
+        let hidden = self.hidden_items.clone();
+        view.update(cx, |v, cx| v.set_hidden(hidden, cx));
         self.extensions = Some(view.clone());
         view
     }
@@ -3545,7 +3578,7 @@ impl Workspace {
     pub(crate) fn suggest_extensions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (suggestions, notices) = wai_ext::load_suggestions(&self.project);
         for notice in notices {
-            window.push_notification(Notification::warning(notice).autohide(false), cx);
+            window.push_notification(campo::toast::warn(notice, cx).autohide(false), cx);
         }
         if suggestions.is_empty() {
             return;
@@ -3558,7 +3591,7 @@ impl Workspace {
         for (ix, suggestion) in new.enumerate() {
             let view = view.clone();
             let text = format!("This project suggests extension {}", suggestion.id.as_str());
-            let notice = Notification::info(text).action(move |_, _, cx| {
+            let notice = campo::toast::info(text, cx).action(move |_, _, cx| {
                 let (view, suggestion, notice) = (view.clone(), suggestion.clone(), cx.entity());
                 Button::new(("suggest-review", ix))
                     .label("Review")
@@ -3615,35 +3648,67 @@ impl Workspace {
         error: Option<&String>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let theme = cx.theme();
         let problem = error.cloned().or_else(|| self.agent_problem(cx));
+        let agent = self.default_agent().map(|a| agent_label(&a));
+        let new_session = Button::new(("new-session", ix))
+            .label("New session")
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.focused_pane = ix;
+                this.new_session(&NewSession, window, cx);
+            }));
+        let state = match (problem, self.visible_sessions().next().is_none()) {
+            (Some(text), _) => {
+                let signed_out = matches!(
+                    (error, self.default_agent()),
+                    (None, Some(a)) if matches!(self.registry.read(cx).status(&a), Some(AgentStatus::SignedOut))
+                );
+                let title = match (error, &agent) {
+                    (None, Some(agent)) if signed_out => format!("{agent} is signed out"),
+                    (None, Some(agent)) => format!("{agent} failed to start"),
+                    _ => "Could not open the session".to_string(),
+                };
+                let settings = campo::primary(
+                    Button::new(("empty-settings", ix))
+                        .label("Open settings")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_settings(Section::Ai, None, window, cx)
+                        })),
+                    cx,
+                );
+                campo::empty(
+                    Lucide::CircleAlert,
+                    title,
+                    Some(text.into()),
+                    vec![settings.into_any_element()],
+                    cx,
+                )
+            }
+            // The start hint only while no session is open; then an empty pane stays blank.
+            (None, true) => {
+                let recent = campo::button(
+                    Button::new(("open-recent", ix))
+                        .label("Open recent")
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.show_tab(SidebarTab::History, cx)),
+                        ),
+                    cx,
+                );
+                campo::empty(
+                    Lucide::MessageSquarePlus,
+                    "No session open",
+                    Some(format!("Start one, or pick up where you left off ({START_KEY}).").into()),
+                    vec![
+                        campo::primary(new_session, cx).into_any_element(),
+                        recent.into_any_element(),
+                    ],
+                    cx,
+                )
+            }
+            (None, false) => div().size_full(),
+        };
         v_flex()
             .size_full()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            // The start hint only while no session is open; then an empty pane stays blank.
-            .when(self.visible_sessions().next().is_none(), |el| {
-                el.child(img(BRAND.clone()).size(px(48.)).rounded(px(12.)))
-                    .child(
-                        div()
-                            .font_family(aurora::DISPLAY_FONT)
-                            .text_size(fonts::ui(cx, 20.))
-                            .font_weight(FontWeight::BOLD)
-                            .child("Start a session"),
-                    )
-                    .child(aurora::pill(cx).child(START_KEY))
-                    .child(
-                        Button::new(("new-session", ix))
-                            .primary()
-                            .label("New session")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.focused_pane = ix;
-                                this.new_session(&NewSession, window, cx);
-                            })),
-                    )
-            })
-            .children(problem.map(|p| div().max_w(px(700.)).text_color(theme.danger).child(p)))
+            .child(state)
             // In a split, its × drops it; a lone one's closes the main area.
             .map(|el| {
                 let close = Button::new("pane-close")
@@ -3685,8 +3750,8 @@ impl Workspace {
                 .text_color(theme.foreground)
                 .into_any_element(),
             None => div()
-                .text_size(fonts::ui(cx, 9.))
-                .font_weight(FontWeight::EXTRA_BOLD)
+                .text_size(fonts::ui(cx, 11.))
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(crate::sidebar::initials(&title))
                 .into_any_element(),
         };
@@ -3712,9 +3777,8 @@ impl Workspace {
                     .flex_shrink(1.)
                     .min_w_0()
                     .truncate()
-                    .font_family(aurora::DISPLAY_FONT)
                     .text_size(fonts::ui(cx, 14.))
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
             .child(
@@ -3808,9 +3872,22 @@ fn on_card(card: Div, content: impl IntoElement) -> Div {
         .child(card.size_full().child(content))
 }
 
+/// `on_card` for a glass card: with its `shadow-panel`; `inset` is the wrapper's padding.
+fn on_glass(card: Div, content: impl IntoElement, inset: [f32; 4], cx: &App) -> Div {
+    div()
+        .size_full()
+        .p_1()
+        .relative()
+        .child(aurora::panel_shadow(inset, cx))
+        .child(card.size_full().child(content))
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_prompt_slots(cx);
+        if !window.has_active_dialog(cx) {
+            crate::palette::restore_accent(cx);
+        }
         let top_bar = self.render_top_bar(cx);
         let bottom_bar = self.render_bottom_bar(window, cx);
         let sidebar = self.render_sidebar(cx);
@@ -3864,14 +3941,26 @@ impl Render for Workspace {
         let terminal = on_card(terminal_card, terminal_panel).debug_selector(|| "terminal".into());
         // ponytail: fixed at the sidebar's width, which does not resize either.
         let agents = (self.agents_right && !self.agents_collapsed).then(|| {
-            on_card(aurora::card(false, cx), self.render_agents(cx))
-                .debug_selector(|| "agents-panel".into())
+            on_glass(
+                aurora::card(false, cx).bg(aurora::glass(cx)),
+                self.render_agents(cx),
+                [4.; 4],
+                cx,
+            )
+            .debug_selector(|| "agents-panel".into())
         });
         // `close_main` and `toggle_sidebar` keep one of the two.
+        let settings = self.settings_view.clone();
         let main_shown = self.main_shown(cx);
         let sidebar_shown = !self.sidebar_hidden || !main_shown;
         let sidebar = sidebar_shown.then(|| {
-            let sidebar = on_card(aurora::card(false, cx).bg(aurora::glass(cx)), sidebar)
+            // The rail's other half: no left corners, border or gap, so the two read as one panel.
+            let half = aurora::card(false, cx)
+                .bg(aurora::glass(cx))
+                .rounded_l_none()
+                .border_l_0();
+            let sidebar = on_glass(half, sidebar, [4., 4., 4., 0.], cx)
+                .pl_0()
                 .debug_selector(|| "sidebar".into());
             // Alone, it takes the main area's width.
             match main_shown {
@@ -3938,24 +4027,50 @@ impl Render for Workspace {
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .children(aurora::backdrop(cx))
             .child(
                 v_flex()
                     .size_full()
-                    .child(
-                        h_flex()
+                    .child(match settings {
+                        Some(view) => div().flex_1().min_h_0().child(view).into_any_element(),
+                        None => h_flex()
                             .flex_1()
                             .min_h_0()
                             .child(
-                                div().h_full().p_1().child(
-                                    aurora::card(false, cx)
-                                        .bg(aurora::glass(cx))
-                                        .h_full()
-                                        .child(rail),
-                                ),
+                                div()
+                                    .h_full()
+                                    .py_1()
+                                    .pl_1()
+                                    .relative()
+                                    .map(|el| match sidebar_shown {
+                                        true => el,
+                                        false => el.pr_1(),
+                                    })
+                                    .child(aurora::panel_shadow(
+                                        [4., if sidebar_shown { 0. } else { 4. }, 4., 4.],
+                                        cx,
+                                    ))
+                                    .child({
+                                        let card =
+                                            aurora::card(false, cx).bg(aurora::glass(cx)).h_full();
+                                        match sidebar_shown {
+                                            true => card.rounded_r_none().border_r_0(),
+                                            false => card,
+                                        }
+                                        .child(rail)
+                                    }),
                             )
-                            .child(div().flex_1().min_w_0().h_full().p_1().child(columns)),
-                    )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .p_1()
+                                    // The rail and the sidebar are one panel: no gap.
+                                    .when(sidebar_shown, |el| el.pl_0())
+                                    .child(columns),
+                            )
+                            .into_any_element(),
+                    })
                     .child(bottom_bar),
             )
     }
@@ -4090,6 +4205,7 @@ pub(crate) mod tests {
         settings.terminal.shell = Some(shell.into());
         cx.update(|cx| app::init(&settings, cx));
         let project = std::env::temp_dir();
+        let fresh = state_path.is_none();
         // Under a `Root`, like the app's window: notifications need its state.
         let (_, workspace) = cx
             .update(|cx| {
@@ -4104,6 +4220,10 @@ pub(crate) mod tests {
             w.user_dir = std::env::temp_dir().join("wai-no-config");
             w.claude_home = std::env::temp_dir().join("wai-no-claude");
             w.claude_program = Some(std::env::temp_dir().join("wai-no-claude/claude"));
+            // The inspector is on by default; most tests look at the sidebar's Agents tab.
+            if fresh {
+                w.agents_right = false;
+            }
         });
         let window = cx.update(|cx| cx.windows()[0]);
         let cx = Box::leak(Box::new(VisualTestContext::from_window(window, cx)));
@@ -5319,24 +5439,6 @@ pub(crate) mod tests {
                 "window {window:?}"
             );
         }
-    }
-
-    #[gpui_kit::test]
-    fn bundled_themes_have_no_backdrop(light: &mut TestAppContext, dark: &mut TestAppContext) {
-        let settings = Settings {
-            theme: ThemeSettings {
-                mode: ThemeChoice::Light,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let (_, light) = open(light, settings);
-        light.run_until_parked();
-        assert!(light.debug_bounds("aurora-backdrop").is_none());
-
-        let (_, dark) = open(dark, Settings::default());
-        dark.run_until_parked();
-        assert!(dark.debug_bounds("aurora-backdrop").is_none());
     }
 
     /// At 700 px, with a 60-character project name and 4 panes, the project name gives way and

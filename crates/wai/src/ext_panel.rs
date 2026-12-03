@@ -10,10 +10,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::alert::{Alert, AlertVariant};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::link::Link;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -28,9 +26,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 use wai_ext::panel::{
-    ButtonStyle, Column, Confirm, Item, Node, Pick, Tab, TableRow, TextStyle, Tone, TooLarge,
+    ButtonStyle, Column, Confirm, Item, Node, Pick, RowTone, Swatch, Tab, TableRow, TextStyle,
+    Tone, TooLarge,
 };
 
+use crate::appearance::colors::Palette;
 use crate::appearance::fonts;
 use crate::campo;
 use crate::chat::PromptTyping;
@@ -56,6 +56,12 @@ const KV_KEY: f32 = 120.;
 const DRAWER_WIDTH: f32 = 480.;
 const DRAWER_IN: Duration = Duration::from_millis(220);
 const DRAWER_OUT: Duration = Duration::from_millis(160);
+/// A sheet's width when it gives none, and how long "Copied" shows.
+const SHEET_WIDTH: f32 = 420.;
+const COPIED: Duration = Duration::from_millis(1500);
+/// A table row's disclosure: the chevron's width, and a nested row's step in.
+const DISCLOSURE: f32 = 20.;
+const ROW_INDENT: f32 = 16.;
 
 /// A list item or button was clicked: `values` holds each form field's value by id.
 pub struct PanelAction {
@@ -137,6 +143,47 @@ struct Drawer {
     focus: Option<FocusHandle>,
 }
 
+/// A sheet's title, icon, width and Cancel label.
+type SheetHead<'a> = (
+    Option<&'a Arc<str>>,
+    Option<&'a str>,
+    Option<f32>,
+    Option<&'a Arc<str>>,
+);
+
+/// The sheet across renders (API 1.19).
+#[derive(Default)]
+struct Sheet {
+    /// The id of the sheet drawn by the last render, and by this one so far.
+    shown: Option<String>,
+    drawn: Option<String>,
+    /// Closed by the user: hidden until a tree leaves it out.
+    dismissed: Option<String>,
+    /// Built by `node` where the sheet sits, drawn over the panel by `render`.
+    overlay: Option<AnyElement>,
+    focus: Option<FocusHandle>,
+}
+
+/// A table row as drawn: where it is in its table, and its disclosure.
+struct Flat {
+    path: Vec<usize>,
+    /// 0 for a top row.
+    level: usize,
+    /// `Some(open)` for a row with children.
+    open: Option<bool>,
+    key: String,
+}
+
+/// The row at `path` (its top index, then its place under each parent).
+fn row_at<'a>(rows: &'a [Option<TableRow>], path: &[usize]) -> Option<&'a TableRow> {
+    let (first, rest) = path.split_first()?;
+    let mut row = rows.get(*first)?.as_ref()?;
+    for ix in rest {
+        row = row.children.get(*ix)?.as_ref()?;
+    }
+    Some(row)
+}
+
 /// Where a node sits. `column`: every parent is a column (or the panel), so a `fill` may grow;
 /// `row`: the parent is a row; `click`: inside a clickable card or table row.
 #[derive(Clone, Copy)]
@@ -177,6 +224,12 @@ pub struct ExtPanel {
     /// Drawn under the sidebar tabs: sized by its content, the menus shown on hover.
     pub(crate) foot: bool,
     drawer: Drawer,
+    sheet: Sheet,
+    /// The table rows the user closed, by row id (else the table's node number and the path).
+    folded: HashSet<String>,
+    /// What a copy button or link last copied, for its "Copied", and the timer that ends it.
+    copied: Option<String>,
+    copy_timer: Option<Task<()>>,
 }
 
 impl EventEmitter<PanelAction> for ExtPanel {}
@@ -199,6 +252,10 @@ impl ExtPanel {
             typing: None,
             foot: false,
             drawer: Drawer::default(),
+            sheet: Sheet::default(),
+            folded: HashSet::new(),
+            copied: None,
+            copy_timer: None,
         }
     }
 
@@ -208,13 +265,16 @@ impl ExtPanel {
             self.drawer.next = Some(tree);
             return;
         }
-        let mut drawers = Vec::new();
+        let (mut drawers, mut sheets) = (Vec::new(), Vec::new());
         if let Ok(tree) = &tree {
-            tree.walk(&mut |node| {
-                if let Node::Drawer { id, .. } = node {
-                    drawers.push(id.clone());
-                }
+            tree.walk(&mut |node| match node {
+                Node::Drawer { id, .. } => drawers.push(id.clone()),
+                Node::Sheet { id, .. } => sheets.push(id.clone()),
+                _ => {}
             });
+        }
+        if (self.sheet.dismissed.as_ref()).is_some_and(|id| !sheets.contains(id)) {
+            self.sheet.dismissed = None;
         }
         if (self.drawer.dismissed.as_ref()).is_some_and(|id| !drawers.contains(id)) {
             self.drawer.dismissed = None;
@@ -468,6 +528,133 @@ impl ExtPanel {
             .into_any_element()
     }
 
+    /// Puts `text` on the clipboard, with no round trip, and shows "Copied" on the control `key`
+    /// for a moment.
+    fn copy(&mut self, key: String, text: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+        self.copied = Some(key);
+        self.copy_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED).await;
+            this.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn is_copied(&self, key: &str) -> bool {
+        self.copied.as_deref() == Some(key)
+    }
+
+    /// The user closed the sheet (Cancel or Esc): it goes at once, and its id goes to the
+    /// extension.
+    fn close_sheet(&mut self, id: String, cx: &mut Context<Self>) {
+        self.sheet.dismissed = Some(id.clone());
+        self.act(id, cx);
+        cx.notify();
+    }
+
+    /// A modal sheet over the panel (API 1.19): a scrim, then the sheet in the look of
+    /// `campo::sheet`: the heading, the body, and a footer with Cancel and the extension's actions.
+    #[allow(clippy::too_many_arguments)]
+    fn sheet(
+        &mut self,
+        id: &str,
+        head: SheetHead,
+        (children, actions): (&[Node], &[Node]),
+        n: &mut usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (title, icon, width, cancel) = head;
+        let focus = (self.sheet.focus)
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
+        if self.sheet.shown.as_deref() != Some(id) {
+            focus.focus(window, cx);
+        }
+        self.sheet.drawn = Some(id.to_string());
+        let body_at = At {
+            column: true,
+            row: false,
+            click: false,
+        };
+        let (body, fills) = self.flex(children, None, None, None, body_at, n, window, cx);
+        let action_at = At {
+            column: false,
+            row: true,
+            click: false,
+        };
+        let actions: Vec<_> = (actions.iter())
+            .map(|child| self.node(child, action_at, n, window, cx).0)
+            .collect();
+        let (cancel_id, esc_id) = (id.to_string(), id.to_string());
+        let cancel = campo::button(
+            Button::new(name("panel-sheet-cancel", id))
+                .label(cancel.map_or("Cancel".into(), SharedString::from)),
+            cx,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| this.close_sheet(cancel_id.clone(), cx)));
+        let p = Palette::global(cx);
+        let head = campo::sheet_head(
+            icon.and_then(lucide).unwrap_or(Lucide::Info),
+            title.map(SharedString::from).unwrap_or_default(),
+            cx,
+        );
+        let card = v_flex()
+            .id(name("panel-sheet", id))
+            .w(px(width.unwrap_or(SHEET_WIDTH)))
+            .max_w_full()
+            .max_h_full()
+            .p(px(20.))
+            .gap_3()
+            .rounded(px(16.))
+            .border_1()
+            .border_color(p.borda_forte)
+            .bg(cx.theme().popover)
+            .shadow_lg()
+            .occlude()
+            .track_focus(&focus)
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close_sheet(esc_id.clone(), cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(head)
+            .child(
+                v_flex()
+                    .id(name("panel-sheet-body", id))
+                    .flex_1()
+                    .min_h_0()
+                    .when(!fills, |el| el.overflow_y_scroll())
+                    .child(body),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .flex_wrap()
+                    .child(cancel)
+                    .children(actions),
+            )
+            .test_support();
+        // The scrim takes every click, so the panel under the sheet is out of reach.
+        div()
+            .absolute()
+            .inset_0()
+            .p_2()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(cx.theme().overlay)
+            .occlude()
+            .child(card)
+            .into_any_element()
+    }
+
     fn typing(cx: &App) -> bool {
         cx.try_global::<PromptTyping>().is_some_and(|t| t.0)
     }
@@ -522,15 +709,20 @@ impl ExtPanel {
 
     /// A grid of cells at `scale` px each: one quad per horizontal run of equal cells. With an
     /// `id` a click sends it.
+    #[allow(clippy::too_many_arguments)]
     fn pixels(
         &self,
         id: Option<&str>,
         rows: Arc<[Box<[u8]>]>,
         width: usize,
         scale: u8,
+        palette: &[Option<Swatch>],
         k: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let colors: Vec<Option<Hsla>> = (palette.iter())
+            .map(|s| s.map(|s| campo::swatch(s, cx)))
+            .collect();
         let (w, h) = (
             px((width * scale as usize) as f32),
             px((rows.len() * scale as usize) as f32),
@@ -545,8 +737,13 @@ impl ExtPanel {
                     while x < row.len() {
                         let v = row[x];
                         let run = row[x..].iter().take_while(|&&c| c == v).count();
-                        if v != 0 {
-                            let color = if v == 2 { full } else { full.opacity(0.4) };
+                        let color = match v {
+                            0 => None,
+                            1 => Some(full.opacity(0.4)),
+                            2 => Some(full),
+                            n => colors.get(usize::from(n) - 3).copied().flatten(),
+                        };
+                        if let Some(color) = color {
                             let at = bounds.origin + point(cell * x as f32, cell * y as f32);
                             window.paint_quad(fill(
                                 Bounds::new(at, gpui_kit::size(cell * run as f32, cell)),
@@ -594,9 +791,16 @@ impl ExtPanel {
         let look = bubble.look(cx.background_executor().now());
         let hovered = bubble.hovered;
         let typing = Self::typing(cx);
-        let theme = cx.theme();
-        let (popover, text_color) = (theme.popover, theme.popover_foreground);
-        let (_, _, border) = campo::tint(tone, cx);
+        let p = Palette::global(cx);
+        let (fill, _, border) = campo::tint(tone, cx);
+        // Neutral: the card's ground; a tone tints it.
+        let (popover, text_color) = (
+            match tone {
+                Tone::Neutral => p.noite_2,
+                _ => p.noite_2.blend(fill),
+            },
+            p.tinta,
+        );
         let accent = tone_color(tone, cx);
         let collapsed = look.collapsed && !hovered;
         // Never 0 before the leave: an element at opacity 0 counts as hidden.
@@ -633,12 +837,12 @@ impl ExtPanel {
                     .overflow_hidden()
                     .px_2()
                     .py_1()
-                    .rounded(px(campo::RADIUS))
+                    .rounded(px(12.))
                     .border_1()
                     .border_color(border)
                     .bg(popover)
                     .text_color(text_color)
-                    .text_xs()
+                    .text_sm()
                     .child(body)
                     .when(!sticky, |el| {
                         el.child(
@@ -653,16 +857,27 @@ impl ExtPanel {
                     }),
             )
             .child(
-                div().w(px(10.)).h(px(6.)).ml(px(18.)).child(
+                // The tail: the body's fill, outlined on its two slanted sides, over the body's
+                // bottom edge.
+                div().w(px(12.)).h(px(7.)).ml(px(18.)).mt(px(-1.)).child(
                     canvas(
                         |_, _, _| (),
                         move |bounds, _, window, _| {
+                            let tip = point(bounds.center().x, bounds.bottom());
+                            let right = point(bounds.right(), bounds.origin.y);
                             let mut tail = PathBuilder::fill();
                             tail.move_to(bounds.origin);
-                            tail.line_to(point(bounds.right(), bounds.origin.y));
-                            tail.line_to(point(bounds.center().x, bounds.bottom()));
+                            tail.line_to(right);
+                            tail.line_to(tip);
                             tail.close();
                             if let Ok(path) = tail.build() {
+                                window.paint_path(path, popover);
+                            }
+                            let mut edge = PathBuilder::stroke(px(1.));
+                            edge.move_to(bounds.origin);
+                            edge.line_to(tip);
+                            edge.line_to(right);
+                            if let Ok(path) = edge.build() {
                                 window.paint_path(path, border);
                             }
                         },
@@ -744,6 +959,7 @@ impl ExtPanel {
             let (this, action, sent) = (this.clone(), action.clone(), sent.clone());
             // The extension's name, so its question cannot pass for wai's own.
             let heading = v_flex()
+                .items_center()
                 .child(
                     div()
                         .debug_selector(|| "confirm-extension".into())
@@ -752,36 +968,29 @@ impl ExtPanel {
                         .child(ext.clone()),
                 )
                 .child(title.clone());
-            let dialog = dialog.title(heading);
-            let dialog = match &text {
-                Some(text) => dialog.child(text.clone()),
-                None => dialog,
-            };
-            dialog.footer(
-                DialogFooter::new()
-                    .child(campo::button(
-                        Button::new("cancel")
-                            .label("Cancel")
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                        cx,
-                    ))
-                    .child(
-                        Button::new("confirm")
-                            .label(label.clone())
-                            .track_focus(&focus)
-                            .map(|b| match danger {
-                                true => campo::danger(b, cx),
-                                false => campo::primary(b, cx),
-                            })
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                if !sent.replace(true) {
-                                    this.update(cx, |this, cx| this.act(action.clone(), cx))
-                                        .ok();
-                                }
-                            }),
-                    ),
-            )
+            let confirm = Button::new("confirm")
+                .label(label.clone())
+                .track_focus(&focus)
+                .map(|b| match danger {
+                    true => campo::danger(b, cx),
+                    false => campo::primary(b, cx),
+                })
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    if !sent.replace(true) {
+                        this.update(cx, |this, cx| this.act(action.clone(), cx))
+                            .ok();
+                    }
+                });
+            let cancel = campo::button(
+                Button::new("cancel")
+                    .label("Cancel")
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                cx,
+            );
+            let body = text.clone().unwrap_or_default();
+            campo::alert(dialog, Lucide::MessageCircleQuestionMark, heading, body, cx)
+                .footer(campo::alert_actions([confirm, cancel], cx))
         });
     }
 
@@ -903,10 +1112,10 @@ impl ExtPanel {
             (true, _) => (v_flex().gap_2())
                 .when(frame.is_some(), |el| {
                     el.p_3()
-                        .rounded(px(12.))
+                        .rounded(px(10.))
                         .border_1()
-                        .border_color(campo::line(cx))
-                        .bg(campo::glass(cx))
+                        .border_color(Palette::global(cx).borda)
+                        .bg(Palette::global(cx).noite_2)
                         .when(at.row, |el| el.min_h_full())
                 })
                 .when(fills, |el| el.flex_1().min_h_0())
@@ -959,10 +1168,10 @@ impl ExtPanel {
                     .items_center()
                     .py_2()
                     .gap_2()
-                    .rounded(px(12.))
+                    .rounded(px(10.))
                     .border_1()
-                    .border_color(line)
-                    .bg(campo::glass(cx))
+                    .border_color(Palette::global(cx).borda)
+                    .bg(Palette::global(cx).noite_2)
                     .children(
                         badge
                             .as_ref()
@@ -973,8 +1182,8 @@ impl ExtPanel {
                         div().h(px(6.))
                     } else {
                         div()
-                            .text_size(fonts::ui(cx, 10.))
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(fonts::ui(cx, 11.))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(muted)
                             .line_height(px(11.))
                             .child(c.to_string())
@@ -1048,7 +1257,7 @@ impl ExtPanel {
             }
             Node::Text { .. }
             | Node::Badge { .. }
-            | Node::Progress(_)
+            | Node::Progress { .. }
             | Node::Icon { .. }
             | Node::Divider
             | Node::Spacer
@@ -1088,17 +1297,26 @@ impl ExtPanel {
                 icon_only,
                 disabled,
                 confirm,
+                copy,
             } => {
                 let (action, confirm) = (id.clone(), confirm.clone());
                 let danger = *style == ButtonStyle::Danger;
-                let icon = icon.as_deref().and_then(lucide);
+                let copied = copy.is_some() && self.is_copied(id);
+                let icon = match copied {
+                    true => Some(Lucide::Check),
+                    false => icon.as_deref().and_then(lucide),
+                };
                 // An icon that is not bundled leaves the label to show.
                 let only = *icon_only && icon.is_some();
+                let label = match copied {
+                    true => SharedString::from("Copied"),
+                    false => SharedString::from(label),
+                };
+                let copy = copy.clone();
                 let button = Button::new(name("panel-button", id))
                     .small()
-                    .when(!only, |b| b.label(SharedString::from(label)))
+                    .when(!only, |b| b.label(label.clone()))
                     .when(only, |b| {
-                        let label = SharedString::from(label);
                         b.tooltip(label.clone()).accessibility_label(label)
                     })
                     .map(|b| match style {
@@ -1109,8 +1327,9 @@ impl ExtPanel {
                     })
                     .when_some(icon, |b, icon| b.icon(icon))
                     .disabled(*disabled)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.press(action.clone(), confirm.as_ref(), danger, window, cx)
+                    .on_click(cx.listener(move |this, _, window, cx| match &copy {
+                        Some(text) => this.copy(action.clone(), text, cx),
+                        None => this.press(action.clone(), confirm.as_ref(), danger, window, cx),
                     }));
                 own(button, at)
             }
@@ -1240,13 +1459,16 @@ impl ExtPanel {
             Node::Select {
                 id,
                 options,
+                swatches,
                 segmented: true,
                 ..
             } => {
                 let chosen = self.chosen(id, options).cloned();
                 let hover = campo::glass_hover(cx);
-                let bar = segment_bar(h_flex().gap_1().flex_wrap(), line, cx).children(
-                    options.iter().map(|option| {
+                let dots = dots(swatches, cx);
+                let bar = segment_bar(h_flex().flex_wrap(), cx).children(
+                    options.iter().enumerate().map(|(ix, option)| {
+                        let dot = dots.get(ix).copied().flatten();
                         let on = chosen.as_ref() == Some(option);
                         let (field, option) = (id.clone(), option.clone());
                         let element = h_flex()
@@ -1255,7 +1477,7 @@ impl ExtPanel {
                             .px_2()
                             .cursor_pointer()
                             .text_sm();
-                        segment_pill(element, on, violet)
+                        segment_pill(element, on, cx)
                             .when(on, |el| el.font_weight(FontWeight::SEMIBOLD))
                             .when(!on, |el| el.text_color(muted))
                             .hover(move |el| el.bg(hover))
@@ -1264,6 +1486,8 @@ impl ExtPanel {
                             .aria_selected(on)
                             .focus_visible(move |el| el.bg(hover).border_color(ring))
                             .tab_index(0)
+                            .gap_1p5()
+                            .children(dot.map(swatch_dot))
                             .child(SharedString::from(&option))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if !on {
@@ -1276,39 +1500,72 @@ impl ExtPanel {
                 );
                 own(bar, at)
             }
-            Node::Select { id, options, .. } => {
+            Node::Select {
+                id,
+                options,
+                swatches,
+                ..
+            } => {
                 let chosen = self.chosen(id, options).cloned();
                 let label = chosen.as_ref().map_or("—".into(), SharedString::from);
+                let dots = dots(swatches, cx);
+                let chosen_dot = (options.iter().position(|o| Some(o) == chosen.as_ref()))
+                    .and_then(|ix| dots.get(ix).copied().flatten());
                 let (this, field, options) = (cx.weak_entity(), id.clone(), options.clone());
                 let select = Button::new(name("panel-select", id))
                     .small()
                     .outline()
                     .dropdown_caret(true)
-                    .label(label)
+                    .map(|b| match chosen_dot {
+                        Some(dot) => b.child(
+                            h_flex()
+                                .gap_1p5()
+                                .items_center()
+                                .child(swatch_dot(dot))
+                                .child(label),
+                        ),
+                        None => b.label(label),
+                    })
                     .map(|b| campo::field(b, false, cx))
                     .min_w(px(LIST_MIN_WIDTH))
                     .dropdown_menu(move |menu, _, _| {
-                        options.iter().fold(menu, |menu, option| {
+                        options.iter().enumerate().fold(menu, |menu, (ix, option)| {
                             let (this, field) = (this.clone(), field.clone());
                             let value = Value::from(&**option);
-                            let item = PopupMenuItem::new(SharedString::from(option))
-                                .checked(chosen.as_ref() == Some(option))
-                                .on_click(move |_, _, cx| {
+                            let text = SharedString::from(option);
+                            let entry = match dots.get(ix).copied().flatten() {
+                                Some(dot) => PopupMenuItem::element(move |_, _| {
+                                    h_flex()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .child(swatch_dot(dot))
+                                        .child(text.clone())
+                                }),
+                                None => PopupMenuItem::new(text),
+                            };
+                            let item = entry.checked(chosen.as_ref() == Some(option)).on_click(
+                                move |_, _, cx| {
                                     let (field, value) = (field.clone(), value.clone());
                                     this.update(cx, |this, cx| this.set(field, value, cx)).ok();
-                                });
+                                },
+                            );
                             menu.item(item)
                         })
                     });
                 own(select, at)
             }
-            Node::Checkbox { id, label, .. } => {
-                let field = id.clone();
+            Node::Checkbox {
+                id, label, action, ..
+            } => {
+                let (field, action) = (id.clone(), *action);
                 let checkbox = Checkbox::new(name("panel-checkbox", id))
                     .label(SharedString::from(label))
                     .checked(self.checked(id))
                     .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                        this.set(field.clone(), Value::Bool(*checked), cx)
+                        this.set(field.clone(), Value::Bool(*checked), cx);
+                        if action {
+                            this.act(field.clone(), cx)
+                        }
                     }));
                 own(checkbox, at)
             }
@@ -1401,16 +1658,15 @@ impl ExtPanel {
                 let children: Vec<_> = (children.iter())
                     .map(|child| self.node(child, inner, n, window, cx).0)
                     .collect();
-                let card = v_flex()
-                    .p_2()
+                let hover_line = Palette::global(cx).borda_forte;
+                let card = campo::card(cx)
+                    .flex()
+                    .flex_col()
+                    .p_3()
                     .gap_2()
-                    .rounded(px(12.))
-                    .border_1()
-                    .border_color(line)
-                    .bg(campo::glass(cx))
-                    // Selected: the active tab's violet.
+                    // Selected: the one blue.
                     .when(*selected, |el| {
-                        el.border_color(violet).bg(campo::glass_hover(cx))
+                        el.border_color(violet).bg(violet.opacity(0.1))
                     })
                     .children(header)
                     .children(children);
@@ -1420,7 +1676,7 @@ impl ExtPanel {
                         card.id(("panel-card", k))
                             .group("panel-card")
                             .cursor_pointer()
-                            .hover(move |el| el.border_color(ring))
+                            .hover(move |el| el.border_color(hover_line))
                             .role(Role::Button)
                             .aria_label(title.as_ref().map_or("Card".into(), SharedString::from))
                             .focus_visible(move |el| el.border_color(ring))
@@ -1464,16 +1720,17 @@ impl ExtPanel {
                     .tab_index(0)
                     .child(Icon::new(chevron).with_size(px(12.)).text_color(muted))
                     .child(
-                        campo::label(title.to_string(), cx)
+                        div()
                             .flex_none()
                             .max_w_2_3()
-                            .truncate(),
+                            .truncate()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(SharedString::from(title)),
                     )
                     .children(
                         (badge.as_ref()).map(|b| campo::badge(b.to_string(), Tone::Neutral, cx)),
                     )
-                    // A hairline to the edge.
-                    .child(div().flex_1().h(px(1.)).bg(line))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let open = this.open(&field);
                         this.set(field.clone(), Value::Bool(!open), cx)
@@ -1517,7 +1774,7 @@ impl ExtPanel {
                     .gap_1()
                     .flex_wrap()
                     .when(!seg, |el| el.border_b_1().border_color(line))
-                    .when(seg, |el| segment_bar(el, line, cx))
+                    .when(seg, |el| segment_bar(el, cx))
                     .children(tabs.iter().map(|tab| {
                         let on = tab.id == current;
                         let (field, choice) = (id.clone(), tab.id.clone());
@@ -1536,7 +1793,7 @@ impl ExtPanel {
                                     transparent_black()
                                 })
                             })
-                            .when(seg, |el| segment_pill(el, on, violet))
+                            .when(seg, |el| segment_pill(el, on, cx))
                             .when(on, |el| el.font_weight(FontWeight::SEMIBOLD))
                             .when(!on, |el| el.text_color(muted))
                             .hover(move |el| el.bg(hover))
@@ -1598,70 +1855,123 @@ impl ExtPanel {
                 return (element.into_any_element(), fills);
             }
             Node::Alert { tone, title, text } => {
-                let variant = match tone {
-                    Tone::Info => AlertVariant::Info,
-                    Tone::Success => AlertVariant::Success,
-                    Tone::Warning => AlertVariant::Warning,
-                    Tone::Danger | Tone::Neutral => AlertVariant::Error,
+                let (fill, color, _) = campo::tint(*tone, cx);
+                let icon = match tone {
+                    Tone::Info => Lucide::Info,
+                    Tone::Success => Lucide::CircleCheck,
+                    Tone::Warning => Lucide::TriangleAlert,
+                    Tone::Danger | Tone::Neutral => Lucide::CircleX,
                 };
-                let (fill, _, border) = campo::tint(*tone, cx);
-                Alert::new(("panel-alert", k), SharedString::from(text))
-                    .with_variant(variant)
-                    .when_some(title.as_ref(), |a, t| a.title(SharedString::from(t)))
-                    .rounded(px(10.))
+                h_flex()
+                    .id(("panel-alert", k))
+                    .items_start()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(8.))
                     .bg(fill)
-                    .border_color(border)
+                    .text_sm()
+                    .child(
+                        div()
+                            .flex_none()
+                            .pt(px(1.))
+                            .child(Icon::new(icon).with_size(px(14.)).text_color(color)),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .children(title.as_ref().map(|t| {
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(SharedString::from(t))
+                            }))
+                            .child(SharedString::from(text)),
+                    )
+                    .test_support()
                     .into_any_element()
             }
             Node::Link {
                 text,
                 url,
+                copy,
                 icon,
                 icon_only,
             } => {
-                if let Some(icon) = icon.as_deref().and_then(lucide) {
-                    let href = url.clone();
-                    let button = Button::new(name("panel-link", url)).small().icon(icon);
-                    let label = SharedString::from(text);
-                    let button =
-                        match icon_only {
-                            true => campo::icon(button.accessibility_label(label.clone()))
-                                .tooltip(label),
-                            false => campo::button(button.label(label), cx)
-                                .tooltip(SharedString::from(url)),
+                // A link that copies shows "Copied" for a moment, and opens nothing.
+                let key = format!("link:{k}");
+                let is_copy = copy.is_some();
+                let copied = is_copy && self.is_copied(&key);
+                let href = url.clone().filter(|_| !is_copy);
+                let tip = match &href {
+                    Some(url) => SharedString::from(url),
+                    None => SharedString::from("Copy"),
+                };
+                let (open, copy) = (href.clone(), copy.clone());
+                let click = cx.listener(move |this, _, _, cx| match (&copy, &open) {
+                    (Some(text), _) => this.copy(key.clone(), text, cx),
+                    (None, Some(url)) => cx.open_url(url),
+                    (None, None) => {}
+                });
+                let label = match copied {
+                    true => SharedString::from("Copied"),
+                    false => SharedString::from(text),
+                };
+                let icon = match copied {
+                    true => Some(Lucide::Check),
+                    false => icon.as_deref().and_then(lucide),
+                };
+                if let Some(icon) = icon {
+                    // Keyed by its url, as before; a copy link has none.
+                    let id = match &href {
+                        Some(url) => name("panel-link", url),
+                        None => ElementId::from(("panel-link-button", k)),
+                    };
+                    let button = Button::new(id).small().icon(icon);
+                    let button = match icon_only {
+                        true => {
+                            campo::icon(button.accessibility_label(label.clone())).tooltip(label)
                         }
-                        .on_click(move |_, _, cx| cx.open_url(&href));
+                        false => campo::button(button.label(label), cx).tooltip(tip),
+                    }
+                    .on_click(click);
                     own(button, at)
                 } else {
-                    let url = SharedString::from(url);
-                    let tip = url.clone();
+                    let trailing = match (copied, is_copy) {
+                        (true, _) => Lucide::Check,
+                        (false, true) => Lucide::Copy,
+                        (false, false) => Lucide::ExternalLink,
+                    };
+                    let link = Link::new(("panel-link-text", k))
+                        .text_sm()
+                        .truncate()
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .child(label)
+                                .child(Icon::new(trailing).with_size(px(12.))),
+                        );
+                    let link = match href {
+                        Some(url) => link.href(SharedString::from(url)),
+                        None => link.on_click(click),
+                    };
                     // The link takes its own clicks, even in a clickable card or row.
                     div()
                         .id(("panel-link", k))
                         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                        .child(
-                            Link::new(("panel-link-text", k))
-                                .href(url)
-                                .text_sm()
-                                .truncate()
-                                .child(
-                                    h_flex()
-                                        .gap_1()
-                                        .child(SharedString::from(text))
-                                        .child(Icon::new(Lucide::ExternalLink).with_size(px(12.))),
-                                ),
-                        )
+                        .child(link)
                         .test_support()
                         .into_any_element()
                 }
             }
             Node::Spinner(label) => h_flex()
                 .gap_2()
+                .items_center()
                 .child(Spinner::new().small().color(violet))
                 .children(label.as_ref().map(|l| {
                     div()
                         .text_sm()
-                        .text_color(muted)
+                        .text_color(Palette::global(cx).tinta_2)
                         .child(SharedString::from(l))
                 }))
                 .into_any_element(),
@@ -1716,8 +2026,9 @@ impl ExtPanel {
                 rows,
                 width,
                 scale,
+                palette,
             } => own(
-                self.pixels(id.as_deref(), rows.clone(), *width, *scale, k, cx),
+                self.pixels(id.as_deref(), rows.clone(), *width, *scale, palette, k, cx),
                 at,
             ),
             Node::Scene(scene) => {
@@ -1754,6 +2065,26 @@ impl ExtPanel {
                 }
                 div().into_any_element()
             }
+            Node::Sheet {
+                id,
+                title,
+                icon,
+                width,
+                cancel,
+                children,
+                actions,
+            } => {
+                // In a foot, after another sheet or dismissed, it draws nothing.
+                let dismissed = self.sheet.dismissed.as_deref() == Some(id.as_str());
+                if self.foot || self.sheet.drawn.is_some() || dismissed {
+                    *n += children.iter().chain(actions).map(size).sum::<usize>();
+                } else {
+                    let head = (title.as_ref(), icon.as_deref(), *width, cancel.as_ref());
+                    let overlay = self.sheet(id, head, (children, actions), n, window, cx);
+                    self.sheet.overlay = Some(overlay);
+                }
+                div().into_any_element()
+            }
             Node::Unsupported => unsupported(cx),
         };
         (element, false)
@@ -1775,11 +2106,25 @@ impl ExtPanel {
             (false, false) => ROW_HEIGHT,
         };
         let rows = items.len().min(LIST_ROWS) as f32;
-        let height = height + ROW_GAP;
+        // Plain rows float 4 px apart; the others form one group, a hairline between them.
+        let height = match plain {
+            true => height + ROW_GAP,
+            false => height + 4.,
+        };
         let (items, this) = (items.clone(), cx.weak_entity());
         uniform_list(("panel-list", k), items.len(), move |range, _, cx| {
             range
-                .map(|ix| row(ix, items[ix].as_ref(), height, plain, &this, cx))
+                .map(|ix| {
+                    row(
+                        ix,
+                        items.len(),
+                        items[ix].as_ref(),
+                        height,
+                        plain,
+                        &this,
+                        cx,
+                    )
+                })
                 .collect::<Vec<_>>()
         })
         .w_full()
@@ -1801,30 +2146,46 @@ impl ExtPanel {
         fill: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
+        // Sentence-case heads under a hairline; the last column's figures sit at the right.
+        let last = columns.len().saturating_sub(1);
         let header = h_flex()
-            .h(px(24.))
+            .h(px(26.))
             .px_2()
             .gap_2()
             .flex_none()
-            .text_size(fonts::ui(cx, 10.5))
-            .font_weight(FontWeight::BOLD)
-            .text_color(campo::dim(cx))
-            .children((columns.iter()).map(|c| cell(c.width).child(c.title.to_uppercase())));
+            .border_b_1()
+            .border_color(Palette::global(cx).borda_forte)
+            .text_size(fonts::ui(cx, 12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(cx.theme().muted_foreground)
+            .children((columns.iter().enumerate()).map(|(c, col)| {
+                cell(col.width, c == last && last > 0).child(col.title.to_string())
+            }));
         let widths: Rc<[Option<f32>]> = columns.iter().map(|c| c.width).collect();
-        let (rows, count) = (rows.clone(), rows.len());
+        // The rows as drawn: a parent's children follow it unless the user folded it.
+        let mut flat = Vec::new();
+        self.flatten(k, rows, &mut Vec::new(), &mut flat);
+        // When some row has children, each first cell leaves room for the chevron.
+        let room = flat.iter().any(|f| f.open.is_some());
+        let (rows, flat) = (rows.clone(), Rc::new(flat));
+        let count = flat.len();
         let body = uniform_list(
             ("panel-table", k),
             count,
             cx.processor(move |this, range: Range<usize>, window, cx| {
-                (range.map(|ix| this.table_row(ix, rows[ix].as_ref(), &widths, window, cx)))
-                    .collect::<Vec<_>>()
+                (range.map(|ix| {
+                    let at = &flat[ix];
+                    let row = row_at(&rows, &at.path);
+                    this.table_row(ix, row, at, room, &widths, window, cx)
+                }))
+                .collect::<Vec<_>>()
             }),
         )
         .w_full()
         .map(|list| match fill {
             true => list.flex_1().min_h_0(),
             false => list
-                .h(px((ROW_HEIGHT + ROW_GAP) * count.min(LIST_ROWS) as f32))
+                .h(px(ROW_HEIGHT * count.min(LIST_ROWS) as f32))
                 .flex_none(),
         });
         v_flex()
@@ -1836,17 +2197,53 @@ impl ExtPanel {
             .into_any_element()
     }
 
+    /// Appends each row of `rows` to `out`, each open parent's children after it.
+    fn flatten(
+        &self,
+        k: usize,
+        rows: &[Option<TableRow>],
+        path: &mut Vec<usize>,
+        out: &mut Vec<Flat>,
+    ) {
+        for (ix, row) in rows.iter().enumerate() {
+            path.push(ix);
+            let children = row.as_ref().map(|r| &r.children[..]).unwrap_or_default();
+            let id = row.as_ref().and_then(|r| r.id.as_deref());
+            let key = match id {
+                Some(id) => id.to_string(),
+                None => format!("{k}/{path:?}"),
+            };
+            let open = (!children.is_empty()).then(|| !self.folded.contains(&key));
+            out.push(Flat {
+                path: path.clone(),
+                level: path.len() - 1,
+                open,
+                key,
+            });
+            if open == Some(true) {
+                self.flatten(k, children, path, out);
+            }
+            path.pop();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn table_row(
         &mut self,
         ix: usize,
         row: Option<&TableRow>,
+        flat: &Flat,
+        room: bool,
         widths: &[Option<f32>],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let foreground = cx.theme().foreground;
         let Some(row) = row else {
-            return gap(h_flex().id(("panel-row", ix)).h(px(ROW_HEIGHT)).px_1())
+            return h_flex()
+                .id(("panel-row", ix))
+                .h(px(ROW_HEIGHT))
+                .px_1()
                 .child(unsupported(cx))
                 .into_any_element();
         };
@@ -1857,18 +2254,72 @@ impl ExtPanel {
         };
         // Cells number their own nodes: the row's element id scopes theirs.
         let mut n = 0;
+        let last = widths.len().saturating_sub(1);
+        let muted = cx.theme().muted_foreground;
         let cells: Vec<_> = (widths.iter().enumerate())
             .map(|(c, width)| {
                 let content =
                     (row.cells.get(c)).map(|node| self.node(node, at, &mut n, window, cx).0);
-                cell(*width).children(content)
+                let mut cell = cell(*width, c == last && last > 0);
+                if c == 0 && (room || flat.level > 0) {
+                    // The chevron of a parent, else its width; nested rows step in.
+                    let key = flat.key.clone();
+                    let toggle = flat.open.map(|open| {
+                        let icon = match open {
+                            true => Lucide::ChevronDown,
+                            false => Lucide::ChevronRight,
+                        };
+                        let button = Button::new(name("panel-row-toggle", &key))
+                            .xsmall()
+                            .ghost()
+                            .size(px(DISCLOSURE))
+                            .icon(Icon::new(icon).with_size(px(12.)).text_color(muted))
+                            .accessibility_label(match open {
+                                true => "Collapse",
+                                false => "Expand",
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.folded.remove(&key) {
+                                    this.folded.insert(key.clone());
+                                }
+                                cx.notify();
+                            }));
+                        own(button, at)
+                    });
+                    cell = cell
+                        .pl(px(ROW_INDENT * flat.level as f32))
+                        .gap_1()
+                        .child(div().flex_none().w(px(DISCLOSURE)).children(toggle));
+                }
+                cell.children(content)
             })
             .collect();
-        let line = |el: Div| el.h(px(ROW_HEIGHT)).px_2().gap_2().text_color(foreground);
+        let (list_active, tint) = (
+            campo::violet(cx).opacity(0.14),
+            row.tone.map(|t| campo::row_tone(t, cx)),
+        );
+        let diff = matches!(row.tone, Some(RowTone::Added | RowTone::Removed));
+        let selected = row.selected;
+        // Over the stripe: the row's tone, then the selection.
+        let tinted = move |el: Div| {
+            el.when_some(tint, |el, (fill, edge)| {
+                el.bg(fill)
+                    .when(diff, |el| el.border_l_2().border_color(edge))
+            })
+            .when(selected, |el| el.bg(list_active))
+        };
+        let line = |el: Div| {
+            el.h(px(ROW_HEIGHT))
+                .px_2()
+                .gap_2()
+                .items_center()
+                .text_color(foreground)
+        };
         let element = match &row.id {
             Some(action) => {
                 let action = action.clone();
-                line(campo::loose_row(cx))
+                let hover = Palette::global(cx).vidro_forte;
+                tinted(line(h_flex().rounded(px(8.)).hover(move |el| el.bg(hover))))
                     .id(("panel-row", ix))
                     .cursor_pointer()
                     .children(cells)
@@ -1876,18 +2327,16 @@ impl ExtPanel {
                     .test_support()
                     .into_any_element()
             }
-            // Read-only: the same glass, no hover.
-            None => line(h_flex())
-                .rounded(px(9.))
-                .border_1()
-                .border_color(campo::line(cx))
-                .bg(campo::glass(cx))
-                .id(("panel-row", ix))
-                .children(cells)
-                .test_support()
-                .into_any_element(),
+            // Read-only: every other row a `vidro` stripe, no hover.
+            None => tinted(line(h_flex()).rounded(px(8.)).when(ix % 2 == 1, |el| {
+                el.bg(Palette::global(cx).tinta.opacity(0.045))
+            }))
+            .id(("panel-row", ix))
+            .children(cells)
+            .test_support()
+            .into_any_element(),
         };
-        gap(div()).child(element).into_any_element()
+        div().child(element).into_any_element()
     }
 
     /// Monospace lines, only the visible ones drawn. With `follow` it stays at the end unless the
@@ -1950,8 +2399,6 @@ impl ExtPanel {
             .w_full()
             .min_w(px(LIST_MIN_WIDTH))
             .rounded(px(campo::RADIUS))
-            .border_1()
-            .border_color(campo::line(cx))
             .bg(campo::recessed(cx))
             .font_family(fonts::editor_family(cx))
             .text_size(fonts::editor(cx, 11.))
@@ -1969,6 +2416,7 @@ impl ExtPanel {
 
 fn row(
     ix: usize,
+    count: usize,
     item: Option<&Item>,
     height: f32,
     plain: bool,
@@ -1976,7 +2424,10 @@ fn row(
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
-    let height = height - ROW_GAP;
+    let height = match plain {
+        true => height - ROW_GAP,
+        false => height,
+    };
     let Some(item) = item else {
         return gap(h_flex().w_full().h(px(height)).px_1())
             .child(unsupported(cx))
@@ -2027,17 +2478,24 @@ fn row(
             .text_color(muted)
             .child(SharedString::from(l))
     });
-    let violet = campo::violet(cx);
+    let (blue, p) = (campo::violet(cx), Palette::global(cx));
+    let (hover, hairline, ground) = (p.vidro_forte, p.borda, p.noite_2);
+    let selected = blue.opacity(0.14);
     let base = match plain {
         true => h_flex()
             .rounded(px(8.))
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .hover(move |el| el.bg(violet.opacity(0.16)))
-            .when(item.selected, |el| {
-                el.border_color(violet).bg(campo::glass_hover(cx))
-            }),
-        false => campo::loose_row(cx).when(item.selected, |el| el.border_color(violet)),
+            .hover(move |el| el.bg(hover))
+            .when(item.selected, |el| el.bg(selected)),
+        // One group: `noite_2`, a hairline around and between the rows, the ends rounded.
+        false => h_flex()
+            .bg(ground)
+            .border_x_1()
+            .border_t_1()
+            .border_color(hairline)
+            .when(ix == 0, |el| el.rounded_t(px(10.)))
+            .when(ix + 1 == count, |el| el.rounded_b(px(10.)).border_b_1())
+            .hover(move |el| el.bg(hover))
+            .when(item.selected, |el| el.bg(selected)),
     };
     // Title and note share one truncating line; a subtitle goes under the title when there is one.
     let selector = format!("panel-item-text:{}", item.id);
@@ -2066,7 +2524,10 @@ fn row(
                 .ok();
         })
         .test_support();
-    gap(div()).child(item).into_any_element()
+    match plain {
+        true => gap(div()).child(item).into_any_element(),
+        false => div().child(item).into_any_element(),
+    }
 }
 
 /// A loose row's slot in a list: the row, then the space before the next.
@@ -2087,16 +2548,40 @@ fn size(node: &Node) -> usize {
             end.iter().chain(tabs).map(size).sum()
         }
         Node::Drawer { end, children, .. } => end.iter().chain(children).map(size).sum(),
+        Node::Sheet {
+            children, actions, ..
+        } => children.iter().chain(actions).map(size).sum(),
         _ => 0,
     }
 }
 
+/// Each option's swatch, as a colour.
+fn dots(swatches: &[Option<Swatch>], cx: &App) -> Vec<Option<Hsla>> {
+    (swatches.iter())
+        .map(|s| s.map(|s| campo::swatch(s, cx)))
+        .collect()
+}
+
+/// A select option's swatch: a 10 px dot.
+fn swatch_dot(color: Hsla) -> Div {
+    div()
+        .flex_none()
+        .size(px(10.))
+        .rounded_full()
+        .bg(color)
+        .border_1()
+        .border_color(color.opacity(0.4))
+}
+
 /// A table cell: `width` pixels, or a share of what the fixed ones leave.
-fn cell(width: Option<f32>) -> Div {
+fn cell(width: Option<f32>, end: bool) -> Div {
     match width {
         Some(width) => div().w(px(width)).flex_none(),
         None => div().flex_1().min_w_0(),
     }
+    .flex()
+    .items_center()
+    .when(end, |el| el.justify_end())
     .truncate()
 }
 
@@ -2113,14 +2598,7 @@ fn own(control: impl IntoElement, at: At) -> AnyElement {
 }
 
 pub(crate) fn tone_color(tone: Tone, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match tone {
-        Tone::Neutral => theme.muted_foreground,
-        Tone::Info => theme.info,
-        Tone::Success => theme.success,
-        Tone::Warning => theme.warning,
-        Tone::Danger => theme.danger,
-    }
+    campo::tone_color(tone, cx)
 }
 
 /// The bundled Lucide icon named `name` in kebab-case (`git-pull-request`), as the panel `icon`
@@ -2158,33 +2636,43 @@ fn leaf(node: &Node, k: usize, cx: &App) -> AnyElement {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(SharedString::from(text)),
             TextStyle::Heading => div()
-                .text_base()
+                .text_size(fonts::ui(cx, 15.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(SharedString::from(text)),
         }
         .when(*dim, |el| el.text_color(muted))
         .when(*mono, |el| el.font_family(fonts::editor_family(cx)))
         .into_any_element(),
-        Node::Badge { text, tone } => h_flex()
-            .child(campo::badge(text.to_string(), *tone, cx))
-            .into_any_element(),
-        // A violet-to-boreal fill on a recessed track.
-        Node::Progress(value) => div()
+        // A toned badge has an icon too: colour alone does not say the state.
+        Node::Badge { text, tone } => {
+            let icon = match tone {
+                Tone::Neutral => None,
+                Tone::Info => Some(Lucide::Info),
+                Tone::Success => Some(Lucide::Check),
+                Tone::Warning => Some(Lucide::TriangleAlert),
+                Tone::Danger => Some(Lucide::X),
+            };
+            h_flex()
+                .child(campo::tag(icon, SharedString::from(text), *tone, cx))
+                .into_any_element()
+        }
+        // The one blue on a `vidro_forte` track; warn or danger by `tone`.
+        Node::Progress { value, tone } => div()
             .id(("panel-progress", k))
             .w_full()
             .h(px(6.))
             .rounded_full()
-            .bg(campo::recessed(cx))
+            .overflow_hidden()
+            .bg(Palette::global(cx).vidro_forte)
             .child(
                 div()
                     .h_full()
                     .w(relative(value.clamp(0., 1.)))
                     .rounded_full()
-                    .bg(linear_gradient(
-                        90.,
-                        linear_color_stop(campo::violet(cx), 0.),
-                        linear_color_stop(theme.primary, 1.),
-                    )),
+                    .bg(match tone {
+                        Tone::Warning | Tone::Danger => tone_color(*tone, cx),
+                        _ => campo::violet(cx),
+                    }),
             )
             .into_any_element(),
         Node::Icon { name, tone } => match lucide(name) {
@@ -2220,6 +2708,7 @@ fn leaf(node: &Node, k: usize, cx: &App) -> AnyElement {
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .text_right()
                             .child(SharedString::from(value)),
                     )
             }))
@@ -2280,21 +2769,20 @@ fn unsupported(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The recessed rail the segments of tabs and selects sit in.
-fn segment_bar(bar: Div, line: Hsla, cx: &App) -> Div {
-    (bar.p(px(3.)).gap(px(2.)).rounded(px(10.)))
-        .border_1()
-        .border_color(line)
-        .bg(campo::recessed(cx))
+/// The capsule track the segments of tabs and selects sit in.
+fn segment_bar(bar: Div, cx: &App) -> Div {
+    bar.p(px(2.))
+        .gap(px(2.))
+        .rounded_full()
+        .bg(Palette::global(cx).vidro)
 }
 
-/// One segment: a violet outline when selected.
-fn segment_pill<E: Styled>(pill: E, on: bool, violet: Hsla) -> E {
-    let pill = pill.h(px(campo::H - 6.)).px_3().rounded(px(7.)).border_1();
+/// One segment: the chosen one is `noite` with a hairline.
+fn segment_pill<E: Styled>(pill: E, on: bool, cx: &App) -> E {
+    let p = Palette::global(cx);
+    let pill = pill.h(px(campo::H - 6.)).px_3().rounded_full().border_1();
     match on {
-        true => pill
-            .bg(violet.opacity(0.18))
-            .border_color(violet.opacity(0.6)),
+        true => pill.bg(p.noite).border_color(p.borda_forte),
         false => pill.border_color(transparent_black()),
     }
 }
@@ -2322,12 +2810,15 @@ impl Render for ExtPanel {
             click: false,
         };
         self.drawer.drawn = None;
+        self.sheet.drawn = None;
         let (body, fills) = match self.tree.clone() {
             None => (status("Waiting for the extension…", "panel-waiting"), false),
             Some(Err(TooLarge)) => (status("Panel too large", "panel-too-large"), false),
             Some(Ok(tree)) => self.node(&tree, at, &mut 0, window, cx),
         };
         let drawer = self.drawer.overlay.take();
+        let sheet = self.sheet.overlay.take();
+        self.sheet.shown = self.sheet.drawn.take();
         if self.drawer.leaving.is_none() {
             self.drawer.shown = self.drawer.drawn.take();
         }
@@ -2353,6 +2844,7 @@ impl Render for ExtPanel {
                         .child(body),
                 )
                 .children(drawer)
+                .children(sheet)
                 .into_any_element(),
         }
     }
@@ -3177,6 +3669,136 @@ mod tests {
         assert_eq!(sent(&acts), ["next", "move"]);
     }
 
+    fn sheet_tree(sheet: bool) -> Value {
+        let mut kids = vec![json!({"type": "button", "id": "behind", "label": "Behind"})];
+        if sheet {
+            kids.push(
+                json!({"type": "sheet", "id": "pair", "title": "Pair a device", "icon": "smartphone",
+                "children": [{"type": "input", "id": "code", "placeholder": "Code"},
+                             {"type": "checkbox", "id": "agree", "label": "Agree", "action": true}],
+                "actions": [{"type": "button", "id": "go", "label": "Pair", "style": "primary"}]}),
+            );
+        }
+        json!({"type": "column", "children": kids})
+    }
+
+    #[gpui_kit::test]
+    fn sheet_draws_over_the_panel_and_sends_its_buttons(cx: &mut TestAppContext) {
+        use crate::extensions_view::tests::click;
+
+        let (panel, cx) = panel_window(cx);
+        let acts = actions(&panel, cx);
+        show(&panel, sheet_tree(true), cx);
+        assert!(found("panel-sheet:pair", cx));
+        assert!(found("panel-sheet-cancel:pair", cx));
+        assert!(cx.debug_bounds("panel-unsupported").is_none());
+        click(name("panel-button:go"), cx);
+        assert_eq!(sent(&acts), ["go"]);
+        // A checkbox with `action` sends on toggle, with the form's values.
+        click(name("panel-checkbox:agree"), cx);
+        let acts = acts.borrow();
+        assert_eq!(acts[1].0, "agree");
+        assert_eq!(acts[1].1["agree"], json!(true));
+    }
+
+    #[gpui_kit::test]
+    fn sheet_cancel_and_escape_send_its_id_and_hide_it(cx: &mut TestAppContext) {
+        use crate::extensions_view::tests::click;
+
+        let (panel, cx) = panel_window(cx);
+        let acts = actions(&panel, cx);
+        show(&panel, sheet_tree(true), cx);
+        click(name("panel-sheet-cancel:pair"), cx);
+        assert_eq!(sent(&acts), ["pair"]);
+        assert!(!found("panel-sheet:pair", cx));
+        // Still in the tree: it stays closed, until a tree leaves it out.
+        show(&panel, sheet_tree(true), cx);
+        assert!(!found("panel-sheet:pair", cx));
+        show(&panel, sheet_tree(false), cx);
+        show(&panel, sheet_tree(true), cx);
+        assert!(found("panel-sheet:pair", cx));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(sent(&acts), ["pair", "pair"]);
+        assert!(!found("panel-sheet:pair", cx));
+    }
+
+    #[gpui_kit::test]
+    fn sheet_updates_in_place_and_closes_when_left_out(cx: &mut TestAppContext) {
+        let (panel, cx) = panel_window(cx);
+        show(&panel, sheet_tree(true), cx);
+        let mut tree = sheet_tree(true);
+        tree["children"][1]["title"] = json!("Pair again");
+        show(&panel, tree, cx);
+        assert!(found("panel-sheet:pair", cx));
+        show(&panel, sheet_tree(false), cx);
+        assert!(!found("panel-sheet:pair", cx));
+        assert!(found("panel-button:behind", cx));
+    }
+
+    #[gpui_kit::test]
+    fn table_rows_select_tint_nest_and_hold_inputs(cx: &mut TestAppContext) {
+        use crate::extensions_view::tests::click;
+
+        let (panel, cx) = panel_window(cx);
+        let acts = actions(&panel, cx);
+        show(
+            &panel,
+            json!({"type": "table", "columns": [{"title": "Key"}, {"title": "Value", "width": 160}], "rows": [
+                {"id": "p", "selected": true, "tone": "added", "cells": ["PR", "x"], "children": [
+                    {"cells": ["child", {"type": "input", "id": "v", "placeholder": "Value", "value": "1"}],
+                     "tone": "removed"},
+                    {"cells": ["second", "y"], "tone": "warning"}]},
+                {"cells": ["other", "z"]}]}),
+            cx,
+        );
+        // Four rows: the parent, its two children, the other.
+        assert!(shown(("panel-row", 3usize), cx));
+        assert!(!shown(("panel-row", 4usize), cx));
+        assert!(panel.read_with(cx, |p, _| p.inputs.contains_key("v")));
+        // The disclosure folds the children; the row itself still sends its id.
+        click(name("panel-row-toggle:p"), cx);
+        assert!(!shown(("panel-row", 2usize), cx));
+        assert!(sent(&acts).is_empty());
+        click(name("panel-row-toggle:p"), cx);
+        assert!(shown(("panel-row", 3usize), cx));
+        click(("panel-row", 0usize), cx);
+        assert_eq!(sent(&acts), ["p"]);
+        // The form reads a cell input's text.
+        let form = panel.read_with(cx, |p, cx| p.form(cx));
+        assert_eq!(form["v"], json!("1"));
+    }
+
+    #[gpui_kit::test]
+    fn select_shows_swatches_and_copy_has_no_round_trip(cx: &mut TestAppContext) {
+        use crate::extensions_view::tests::click;
+
+        let (panel, cx) = panel_window(cx);
+        let acts = actions(&panel, cx);
+        show(
+            &panel,
+            json!({"type": "column", "children": [
+                {"type": "select", "id": "avatar", "segmented": true, "value": "Blue",
+                 "options": ["Plain", {"label": "Blue", "swatch": "plate-1"}]},
+                {"type": "select", "id": "menu", "value": "Blue",
+                 "options": ["Plain", {"label": "Blue", "swatch": "plate-1"}]},
+                {"type": "button", "id": "cp", "label": "Copy", "copy": "tailscale serve 8080"},
+                {"type": "link", "text": "Copy URL", "copy": "https://x.y"}]}),
+            cx,
+        );
+        assert!(found("panel-segment:avatar:Blue", cx) && found("panel-select:menu", cx));
+        click(name("panel-button:cp"), cx);
+        // On the clipboard, nothing sent, and the button says so.
+        let clip = cx.read_from_clipboard().and_then(|c| c.text());
+        assert_eq!(clip.as_deref(), Some("tailscale serve 8080"));
+        assert!(sent(&acts).is_empty());
+        let copied = panel.read_with(cx, |p, _| p.is_copied("cp"));
+        assert!(copied);
+        // "Copied" ends by itself.
+        cx.executor().advance_clock(ms(2000));
+        cx.run_until_parked();
+        assert!(!panel.read_with(cx, |p, _| p.is_copied("cp")));
+    }
+
     #[gpui_kit::test]
     fn closed_drawer_slides_out_before_the_next_tree(cx: &mut TestAppContext) {
         use crate::extensions_view::tests::click;
@@ -3555,6 +4177,33 @@ mod tests {
         assert!(shown(("panel-pixels", 3usize), cx));
         click(("panel-pixels", 3usize), cx);
         assert!(sent(&actions).is_empty());
+    }
+
+    /// API 1.18: a coloured grid in a table cell and in a card, a pet-sized grid, a toned bar.
+    #[gpui_kit::test]
+    fn palette_pixels_fill_cells_and_progress_takes_a_tone(cx: &mut TestAppContext) {
+        let (panel, cx) = panel_window(cx);
+        let pet = vec!["1".repeat(36); 32];
+        show(
+            &panel,
+            json!({"type": "column", "children": [
+                {"type": "pixels", "id": "pet", "rows": pet, "palette": ["plate-1"], "scale": 1},
+                {"type": "table", "columns": [{"title": "Art"}], "rows": [
+                    {"cells": [{"type": "pixels", "id": "thumb", "rows": ["12"],
+                        "palette": ["plate-2", "danger"], "scale": 3}]}]},
+                {"type": "card", "title": "C", "children": [
+                    {"type": "pixels", "id": "in-card", "rows": ["1"], "palette": ["ok"]}]},
+                {"type": "progress", "value": 0.9, "tone": "warning"},
+                {"type": "progress", "value": 1, "tone": "danger"},
+            ]}),
+            cx,
+        );
+        let size = cx.update(|w, _| w.find(name("panel-pixels:pet")).bounds().size);
+        assert_eq!((size.width, size.height), (px(36.), px(32.)));
+        let thumb = cx.update(|w, _| w.find(name("panel-pixels:thumb")).bounds().size);
+        assert_eq!((thumb.width, thumb.height), (px(6.), px(3.)));
+        assert!(shown(name("panel-pixels:in-card"), cx));
+        assert!(!shown("panel-unsupported", cx));
     }
 
     fn scene_tree(sprites: Value) -> Value {

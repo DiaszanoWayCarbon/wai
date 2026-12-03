@@ -1,8 +1,9 @@
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::app::{CloseTerminal, NewTerminal, NextTerminal, PrevTerminal, ToggleTerminal};
+use crate::appearance::fonts;
+use crate::campo;
 use crate::terminal_view::{TerminalChanged, TerminalView, color};
 use crate::workspace::Workspace;
 use wai_terminal::DEFAULT_FG;
@@ -67,11 +68,11 @@ impl Workspace {
                 .role(Role::Tab)
                 .aria_label(label.clone())
                 .h(px(24.))
-                .pl_2()
+                .pl_3()
                 .pr_1()
                 .gap_1()
-                .rounded(px(8.))
-                .text_xs()
+                .rounded_full()
+                .text_size(fonts::ui(cx, 12.))
                 .cursor_pointer()
                 .text_color(if active { fg } else { fg.alpha(0.6) })
                 .hover(|el| el.bg(fg.alpha(0.08)))
@@ -100,12 +101,36 @@ impl Workspace {
                     .h(px(28.))
                     .flex_none()
                     .gap_1()
-                    .overflow_x_hidden()
-                    .children(tabs)
+                    .items_center()
                     .child(
-                        strip_icon("new-terminal", IconName::Plus, fg)
+                        h_flex()
+                            .min_w_0()
+                            .gap_1()
+                            .overflow_x_hidden()
+                            .children(tabs)
+                            .child(
+                                strip_icon("new-terminal", IconName::Plus, fg)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_terminal(window, cx);
+                                    }))
+                                    .test_support(),
+                            ),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(fonts::ui(cx, 12.))
+                            .text_color(fg.alpha(0.6))
+                            .child(format!(
+                                "{} of {MAX_TERMINALS} terminals",
+                                self.terminals.len()
+                            )),
+                    )
+                    .child(
+                        strip_icon("hide-terminal", IconName::ChevronDown, fg)
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_terminal(window, cx);
+                                this.toggle_terminal(&ToggleTerminal, window, cx);
                             }))
                             .test_support(),
                     ),
@@ -192,7 +217,8 @@ impl Workspace {
     ) -> Option<Entity<TerminalView>> {
         if self.terminals.len() >= MAX_TERMINALS {
             let notice = format!("At most {MAX_TERMINALS} terminals");
-            window.push_notification(Notification::warning(notice), cx);
+            let notice = campo::toast::warn(notice, cx).message("Close one to open another.");
+            window.push_notification(notice, cx);
             return None;
         }
         let (shell, cwd) = (self.shell.clone(), self.project.clone());
