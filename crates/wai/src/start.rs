@@ -450,7 +450,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-    use gpui_kit::{ElementId, Entity, TestAppContext, VisualTestContext};
+    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
     use wai_settings::Settings;
 
     use crate::chat::{ChatItem, ChatSession, DraftView, TurnState, signed_out};
@@ -853,13 +853,11 @@ mod tests {
         wait_until(cx, "the session", |cx| {
             workspace.read_with(cx, |w, _| w.sessions.len() == 1)
         });
-        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
         cx.update(|window, cx| {
             window.render_frame(cx);
             let row = window.try_find(("open", 0usize)).unwrap();
             assert_eq!(row.label(), Some("build it"));
-            let pane = window.within(ElementId::View(session.entity_id()));
-            assert_eq!(pane.find("session-title").label(), Some("build it"));
+            assert_eq!(window.find("topbar-title").label(), Some("build it"));
         });
     }
 

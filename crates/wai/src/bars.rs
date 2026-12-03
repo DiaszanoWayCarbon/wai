@@ -13,6 +13,7 @@ use wai_ext::Bar;
 use wai_ext::panel::{LINE_CHARS, Tone, clamp};
 use wai_settings::claude::McpStatus;
 
+use crate::appearance::fonts;
 use crate::aurora;
 use crate::claude_config::NO_CLAUDE;
 use crate::ext_host::BarItem;
@@ -48,12 +49,12 @@ fn shown_version(tag: &str) -> String {
 pub(crate) fn version_status(update: &UpdateStatus) -> Status {
     match update {
         UpdateStatus::Ready(staged) => Status {
-            text: format!("{} ready · Restart", shown_version(&staged.tag)),
+            text: format!("Restart to update to {}", shown_version(&staged.tag)),
             tone: Tone::Info,
             tooltip: staged.text(),
         },
         UpdateStatus::Available { release, .. } => Status {
-            text: format!("{} available", shown_version(&release.tag)),
+            text: format!("Update to {}", shown_version(&release.tag)),
             tone: Tone::Info,
             tooltip: release.text(),
         },
@@ -160,8 +161,10 @@ pub(crate) fn stopped_status(stopped: &[(String, String)]) -> Option<Status> {
     })
 }
 
-/// One bottom-bar item, coloured by its tone; the caller adds the click and `test_support`. A
-/// `clickable` one is a focusable button; the other is plain text with its tooltip.
+/// One status-bar item (the mockup's `.sb-item`): a 24 px pill, 13 px icon, 12 px muted text. An
+/// update (`Info`) is accent and bold, a warning amber; a failure only reddens its icon. The caller
+/// adds the click and `test_support`. A `clickable` one is a focusable button; the other is plain
+/// text with its tooltip.
 pub(crate) fn bottom_item(
     id: impl Into<ElementId>,
     status: &Status,
@@ -172,16 +175,24 @@ pub(crate) fn bottom_item(
     let theme = cx.theme();
     let (ring, hover) = (theme.ring, theme.list_hover);
     let (text, tooltip) = (status.text.clone(), status.tooltip.clone());
+    let color = match status.tone {
+        Tone::Danger => aurora::nevoa(cx),
+        tone => tone_color(tone, cx),
+    };
     h_flex()
         .id(id)
         .flex_none()
-        .h_full()
-        .px_2()
-        .gap_1()
-        .rounded(px(5.))
+        .h(px(24.))
+        .px(px(8.))
+        .gap(px(4.))
+        .rounded_full()
         .border_1()
         .border_color(gpui_kit::transparent_black())
-        .text_color(tone_color(status.tone, cx))
+        .text_size(fonts::ui(cx, 12.))
+        .text_color(color)
+        .when(status.tone == Tone::Info, |el| {
+            el.font_weight(FontWeight::SEMIBOLD)
+        })
         .aria_label(text.clone())
         .when(clickable, |el| {
             el.cursor_pointer()
@@ -194,7 +205,13 @@ pub(crate) fn bottom_item(
         .when(!tooltip.is_empty(), |el| {
             el.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
         })
-        .children(icon.map(|name| Icon::new(name).size(px(12.)).flex_none()))
+        .children(icon.map(|name| {
+            let icon = Icon::new(name).size(px(13.)).flex_none();
+            match status.tone {
+                Tone::Danger => icon.text_color(tone_color(Tone::Danger, cx)),
+                _ => icon,
+            }
+        }))
         .child(div().min_w_0().truncate().child(text))
 }
 
@@ -288,7 +305,7 @@ pub(crate) fn ext_item(
         // The wrapper takes the item's place in the bar: it shrinks, and fills the bar's height.
         .trigger_style(match top {
             true => StyleRefinement::default().min_w_0().flex_shrink(1.),
-            false => (StyleRefinement::default().min_w_0().flex_shrink(1.)).h_full(),
+            false => (StyleRefinement::default().min_w_0().flex_shrink(1.)).h(px(24.)),
         })
         .trigger(drawn)
         .content(move |_, _, cx| hover_card(&card, &ext_name, cx))
@@ -442,7 +459,7 @@ impl Workspace {
             .then(|| mcp_status(&self.mcp))
             .flatten()
             .map(|status| {
-                bottom_item("bottombar-mcp", &status, Some(Lucide::Server), true, cx)
+                bottom_item("bottombar-mcp", &status, Some(Lucide::Plug), true, cx)
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.open_settings(Section::Mcp, None, window, cx);
                         this.check_mcp(cx);
@@ -456,7 +473,7 @@ impl Workspace {
                 bottom_item(
                     "bottombar-extensions",
                     &status,
-                    Some(Lucide::TriangleAlert),
+                    Some(Lucide::CirclePause),
                     true,
                     cx,
                 )
@@ -473,10 +490,14 @@ impl Workspace {
         let usage = (self.shown("wai.usage"))
             .then(|| self.rate_limit.as_ref().map(usage_status))
             .flatten()
-            .map(|status| bottom_item("bottombar-usage", &status, None, false, cx).test_support());
+            .map(|status| {
+                bottom_item("bottombar-usage", &status, Some(Lucide::Gauge), false, cx)
+                    .test_support()
+            });
         let version = self.shown("wai.version").then(|| {
             let status = version_status(&self.update);
-            bottom_item("bottombar-version", &status, None, true, cx)
+            let icon = (status.tone == Tone::Info).then_some(Lucide::Download);
+            bottom_item("bottombar-version", &status, icon, true, cx)
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     match version_click(&this.update) {
                         VersionClick::Restart => this.install_update(window, cx),
@@ -498,19 +519,17 @@ impl Workspace {
             &items,
         );
         let (hidden, workspace) = (self.hidden_items.clone(), cx.entity().downgrade());
-        let theme = cx.theme();
+        // Flat paper, in the stage column (the mockup's `.statusbar`, 28 px).
         h_flex()
             .id("bottombar")
             .debug_selector(|| "bottombar".into())
             .flex_none()
             .w_full()
-            .h(px(24.))
-            .px_2()
-            .gap_1()
-            .text_xs()
-            .border_t_1()
-            .border_color(theme.title_bar_border)
-            .bg(theme.title_bar)
+            .h(px(28.))
+            .items_center()
+            .pl(px(4.))
+            .pr(px(12.))
+            .gap(px(2.))
             .children(mcp)
             .children(stopped)
             .children(ext_items)
@@ -579,7 +598,10 @@ impl Workspace {
     /// The rail's keys in the user's order, hidden ones included.
     pub(crate) fn rail_keys(&self, cx: &App) -> Vec<String> {
         let panels = self.ext_host.read(cx).rail_panels();
-        let default: Vec<String> = (TABS.iter().map(|(_, key, ..)| key.to_string()))
+        // History is the Sessions panel's Open | History switch, not a rail item.
+        let default: Vec<String> = (TABS.iter())
+            .filter(|(tab, ..)| *tab != SidebarTab::History)
+            .map(|(_, key, ..)| key.to_string())
             .chain(panels.iter().map(|p| p.key()))
             .collect();
         ordered(&default, &self.rail_order)
@@ -681,7 +703,7 @@ mod tests {
         assert_eq!(
             ready,
             Status {
-                text: "0.10.0 ready · Restart".into(),
+                text: "Restart to update to 0.10.0".into(),
                 tone: Tone::Info,
                 tooltip: staged().text(),
             }
@@ -690,7 +712,7 @@ mod tests {
         assert_eq!(
             found,
             Status {
-                text: "0.10.0 available".into(),
+                text: "Update to 0.10.0".into(),
                 tone: Tone::Info,
                 tooltip: release().text(),
             }

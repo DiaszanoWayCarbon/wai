@@ -44,7 +44,7 @@ pub fn init(settings: &Settings, cx: &mut App) {
     Theme::update(cx, |theme| {
         theme.notification.placement = Anchor::BottomRight;
         theme.notification.margins = gpui_kit::component::Edges {
-            top: px(16.),
+            top: px(64.),
             right: px(16.),
             bottom: px(40.),
             left: px(16.),
@@ -158,15 +158,30 @@ pub fn run(
 
         // macOS: the top bar is the title bar (transparent, traffic lights inline). It moves and
         // zooms the window itself, so AppKit must not as well (`app_owns_titlebar_drag`).
-        let base = if cfg!(target_os = "macos") {
+        let mut base = if cfg!(target_os = "macos") {
             TitleBar::window_options()
         } else {
             WindowOptions::default()
         };
+        // The lights sit over the rail column's 44 px top row (`sidebar::TOP_ROW`), inside the
+        // glass panel's 8 px inset: 14 px buttons 20 px apart, centred in the 72 px column.
+        if let Some(titlebar) = base.titlebar.as_mut() {
+            titlebar.traffic_light_position = Some(point(px(8. + 1. + 9.), px(8. + 1. + 15.)));
+        }
+        // `WAI_SHOT_SIZE=<w>x<h>` sizes the window of a screenshot build.
+        #[cfg(feature = "screenshot")]
+        let window_size = (std::env::var("WAI_SHOT_SIZE").ok())
+            .and_then(|s| {
+                let (w, h) = s.split_once('x')?;
+                Some(size(px(w.parse().ok()?), px(h.parse().ok()?)))
+            })
+            .unwrap_or(size(px(1400.), px(900.)));
+        #[cfg(not(feature = "screenshot"))]
+        let window_size = size(px(1400.), px(900.));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
-                size(px(1400.), px(900.)),
+                window_size,
                 cx,
             ))),
             ..base
@@ -411,6 +426,12 @@ fn screenshot(
             }
             // `WAI_SHOT_SIDE`: the first history row opens to the side (fase-1-sidebar.png).
             if std::env::var("WAI_SHOT_SIDE").is_ok() {
+                for _ in 0..80 {
+                    if workspace.read_with(cx, |w, _| !w.history_rows().is_empty()) {
+                        break;
+                    }
+                    executor.timer(Duration::from_millis(50)).await;
+                }
                 window
                     .update(cx, |_, window, cx| {
                         workspace.update(cx, |w, cx| {
@@ -421,6 +442,23 @@ fn screenshot(
                     })
                     .ok();
                 executor.timer(Duration::from_millis(500)).await;
+            }
+            // `WAI_SHOT_SPLIT`: a second session beside the first.
+            if std::env::var("WAI_SHOT_SPLIT").is_ok() {
+                window
+                    .update(cx, |_, window, cx| {
+                        workspace.update(cx, |w, cx| {
+                            if let Some(agent) = w.default_agent() {
+                                w.start_session(agent, None, true, None, window, cx);
+                            }
+                            // The first session beside the new one.
+                            if let Some(first) = w.sessions.first().cloned() {
+                                w.show(first, true, window, cx);
+                            }
+                        })
+                    })
+                    .ok();
+                executor.timer(Duration::from_secs(3)).await;
             }
             // `WAI_SHOT_AGENTS`: the Agents tab (fase-2-agents.png).
             if std::env::var("WAI_SHOT_AGENTS").is_ok() {

@@ -50,11 +50,11 @@ pub(crate) fn halo(cx: &App) -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.), px(0.), color).spread_radius(px(3.))]
 }
 
-/// A field: 28 px, recessed, a hairline border; violet with the halo when `focused`.
+/// A field: 28 px, 8 px corners, recessed, a hairline border; violet with the halo when `focused`.
 /// gpui-component's `Input` and `Select` draw their own focus from the theme's `ring`, so pass
 /// `false` for them.
 pub(crate) fn field<E: Styled>(el: E, focused: bool, cx: &App) -> E {
-    let el = el.h(px(H)).rounded_full().border_1().bg(recessed(cx));
+    let el = el.h(px(H)).rounded(px(8.)).border_1().bg(recessed(cx));
     match focused {
         true => el.border_color(cx.theme().ring).shadow(halo(cx)),
         false => el.border_color(line(cx)),
@@ -133,6 +133,12 @@ pub(crate) fn danger(b: Button, cx: &App) -> Button {
     button(b.danger(), cx)
 }
 
+/// An alert's grey button: the `vidro` fill and no border (the mockup's `.btn` in a dialog).
+pub(crate) fn flat(b: Button, cx: &App) -> Button {
+    let p = Palette::global(cx);
+    b.border_0().bg(p.vidro)
+}
+
 /// An icon-only button: a 28 px square.
 pub(crate) fn icon(b: Button) -> Button {
     b.ghost().size(px(H))
@@ -185,6 +191,7 @@ pub(crate) fn alert(
         .centered()
         .close_button(false)
         .rounded(px(16.))
+        .shadow_lg()
         .p(px(20.))
         .title(title)
         .child(body)
@@ -212,6 +219,7 @@ pub(crate) fn sheet(dialog: Dialog, icon: Lucide, title: impl IntoElement, cx: &
         .w(px(420.))
         .close_button(false)
         .rounded(px(16.))
+        .shadow_lg()
         .p(px(20.))
         .title(sheet_head(icon, title, cx))
 }
@@ -246,6 +254,7 @@ pub(crate) fn sheet_head(icon: Lucide, title: impl IntoElement, cx: &App) -> Div
 pub(crate) mod toast {
     use gpui_kit::assets::IconName as Lucide;
     use gpui_kit::component::Icon;
+    use gpui_kit::component::button::Button;
     use gpui_kit::component::notification::Notification;
     use gpui_kit::*;
 
@@ -256,6 +265,32 @@ pub(crate) mod toast {
             .icon(Icon::new(icon).text_color(color))
             .title(title)
             .rounded(px(16.))
+    }
+
+    /// A button under a toast's text (the mockup's `.acts`) instead of beside it, which keeps a
+    /// narrow toast readable. Like `Notification::action`, the toast stays until dismissed.
+    pub(crate) trait Below {
+        fn below(
+            self,
+            button: impl Fn(&mut Notification, &mut Window, &mut Context<Notification>) -> Button
+            + 'static,
+        ) -> Self;
+    }
+
+    impl Below for Notification {
+        fn below(
+            self,
+            button: impl Fn(&mut Notification, &mut Window, &mut Context<Notification>) -> Button
+            + 'static,
+        ) -> Self {
+            self.content(move |n, window, cx| {
+                div()
+                    .pt(px(8.))
+                    .child(button(n, window, cx))
+                    .into_any_element()
+            })
+            .autohide(false)
+        }
     }
 
     /// A session needs the user.
@@ -297,19 +332,19 @@ pub(crate) fn empty(
         .justify_center()
         .gap(px(8.))
         .px_6()
-        .child(Icon::new(icon).with_size(px(36.)).text_color(p.nevoa))
+        .child(Icon::new(icon).with_size(px(44.)).text_color(p.nevoa))
         .child(
             div()
-                .text_size(fonts::ui(cx, 15.))
+                .text_size(fonts::ui(cx, 17.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_center()
                 .child(title),
         )
         .children(body.map(|body| {
             div()
-                .max_w(px(420.))
-                .text_size(fonts::ui(cx, 12.))
-                .text_color(p.tinta_2)
+                .max_w(px(320.))
+                .text_size(fonts::ui(cx, 13.))
+                .text_color(cx.theme().muted_foreground)
                 .text_center()
                 .child(body)
         }))
@@ -321,25 +356,6 @@ pub(crate) fn empty(
                     .children(actions),
             )
         })
-}
-
-/// A key cap: a keyboard key or a short chord in a small `vidro` box with a hairline.
-pub(crate) fn keycap(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .flex_none()
-        .min_w(px(18.))
-        .h(px(18.))
-        .px(px(5.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(5.))
-        .border_1()
-        .border_color(Palette::global(cx).borda)
-        .bg(Palette::global(cx).vidro)
-        .text_size(fonts::ui(cx, 11.))
-        .text_color(cx.theme().muted_foreground)
-        .child(text.into())
 }
 
 /// A small sentence-case label: table and section headers, settings groups.

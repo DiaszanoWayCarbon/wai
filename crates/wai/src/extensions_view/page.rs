@@ -842,15 +842,18 @@ impl ExtensionsView {
                     _ => None,
                 },
                 |el, keys: Vec<String>| {
-                    el.child(row().child(
-                        pair(
+                    el.child(
+                        row().child(pair(
                             "Platforms",
-                            h_flex().flex_wrap().gap_1().children(
-                                keys.iter().map(|k| aurora::badge(platform_label(k), cx)),
+                            div().text_color(cx.theme().muted_foreground).child(
+                                keys.iter()
+                                    .map(|k| platform_label(k))
+                                    .collect::<Vec<_>>()
+                                    .join(", "),
                             ),
                             cx,
-                        ),
-                    ))
+                        )),
+                    )
                 },
             )
     }
@@ -965,8 +968,10 @@ impl ExtensionsView {
                             .child(clamp(name, NAME_CHARS)),
                     )
                     .children(description.map(|d| {
-                        (div().text_color(theme.muted_foreground))
-                            .child(clamp(d, DESCRIPTION_CHARS))
+                        (div()
+                            .text_size(fonts::ui(cx, 13.))
+                            .text_color(theme.muted_foreground))
+                        .child(clamp(d, DESCRIPTION_CHARS))
                     })),
             )
             .child(div().max_w(px(260.)).child(actions))
@@ -1119,7 +1124,7 @@ impl ExtensionsView {
                 campo::segmented([details], pick, cx)
             }
         };
-        v_flex().items_start().child(bar)
+        v_flex().child(bar.w_full())
     }
 
     /// About, and the Claude Code plugins to install in the terminal.

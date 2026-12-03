@@ -1269,17 +1269,9 @@ impl ExtPanel {
                 url,
                 ..
             } => {
-                let bubble = self.bubble(id, *tone, *sticky, url.clone(), cx);
-                match self.foot {
-                    // Above the foot, out of its height.
-                    true => div()
-                        .absolute()
-                        .bottom_full()
-                        .left_0()
-                        .child(bubble)
-                        .into_any_element(),
-                    false => bubble,
-                }
+                // In a foot it stays in the flow: the foot grows while a bubble shows, so it never
+                // covers the controls above it, and nothing sits over its hitbox.
+                self.bubble(id, *tone, *sticky, url.clone(), cx)
             }
             Node::Markdown(text) => TextView::markdown(("panel-md", k), SharedString::from(text))
                 .text_sm()

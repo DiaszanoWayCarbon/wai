@@ -922,31 +922,20 @@ impl Render for DraftView {
             title: "New session".into(),
             source: Dragged::Draft(cx.entity()),
         };
-        let header = aurora::card_bar(cx)
-            .gap_3()
-            .px_3()
-            .py_2()
-            .child(
-                div()
-                    .id("draft-title")
-                    .flex_shrink(1.)
-                    .min_w_0()
-                    .truncate()
-                    .text_size(fonts::ui(cx, 14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .cursor_grab()
-                    .child("New session")
-                    .on_drag(dragged, DraggedSession::preview)
-                    // Registers the id so tests can find and drag it.
-                    .test_support(),
-            )
-            .child(
-                aurora::pill(cx)
-                    .flex_none()
-                    .border_dashed()
-                    .text_color(aurora::nevoa(cx))
-                    .child("Draft: starts when you send"),
-            );
+        let header = h_flex().flex_none().gap_3().px_3().py_2().child(
+            div()
+                .id("draft-title")
+                .flex_shrink(1.)
+                .min_w_0()
+                .truncate()
+                .text_size(fonts::ui(cx, 14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_grab()
+                .child("New session")
+                .on_drag(dragged, DraggedSession::preview)
+                // Registers the id so tests can find and drag it.
+                .test_support(),
+        );
         let missing = (self.installed() == Some(false)).then(|| {
             let label = agent_label(&self.agent);
             let command = self.data.commands.get(&self.agent);
@@ -1006,58 +995,134 @@ impl Render for DraftView {
         let attach = attach_button()
             .on_click(cx.listener(|this, _, window, cx| this.pick_files(window, cx)));
         let max_h = window.viewport_size().height * 0.5;
+        // The mockup's `.popup.is-field`: a labelled capsule above the composer.
         let chip = |id: &'static str,
+                    icon: Option<gpui_kit::assets::IconName>,
+                    label: &'static str,
                     menu: &Menu,
                     width: f32,
                     search: Option<&'static str>,
-                    bar: bool,
-                    shrink: f32| {
+                    shrink: f32,
+                    tag: Option<AnyElement>| {
             let select = Select::new(menu)
                 .appearance(false)
                 .small()
                 .menu_width(px(width + 80.))
                 .menu_max_h(max_h)
                 .when_some(search, |select, text| select.search_placeholder(text));
-            composer::chip(id, select, bar, shrink, cx)
-                // Registers the id so tests can find it.
-                .test_support()
+            let capsule = h_flex()
+                .id(id)
+                .when(shrink == 0., |el| el.flex_none())
+                .when(shrink > 0., |el| {
+                    el.flex_shrink(shrink).min_w(px(48.)).overflow_hidden()
+                })
+                .h(px(28.))
+                .pl(px(12.))
+                .pr(px(4.))
+                .gap(px(8.))
+                .rounded_full()
+                .bg(aurora::vidro(cx))
+                .text_size(fonts::chat(cx, 13.))
+                .text_color(aurora::tinta(cx))
+                .children(icon.map(|icon| {
+                    Icon::new(icon)
+                        .with_size(px(13.))
+                        .text_color(aurora::nevoa(cx))
+                }))
+                .child(div().flex_none().text_color(aurora::nevoa(cx)).child(label))
+                .child(select)
+                .children(tag);
+            // Registers the id so tests can find it.
+            capsule.test_support()
         };
-        let strip = composer::strip("draft-strip", cx)
+        use gpui_kit::assets::IconName as Lucide;
+        let not_installed = (self.installed() == Some(false)).then(|| {
+            div()
+                .flex_none()
+                .h(px(18.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .rounded_full()
+                .bg(aurora::erro(cx).alpha(0.16))
+                .text_color(aurora::erro(cx))
+                .text_size(fonts::chat(cx, 11.))
+                .child("Not installed")
+                .into_any_element()
+        });
+        let strip = h_flex()
+            .id("draft-strip")
+            .w_full()
+            .justify_center()
+            .flex_wrap()
+            .gap_2()
+            .mb_4()
             .child(chip(
                 "draft-folder",
+                None, // the menu shows the folder icon itself
+                "Folder",
                 &self.folders,
                 220.,
                 Some("Search projects"),
-                false,
                 2.,
+                None,
             ))
             .when(self.repo.is_some(), |el| {
-                let places = chip("draft-workspace", &self.places, 150., None, false, 0.);
+                let places = chip(
+                    "draft-workspace",
+                    None,
+                    "Workspace",
+                    &self.places,
+                    150.,
+                    None,
+                    0.,
+                    None,
+                );
                 let branches = chip(
                     "draft-branch",
+                    Some(Lucide::GitBranch),
+                    "Branch",
                     &self.branches,
                     260.,
                     Some("Filter branches"),
-                    false,
                     4.,
+                    None,
                 );
                 el.child(places).child(branches)
             })
-            .child(chip("draft-agent", &self.agents, 130., None, false, 0.));
-        let strip = composer::strip_row(strip);
+            .child(chip(
+                "draft-agent",
+                Some(Lucide::Bot),
+                "Agent",
+                &self.agents,
+                130.,
+                None,
+                0.,
+                not_installed,
+            ))
+            .test_support();
+        let bar_picker = |id: &'static str, menu: &Menu, width: f32| {
+            let select = Select::new(menu)
+                .appearance(false)
+                .small()
+                .menu_width(px(width + 80.))
+                .menu_max_h(max_h);
+            composer::chip(id, select, true, 0., cx)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                // Registers the id so tests can find it.
+                .test_support()
+        };
         let model = (!self
             .data
             .models
             .get(&self.agent)
             .is_none_or(|m| m.is_empty()))
-        .then(|| {
-            chip("draft-model", &self.models, 150., None, true, 0.)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        });
-        let mode = self.data.modes.contains_key(&self.agent).then(|| {
-            chip("draft-mode", &self.modes, 150., None, true, 0.)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        });
+        .then(|| bar_picker("draft-model", &self.models, 150.));
+        let mode = self
+            .data
+            .modes
+            .contains_key(&self.agent)
+            .then(|| bar_picker("draft-mode", &self.modes, 150.));
         let this = cx.entity().downgrade();
         let textarea = Textarea::new(&self.input)
             .appearance(false)
@@ -1079,10 +1144,10 @@ impl Render for DraftView {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.focus(window, cx)),
             );
-        let prompt = prompt.bg(aurora::noite(cx));
+        let prompt = prompt.bg(aurora::noite_2(cx));
         let prompt = match focused {
-            true => prompt.border_color(theme.ring).shadow(campo::halo(cx)),
-            false => prompt.border_color(aurora::borda_forte(cx)),
+            true => prompt.border_color(aurora::borda_forte(cx)),
+            false => prompt.border_color(aurora::borda(cx)),
         };
         let content = v_flex()
             .gap_2()
@@ -1111,65 +1176,49 @@ impl Render for DraftView {
         };
         let row = composer::prompt_row(
             cx.entity_id(),
-            strip,
+            None,
             prompt,
             content,
             self.prompt_width,
             measured,
             cx,
         );
-        // `.hint`: the keys as small chips, the draft shortcut at the right.
-        let key = |keys: &str, what: String| {
-            h_flex()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .px(px(5.))
-                        .rounded(px(5.))
-                        .border_1()
-                        .text_size(fonts::chat(cx, 11.))
-                        .font_family(fonts::chat_code_family(cx))
-                        .bg(aurora::vidro(cx))
-                        .border_color(aurora::borda(cx))
-                        .text_color(aurora::nevoa(cx))
-                        .child(keys.to_string()),
-                )
-                .child(what)
-        };
+        // `.hints`: plain text, centred.
         let hints = h_flex()
-            .justify_between()
-            .px(px(6.))
-            .pt(px(8.))
+            .justify_center()
+            .flex_wrap()
+            .gap_x_4()
+            .pt(px(10.))
             .text_size(fonts::chat(cx, 12.))
-            .text_color(muted)
-            .child(
-                h_flex()
-                    .gap_3()
-                    .child(key("⏎", "start session".into()))
-                    .child(key("⇧⏎", "new line".into())),
-            )
-            .child(key(START_KEY, "another draft".into()));
+            .text_color(aurora::nevoa(cx))
+            .child("Drop or paste files to attach, @ to mention")
+            .child("Return start session")
+            .child("⇧Return new line")
+            .child(format!("{START_KEY} another draft"));
         let body = v_flex()
             .w_full()
             .max_w(px(820.))
             .child(
                 v_flex()
                     .items_center()
-                    .mb(px(34.))
+                    .mb(px(20.))
                     .child(
                         div()
-                            .text_size(fonts::ui(cx, 22.))
+                            .text_size(fonts::ui(cx, 26.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .mb(px(6.))
+                            .mb(px(4.))
                             .child("What are we building?"),
                     )
                     .child(
                         div()
+                            .w_full()
+                            .text_center()
                             .text_size(fonts::chat(cx, 14.))
-                            .text_color(muted)
+                            .text_color(aurora::nevoa(cx))
                             .child("Pick where and with whom. Nothing starts until you send."),
                     ),
             )
+            .child(strip)
             .child(mentions::keys(
                 v_flex()
                     .relative()

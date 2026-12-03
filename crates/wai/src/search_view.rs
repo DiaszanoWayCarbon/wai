@@ -409,7 +409,7 @@ impl Render for SearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.status(cx);
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
-        let title = sidebar::panel_title("Search", cx).child(
+        let title = sidebar::side_title("Search", cx).child(
             Button::new("search-collapse")
                 .ghost()
                 .xsmall()

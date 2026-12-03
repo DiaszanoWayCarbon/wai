@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::message_scroller::MessageScroller;
@@ -20,17 +19,16 @@ use super::view::{ChatEvent, ChatSession, Mode};
 use super::{permission, question};
 use crate::appearance::fonts;
 use crate::aurora;
-use crate::campo;
 use crate::workspace::{Dragged, DraggedSession};
 
 /// The balloon of a message you sent (`.me`): `vidro`, no border.
 fn user_bubble(cx: &App) -> Div {
     div()
-        .max_w(relative(0.7))
-        .px(px(14.))
-        .py(px(10.))
-        .rounded(px(16.))
-        .bg(aurora::vidro(cx))
+        .max_w(relative(0.78))
+        .px(px(12.))
+        .py(px(8.))
+        .rounded(px(18.))
+        .bg(crate::terminal_view::ground(cx))
         .text_color(aurora::tinta(cx))
 }
 
@@ -73,12 +71,12 @@ pub(crate) fn tokens(n: u64) -> String {
 }
 
 /// `43k / 1M`.
-fn usage_label(usage: &UsageInfo) -> String {
+pub(crate) fn usage_label(usage: &UsageInfo) -> String {
     format!("{} / {}", tokens(usage.used), tokens(usage.size))
 }
 
 /// `$0.42`: what the conversation has cost.
-fn cost_label(usd: f64) -> String {
+pub(crate) fn cost_label(usd: f64) -> String {
     format!("${usd:.2}")
 }
 
@@ -188,7 +186,7 @@ pub(super) fn step_line(cx: &App) -> Div {
         .text_size(fonts::chat(cx, 13.))
         .font_weight(FontWeight::NORMAL)
         .cursor_pointer()
-        .text_color(aurora::nevoa(cx))
+        .text_color(aurora::tinta_2(cx))
         .hover(|el| el.text_color(aurora::tinta(cx)))
 }
 
@@ -213,12 +211,10 @@ pub(super) fn output_box(cx: &App) -> Div {
     v_flex()
         .px(px(12.))
         .py(px(8.))
-        .rounded(px(8.))
-        .border_1()
+        .rounded(px(10.))
         .font_family(fonts::chat_code_family(cx))
         .text_size(fonts::chat(cx, 12.))
-        .bg(campo::recessed(cx))
-        .border_color(aurora::borda(cx))
+        .bg(crate::terminal_view::ground(cx))
         .text_color(aurora::tinta_2(cx))
 }
 
@@ -233,54 +229,50 @@ impl ChatSession {
             title: title.clone().into(),
             source: Dragged::Open(cx.entity()),
         };
-        // The toolbar shows the title; what is left (the drag handle, the usage and cost chips,
-        // close) floats over the pane's top edge and shows while the pointer is over the pane.
-        let hover = |s: StyleRefinement| s.opacity(1.);
-        div()
-            .absolute()
-            .top(px(8.))
-            .left(px(12.))
-            .right(px(12.))
-            .flex()
-            .items_center()
+        // Only in a split, in flow above the transcript (the mockup's `.pane-head`): the title
+        // (the grip that drags the session to another pane), the usage and cost tags, close. A
+        // lone pane has none: the toolbar holds the title and the usage, ⌘W closes it.
+        let tag = |text: String| {
+            div()
+                .flex_none()
+                .text_size(fonts::ui(cx, 12.))
+                .text_color(aurora::nevoa(cx))
+                .child(text)
+        };
+        h_flex()
+            .flex_none()
+            .h(px(40.))
+            .pl(px(16.))
+            .pr(px(8.))
             .gap_2()
-            .opacity(0.)
-            .group_hover("session-pane", hover)
-            // R89: the grip drags the session to another pane.
+            .items_center()
             .child(
                 div()
                     .id("session-title")
-                    .flex_none()
-                    .p_1()
-                    .rounded_full()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .cursor_grab()
-                    .bg(aurora::vidro(cx))
-                    .text_color(aurora::nevoa(cx))
+                    .text_size(fonts::ui(cx, 13.))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .aria_label(title.clone())
-                    .child(Icon::new(Lucide::GripVertical).with_size(px(12.)))
+                    .child(title)
+                    // R89: the title drags the session to another pane.
                     .on_drag(dragged, DraggedSession::preview)
                     // Registers the id so tests can find and drag it.
                     .test_support(),
             )
-            // The title takes the room; the rest goes to the right.
-            .child(div().flex_1())
             .children(
-                (self.model.usage.as_ref())
-                    .map(|usage| aurora::pill(cx).flex_none().child(usage_label(usage))),
+                self.model
+                    .usage
+                    .as_ref()
+                    .map(|usage| tag(usage_label(usage))),
             )
             .children(
                 (self.model.usage.as_ref())
                     .and_then(|usage| usage.cost_usd)
                     .map(cost_label)
-                    .map(|label| {
-                        aurora::pill(cx)
-                            .id("session-cost")
-                            .flex_none()
-                            .aria_label(label.clone())
-                            .child(label)
-                            // Registers the id so tests can find it.
-                            .test_support()
-                    }),
+                    .map(tag),
             )
             .child(
                 Button::new("session-close")
@@ -337,13 +329,14 @@ impl ChatSession {
         Some(v_flex().child(head).children(row).into_any_element())
     }
 
-    /// The agent's name above a turn's rows (`.agent-h`): small and faint.
+    /// The agent's name above a turn's rows (`.agent-label`): small, semibold.
     fn card_header(&self, ix: usize, cx: &App) -> impl IntoElement + use<> {
         div()
             .id(("reply-head", ix))
             .mb(px(6.))
             .text_size(fonts::chat(cx, 12.))
-            .text_color(aurora::nevoa_2(cx))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(aurora::tinta_2(cx))
             .child(wai_settings::agent_label(&self.agent))
             // Registers the id so tests can find it.
             .test_support()
@@ -767,6 +760,7 @@ impl ChatSession {
                         .ok();
                     });
                     permission::card(
+                        &self.agent,
                         request,
                         diffs,
                         permission::Pager {
@@ -837,10 +831,14 @@ impl ChatSession {
         let stack = v_flex()
             .id("waiting")
             .absolute()
-            .left_4()
-            .right_4()
-            .bottom_2()
-            .max_h(relative(0.7))
+            .left_0()
+            .right_0()
+            .bottom_0()
+            // Room inside the scroller for the sheets' shadows.
+            .px(px(24.))
+            .pt(px(28.))
+            .pb(px(8.))
+            .max_h(relative(0.8))
             .overflow_y_scroll()
             .occlude()
             .gap_2();
@@ -932,14 +930,13 @@ impl Render for ChatSession {
         v_flex()
             .key_context("ChatSession")
             .relative()
-            .group("session-pane")
             .on_action(cx.listener(Self::cancel))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.attach(paths.paths(), window, cx)
             }))
             .size_full()
+            .children(self.in_split.then(|| self.render_header(cx)))
             .child(messages.children(drawer).children(waiting))
-            .child(self.render_header(cx))
             .child(self.render_prompt(window, cx))
             .children(self.render_agents(cx))
     }

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
+use crate::campo::toast::Below as _;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -25,7 +26,6 @@ use wai_settings::{
     unapproved, write_change,
 };
 use wai_settings::{SessionGroup, WorkArea};
-use wai_terminal::DEFAULT_BG;
 
 use crate::agents::{AgentRegistry, AgentStatus, RegistryEvent};
 use crate::agents_view::{AgentsView, ShowSession};
@@ -271,6 +271,8 @@ pub struct Workspace {
     /// The open Settings modal; the dialog owns the view.
     /// The open Settings page: it replaces the rail, sidebar, panes and inspector.
     settings_view: Option<Entity<SettingsView>>,
+    /// The Extensions manager fills the stage (the rail's Extensions item is selected).
+    pub(crate) extensions_open: bool,
     /// The load notices already shown: a reload pushes only new ones.
     load_notices: Vec<String>,
     /// The enabled extensions' theme files, as the last `appearance::apply` got them.
@@ -318,8 +320,10 @@ pub struct Workspace {
     pub(crate) renaming: Option<(Renamed, Entity<InputState>, Subscription)>,
     /// The Sessions and History panels' filter; its text narrows their rows.
     pub(crate) sessions_filter: Entity<InputState>,
-    /// The Sessions panel's Open section is folded; kept in `state.json`.
-    pub(crate) open_folded: bool,
+    /// The Sessions panel's folded sections (`AppState::folded_sections`).
+    pub(crate) folded: BTreeSet<String>,
+    /// ⌘K shows the Open filter, which is otherwise only there while it holds text.
+    pub(crate) filter_open: bool,
     /// The bar items the user hid, and the rail's order; kept in `state.json`.
     pub(crate) hidden_items: BTreeSet<String>,
     pub(crate) rail_order: Vec<String>,
@@ -514,6 +518,7 @@ impl Workspace {
             watch: None,
             settings_watch: None,
             settings_view: None,
+            extensions_open: false,
             load_notices: Vec::new(),
             theme_files: Vec::new(),
             window: window.window_handle(),
@@ -546,10 +551,11 @@ impl Workspace {
             renaming: None,
             sessions_filter: cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder("Filter sessions")
+                    .placeholder("Filter")
                     .clean_on_escape()
             }),
-            open_folded: false,
+            folded: BTreeSet::new(),
+            filter_open: false,
             hidden_items: BTreeSet::new(),
             long_context: BTreeSet::new(),
             rail_order: Vec::new(),
@@ -980,7 +986,7 @@ impl Workspace {
         self.agents_collapsed = state.agents_collapsed;
         self.sidebar_hidden = state.sidebar_hidden;
         self.main_closed = state.main_closed && !state.sidebar_hidden;
-        self.open_folded = state.open_folded;
+        self.folded = state.folded_sections;
         self.hidden_items = state.hidden;
         if let Some(view) = &self.extensions {
             let hidden = self.hidden_items.clone();
@@ -1148,7 +1154,7 @@ impl Workspace {
             modes_seen: self.modes_seen.clone(),
             open_files: open_files.collect(),
             active_file,
-            open_folded: self.open_folded,
+            folded_sections: self.folded.clone(),
             hidden: self.hidden_items.clone(),
             long_context: self.long_context.clone(),
             rail_order: self.rail_order.clone(),
@@ -1421,7 +1427,7 @@ impl Workspace {
                 let notice = campo::toast::needs_you(title, cx)
                     .message(body)
                     .autohide(false)
-                    .action(move |_, _, cx| {
+                    .below(move |_, _, cx| {
                         let (back, notice) = (back.clone(), cx.entity());
                         Button::new("needs-you-open").label("Open").on_click(
                             move |_, window, cx| {
@@ -2612,6 +2618,32 @@ impl Workspace {
     /// The prompt panels (API 1.6) go to the focused pane's session or draft, the first of each
     /// location in the extensions' order; extensions hear which session that is. The global
     /// changes only when they do: the sessions' prompt boxes read it.
+    /// Toasts sit at the bottom right above the status bar (the mockup's `.toasts`). Over a
+    /// session or a draft that is where the prompt box and its send button are. Beside the
+    /// inspector the toasts narrow to its (empty) column; with no inspector they go to the top
+    /// right, under the toolbar.
+    fn place_toasts(&self, cx: &mut Context<Self>) {
+        use gpui_kit::Anchor;
+        let composer = !self.extensions_open
+            && matches!(
+                self.panes.get(self.focused_pane),
+                Some(Pane::Session(_) | Pane::Draft(_))
+            );
+        let inspector = self.agents_right && !self.agents_collapsed;
+        let (want, width) = match (composer, inspector) {
+            (false, _) => (Anchor::BottomRight, px(340.)),
+            (true, true) => (Anchor::BottomRight, px(SIDEBAR_WIDTH - 8.)),
+            (true, false) => (Anchor::TopRight, px(340.)),
+        };
+        let now = &cx.theme().notification;
+        if now.placement != want || now.width != width {
+            gpui_kit::component::Theme::update(cx, |theme| {
+                theme.notification.placement = want;
+                theme.notification.width = width;
+            });
+        }
+    }
+
     fn sync_prompt_slots(&mut self, cx: &mut Context<Self>) {
         let pane = (self.main_shown(cx))
             .then(|| self.panes.get(self.focused_pane))
@@ -2682,6 +2714,7 @@ impl Workspace {
     /// Something opens in the main area (a session, a main panel, a file, the terminal): a wide
     /// panel gives way to the Sessions tab.
     pub(crate) fn leave_wide(&mut self, cx: &App) {
+        self.extensions_open = false;
         if self.wide_shown(cx) {
             self.sidebar_tab = SidebarTab::Sessions;
         }
@@ -2903,7 +2936,7 @@ impl Workspace {
         let notice = match status {
             UpdateStatus::Ready(staged) => campo::toast::info(staged.text(), cx)
                 .autohide(false)
-                .action(move |_, _, cx| {
+                .below(move |_, _, cx| {
                     let (this, notice) = (this.clone(), cx.entity());
                     Button::new("update-restart").label("Restart now").on_click(
                         move |_, window, cx| {
@@ -2915,7 +2948,7 @@ impl Workspace {
                 }),
             UpdateStatus::Available { release, .. } => {
                 let page = release.page.clone();
-                campo::toast::info(release.text(), cx).action(move |_, _, cx| {
+                campo::toast::info(release.text(), cx).below(move |_, _, cx| {
                     let (page, notice) = (page.clone(), cx.entity());
                     Button::new("update-open")
                         .label("Open release page")
@@ -2976,19 +3009,27 @@ impl Workspace {
                 .aria_label(title.clone())
                 .test_support()
                 .child(title.clone());
-            let confirm = campo::danger(Button::new("confirm").label(confirm), cx)
+            let icon = match confirm {
+                "Close terminal" => Lucide::SquareTerminal,
+                "Discard" => Lucide::Undo2,
+                _ => Lucide::TriangleAlert,
+            };
+            let confirm = campo::flat(campo::danger(Button::new("confirm").label(confirm), cx), cx)
                 .track_focus(&focus)
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
                     this.update(cx, |this, cx| then(this, window, cx)).ok();
                 });
-            let cancel = campo::button(
-                Button::new("cancel")
-                    .label("Cancel")
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
+            let cancel = campo::flat(
+                campo::button(
+                    Button::new("cancel")
+                        .label("Cancel")
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                    cx,
+                ),
                 cx,
             );
-            campo::alert(dialog, Lucide::TriangleAlert, heading, body, cx)
+            campo::alert(dialog, icon, heading, body, cx)
                 .footer(campo::alert_actions([confirm, cancel], cx))
         });
     }
@@ -3237,7 +3278,6 @@ impl Workspace {
             settings: self.settings.clone(),
             error: self.settings_error.clone(),
             notice,
-            context: self.settings_context(),
             extensions: self.extensions.clone(),
             home: self.claude_home.clone(),
             update: self.update.clone(),
@@ -3245,15 +3285,6 @@ impl Workspace {
             agents: self.agent_rows(cx),
             project_default: wai_settings::project_default_agent(&self.project)
                 .filter(|p| Some(p) == self.settings.default_agent.as_ref()),
-        }
-    }
-
-    /// The Settings title's suffix: the default agent and the project.
-    fn settings_context(&self) -> String {
-        let project = folder_name(&self.project);
-        match self.default_agent() {
-            Some(agent) => format!("({} · {project})", wai_settings::agent_label(&agent)),
-            None => format!("({project})"),
         }
     }
 
@@ -3356,6 +3387,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if section == Section::Extensions {
+            self.show_extensions(window, cx);
+            return;
+        }
         let notice = notice.map(|n| SharedString::from(n.to_string()));
         self.update_blocker = update::blocker();
         self.extensions(window, cx);
@@ -3375,6 +3410,9 @@ impl Workspace {
             window,
             |this, _, event: &SettingsEvent, window, cx| match event {
                 SettingsEvent::Close => this.close_settings(window, cx),
+                SettingsEvent::OpenExtensions => {
+                    this.show_extensions(window, cx);
+                }
                 SettingsEvent::Change(change) => this.change_setting(change.clone(), window, cx),
                 SettingsEvent::OpenFile => {
                     let path = this.user_dir.join("settings.toml");
@@ -3521,6 +3559,7 @@ impl Workspace {
             window,
             |this, _, InstallPlugin(command), window, cx| {
                 this.close_settings(window, cx);
+                this.extensions_open = false;
                 this.type_in_terminal(command, window, cx)
             },
         )
@@ -3563,14 +3602,21 @@ impl Workspace {
         }
     }
 
-    /// Opens the settings modal on Extensions.
+    /// Opens the Extensions manager in the stage, leaving Settings when it is open.
     pub(crate) fn show_extensions(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<ExtensionsView> {
-        self.open_settings(Section::Extensions, None, window, cx);
-        self.extensions(window, cx)
+        self.settings_view = None;
+        self.extensions_open = true;
+        if self.sidebar_hidden {
+            self.sidebar_hidden = false;
+            self.save_state(cx);
+        }
+        let view = self.extensions(window, cx);
+        cx.notify();
+        view
     }
 
     /// R15: the project's `.wai/extensions.toml` only suggests. Each extension not installed yet
@@ -3591,7 +3637,7 @@ impl Workspace {
         for (ix, suggestion) in new.enumerate() {
             let view = view.clone();
             let text = format!("This project suggests extension {}", suggestion.id.as_str());
-            let notice = campo::toast::info(text, cx).action(move |_, _, cx| {
+            let notice = campo::toast::info(text, cx).below(move |_, _, cx| {
                 let (view, suggestion, notice) = (view.clone(), suggestion.clone(), cx.entity());
                 Button::new(("suggest-review", ix))
                     .label("Review")
@@ -3651,7 +3697,7 @@ impl Workspace {
         let problem = error.cloned().or_else(|| self.agent_problem(cx));
         let agent = self.default_agent().map(|a| agent_label(&a));
         let new_session = Button::new(("new-session", ix))
-            .label("New session")
+            .label("New Session")
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.focused_pane = ix;
                 this.new_session(&NewSession, window, cx);
@@ -3687,7 +3733,7 @@ impl Workspace {
             (None, true) => {
                 let recent = campo::button(
                     Button::new(("open-recent", ix))
-                        .label("Open recent")
+                        .label("Open Recent")
                         .on_click(
                             cx.listener(|this, _, _, cx| this.show_tab(SidebarTab::History, cx)),
                         ),
@@ -3696,7 +3742,7 @@ impl Workspace {
                 campo::empty(
                     Lucide::MessageSquarePlus,
                     "No session open",
-                    Some(format!("Start one, or pick up where you left off ({START_KEY}).").into()),
+                    Some("Start one, or pick up where you left off.".into()),
                     vec![
                         campo::primary(new_session, cx).into_any_element(),
                         recent.into_any_element(),
@@ -3864,22 +3910,14 @@ pub(crate) fn approval_text(approval: &Approval) -> String {
     text.chars().map(visible).collect()
 }
 
-/// A resizable panel's content on `card`, inset 4 px: the cards sit 8 px apart.
-fn on_card(card: Div, content: impl IntoElement) -> Div {
-    div()
-        .size_full()
-        .p_1()
-        .child(card.size_full().child(content))
-}
-
-/// `on_card` for a glass card: with its `shadow-panel`; `inset` is the wrapper's padding.
+/// A glass card with its `shadow-panel`; `inset` is the wrapper's padding.
 fn on_glass(card: Div, content: impl IntoElement, inset: [f32; 4], cx: &App) -> Div {
     div()
         .size_full()
-        .p_1()
+        .p(px(4.))
         .relative()
         .child(aurora::panel_shadow(inset, cx))
-        .child(card.size_full().child(content))
+        .child(aurora::glass_edge(card.size_full(), cx).child(content))
 }
 
 impl Render for Workspace {
@@ -3888,16 +3926,27 @@ impl Render for Workspace {
         if !window.has_active_dialog(cx) {
             crate::palette::restore_accent(cx);
         }
+        self.place_toasts(cx);
         let top_bar = self.render_top_bar(cx);
-        let bottom_bar = self.render_bottom_bar(window, cx);
+        // In the stage column, under the content, when the main area shows; else full width.
+        let mut bottom_bar = Some(self.render_bottom_bar(window, cx).into_any_element());
         let sidebar = self.render_sidebar(cx);
         let terminal_panel = self.render_terminal_panel(window, cx);
         let rail = self.render_rail(window, cx);
-        let theme = cx.theme();
         let split = self.panes.len() > 1;
+        for pane in &self.panes {
+            if let Pane::Session(session) = pane
+                && session.read(cx).in_split != split
+            {
+                session.update(cx, |s, cx| {
+                    s.in_split = split;
+                    cx.notify();
+                });
+            }
+        }
+        let theme = cx.theme();
         let dragging = cx.has_active_drag();
         let panes = self.panes.iter().enumerate().map(|(ix, pane)| {
-            let focused = split && ix == self.focused_pane;
             let content = v_flex()
                 .debug_selector(move || format!("pane-{ix}"))
                 .size_full()
@@ -3931,45 +3980,64 @@ impl Render for Workspace {
                     Pane::Extension(view) => self.extension_pane(ix, view, cx).into_any_element(),
                 })
                 .when(dragging, |el| el.relative().child(Self::drop_zones(ix, cx)));
-            resizable_panel().child(on_card(aurora::card(focused, cx), content))
+            // Flat paper; a split's panes are told apart by a rule (the mockup's `.pane`).
+            let flat = div()
+                .size_full()
+                .overflow_hidden()
+                .bg(theme.background)
+                .when(ix > 0, |el| el.border_l_1().border_color(aurora::borda(cx)))
+                .child(content);
+            resizable_panel().child(flat)
         });
-        // The terminal paints its own square background: 5 px in, on a card of its colour, it
-        // leaves the card's corners round.
-        let terminal_card = aurora::card(false, cx)
-            .bg(terminal_view::color(DEFAULT_BG))
-            .p(px(5.));
-        let terminal = on_card(terminal_card, terminal_panel).debug_selector(|| "terminal".into());
+        // A flat strip on the recessed fill under a top rule (the mockup's `.terminal`).
+        let terminal = div()
+            .size_full()
+            .bg(terminal_view::ground(cx))
+            .border_t_1()
+            .border_color(aurora::borda(cx))
+            .child(terminal_panel)
+            .debug_selector(|| "terminal".into());
         // ponytail: fixed at the sidebar's width, which does not resize either.
-        let agents = (self.agents_right && !self.agents_collapsed).then(|| {
-            on_glass(
-                aurora::card(false, cx).bg(aurora::glass(cx)),
-                self.render_agents(cx),
-                [4.; 4],
-                cx,
-            )
-            .debug_selector(|| "agents-panel".into())
-        });
+        let stage_extensions = self
+            .extensions_open
+            .then(|| self.extensions.clone())
+            .flatten();
+        let agents = (self.agents_right && !self.agents_collapsed && stage_extensions.is_none())
+            .then(|| {
+                on_glass(
+                    aurora::card(false, cx).bg(aurora::glass(cx)),
+                    self.render_agents(cx),
+                    [4.; 4],
+                    cx,
+                )
+                .debug_selector(|| "agents-panel".into())
+            });
         // `close_main` and `toggle_sidebar` keep one of the two.
         let settings = self.settings_view.clone();
         let main_shown = self.main_shown(cx);
         let sidebar_shown = !self.sidebar_hidden || !main_shown;
-        let sidebar = sidebar_shown.then(|| {
-            // The rail's other half: no left corners, border or gap, so the two read as one panel.
-            let half = aurora::card(false, cx)
-                .bg(aurora::glass(cx))
-                .rounded_l_none()
-                .border_l_0();
-            let sidebar = on_glass(half, sidebar, [4., 4., 4., 0.], cx)
-                .pl_0()
-                .debug_selector(|| "sidebar".into());
-            // Alone, it takes the main area's width.
-            match main_shown {
-                true => resizable_panel().size(px(SIDEBAR_WIDTH)).fixed(),
-                false => resizable_panel(),
-            }
-            .child(sidebar)
-        });
+        // One glass panel: the rail's column, a hairline, then the sidebar's content.
+        let shell = {
+            let content = sidebar_shown.then(|| {
+                div()
+                    .h_full()
+                    .flex_1()
+                    .min_w_0()
+                    .debug_selector(|| "sidebar".into())
+                    .child(sidebar)
+            });
+            let card = aurora::card(false, cx).bg(aurora::glass(cx));
+            on_glass(
+                card,
+                h_flex().size_full().child(rail).children(content),
+                [4.; 4],
+                cx,
+            )
+        };
         let main = main_shown.then(|| {
+            if let Some(view) = stage_extensions {
+                return resizable_panel().child(div().size_full().child(view));
+            }
             // Keyed by count: each split starts with equal widths.
             let panes = h_resizable(("panes", self.panes.len()))
                 .with_handle_appearance(aurora::handle())
@@ -3983,25 +4051,56 @@ impl Render for Workspace {
                 .with_handle_appearance(aurora::handle())
                 .child(resizable_panel().child(panes))
                 .child(terminal);
-            resizable_panel().child(
-                v_flex()
-                    .size_full()
-                    .child(top_bar)
-                    .child(div().flex_1().min_h_0().child(center)),
-            )
+            resizable_panel().child(center)
         });
-        let agents = resizable_panel()
-            .size(px(SIDEBAR_WIDTH))
-            .fixed()
-            .visible(agents.is_some())
-            .child(div().size_full().children(agents));
-        // Keyed by which of sidebar and main area show: the panels' sizes go by index.
-        // ponytail: dragged pane widths reset when the sidebar toggles.
-        let layout = usize::from(sidebar_shown) + 2 * usize::from(main_shown);
-        // `children` replaces the panels, so all go at once.
-        let columns = h_resizable(("workspace", layout))
-            .with_handle_appearance(aurora::handle())
-            .children(sidebar.into_iter().chain(main).chain([agents]));
+        // With the main area, the toolbar spans it and the inspector, beside the full-height
+        // shell (the card's border and the panel's inset take 10 px of the shell's width).
+        // Alone, the sidebar takes the main area's width. Both are the same row, so the rail
+        // keeps its focus when a wide panel comes and goes.
+        let columns = match main {
+            Some(main) => {
+                let width = match sidebar_shown {
+                    true => crate::sidebar::RAIL_WIDTH + SIDEBAR_WIDTH + 10.,
+                    false => crate::sidebar::RAIL_WIDTH + 10.,
+                };
+                let agents = resizable_panel()
+                    .size(px(SIDEBAR_WIDTH))
+                    .fixed()
+                    .visible(agents.is_some())
+                    .child(div().size_full().children(agents));
+                let bar = (self.settings_view.is_none())
+                    .then(|| bottom_bar.take())
+                    .flatten();
+                let stage = v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(top_bar)
+                    .child(
+                        div().flex_1().min_h_0().child(
+                            h_resizable("stage")
+                                .with_handle_appearance(aurora::handle())
+                                .children([main, agents]),
+                        ),
+                    )
+                    // The window's 4 px padding is the bar's too: it ends at the window's edge.
+                    .children(bar.map(|bar| div().flex_none().mb(px(-4.)).child(bar)));
+                h_flex()
+                    .size_full()
+                    .child(div().flex_none().h_full().w(px(width)).child(shell))
+                    .child(stage)
+            }
+            None => h_flex()
+                .size_full()
+                .child(div().flex_1().min_w_0().h_full().child(shell))
+                .children(agents.map(|agents| {
+                    div()
+                        .flex_none()
+                        .h_full()
+                        .w(px(SIDEBAR_WIDTH))
+                        .child(agents)
+                })),
+        };
 
         div()
             .key_context("Workspace")
@@ -4032,46 +4131,15 @@ impl Render for Workspace {
                     .size_full()
                     .child(match settings {
                         Some(view) => div().flex_1().min_h_0().child(view).into_any_element(),
-                        None => h_flex()
+                        None => div()
                             .flex_1()
                             .min_h_0()
-                            .child(
-                                div()
-                                    .h_full()
-                                    .py_1()
-                                    .pl_1()
-                                    .relative()
-                                    .map(|el| match sidebar_shown {
-                                        true => el,
-                                        false => el.pr_1(),
-                                    })
-                                    .child(aurora::panel_shadow(
-                                        [4., if sidebar_shown { 0. } else { 4. }, 4., 4.],
-                                        cx,
-                                    ))
-                                    .child({
-                                        let card =
-                                            aurora::card(false, cx).bg(aurora::glass(cx)).h_full();
-                                        match sidebar_shown {
-                                            true => card.rounded_r_none().border_r_0(),
-                                            false => card,
-                                        }
-                                        .child(rail)
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h_full()
-                                    .p_1()
-                                    // The rail and the sidebar are one panel: no gap.
-                                    .when(sidebar_shown, |el| el.pl_0())
-                                    .child(columns),
-                            )
+                            .w_full()
+                            .p(px(4.))
+                            .child(columns)
                             .into_any_element(),
                     })
-                    .child(bottom_bar),
+                    .children(bottom_bar),
             )
     }
 }
@@ -5053,7 +5121,7 @@ pub(crate) mod tests {
         cx.update(|window, cx| workspace.update(cx, |w, cx| w.resume(&rows[0], false, window, cx)));
         let first = pane_session(&workspace, 0, cx);
 
-        click("tab-history", cx);
+        click("seg-history", cx);
         let from = center_of(("history", 1usize), cx);
         drag_to_pane(from, 0, 0.5, cx);
 
@@ -5095,6 +5163,42 @@ pub(crate) mod tests {
             assert_eq!(w.panes[0].session(), Some(&second));
             assert_eq!(w.panes[1].session(), Some(&first));
             assert_eq!(w.focused_pane, 0);
+        });
+    }
+
+    /// Nothing floats over the transcript: a lone pane has no header (the toolbar holds the
+    /// usage), and a split's headers sit in flow above their transcript.
+    #[gpui_kit::test]
+    fn pane_header_never_covers_the_transcript(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, history_settings(2));
+        let rows = load_history(&workspace, 2, cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.resume(&rows[0], false, window, cx)));
+        cx.update(|window, cx| window.render_frame(cx));
+        assert!(
+            cx.update(|w, _| w.try_find("session-title").is_none()),
+            "a lone pane has no header"
+        );
+        assert!(cx.update(|w, _| w.try_find("session-close").is_none()));
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.resume(&rows[1], true, window, cx)));
+        let panes = workspace.read_with(cx, |w, _| {
+            w.panes
+                .iter()
+                .filter_map(|p| p.session().cloned())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(panes.len(), 2);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            for session in &panes {
+                let pane = window.within(ElementId::View(session.entity_id()));
+                let header = pane.find("session-title").bounds();
+                let transcript = pane.find("transcript").bounds();
+                assert!(
+                    header.bottom() <= transcript.top(),
+                    "{header:?} covers {transcript:?}"
+                );
+            }
         });
     }
 
@@ -5252,7 +5356,7 @@ pub(crate) mod tests {
         });
         assert_eq!(history_rows(&workspace, cx), 0);
 
-        click("tab-history", cx);
+        click("seg-history", cx);
         cx.update(|window, cx| window.click("all-projects", cx));
         assert_eq!(history_rows(&workspace, cx), 25);
     }
@@ -5307,7 +5411,7 @@ pub(crate) mod tests {
         let rows = load_history(&workspace, 3, cx);
         cx.update(|window, cx| workspace.update(cx, |w, cx| w.resume(&rows[0], false, window, cx)));
 
-        click("tab-history", cx);
+        click("seg-history", cx);
         // A history row's menu offers Fork, and so does an open session's row.
         menu_item(("history", 1usize), "Fork", cx);
         wait_until(cx, "the fork", |cx| {
@@ -5358,7 +5462,7 @@ pub(crate) mod tests {
         );
         let (workspace, cx) = open(cx, fake_settings(&flags));
         load_history(&workspace, 2, cx);
-        click("tab-history", cx);
+        click("seg-history", cx);
 
         menu_item(("history", 0usize), "Fork", cx);
         wait_until(cx, "the notice", |cx| {

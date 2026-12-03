@@ -12,8 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Axis, Bounds, ContentMask, Corners, Div, FontWeight, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Pixels, SharedString, StyleRefinement, Styled, canvas, div, point,
-    px, size,
+    IntoElement, ParentElement, Pixels, StyleRefinement, Styled, canvas, div, point, px, size,
 };
 
 /// Window background.
@@ -89,17 +88,29 @@ pub(crate) fn on_boreal(cx: &App) -> Hsla {
 pub(crate) fn brasa_text(cx: &App) -> Hsla {
     Palette::global(cx).brasa_text
 }
-/// A card's fill (the Central's `.painel-cartao`).
-pub(crate) fn card_fill(cx: &App) -> Hsla {
-    Palette::global(cx).card_fill
-}
-
 /// Settings tiles with no state colour (also the 1st and 4th group swatch).
 pub(crate) fn tile_indigo(cx: &App) -> Hsla {
     Palette::global(cx).tile_indigo
 }
 pub(crate) fn tile_pink(cx: &App) -> Hsla {
     Palette::global(cx).tile_pink
+}
+
+/// A glass panel's border and the lit line along its top edge (`.glass`: `shadow-panel`'s
+/// hairline and the inset rim): the border softened, the rim a 1 px line inside the corners.
+pub(crate) fn glass_edge(card: Div, cx: &App) -> Div {
+    let theme = cx.theme();
+    card.relative()
+        .border_color(theme.border.opacity(0.6))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left(px(14.))
+                .right(px(14.))
+                .h(px(1.))
+                .bg(Palette::global(cx).rim),
+        )
 }
 
 /// The ink of a drop shadow.
@@ -193,19 +204,6 @@ pub(crate) fn pill(cx: &App) -> Div {
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tinta_2(cx))
-}
-
-/// A small label such as a version.
-pub(crate) fn badge(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .px(px(6.))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(borda(cx))
-        .bg(vidro_forte(cx))
-        .text_size(fonts::ui(cx, 11.))
-        .text_color(tinta_2(cx))
-        .child(text.into())
 }
 
 /// "Coming soon": yellow.

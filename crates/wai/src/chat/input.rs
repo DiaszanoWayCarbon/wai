@@ -14,8 +14,7 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::component::select::{Select, SelectDelegate, SelectState};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex,
-    v_flex,
+    Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::*;
 use wai_agent::{AgentCaps, ChoiceKind, ConfigCategory, PromptBlock};
@@ -579,7 +578,6 @@ impl ChatSession {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let busy = matches!(self.model.state, TurnState::Working | TurnState::NeedsYou);
-        let theme = cx.theme();
         // Round 32 px buttons (`.chat-enviar`).
         let stop = busy.then(|| {
             let stop = Button::new("stop")
@@ -610,7 +608,7 @@ impl ChatSession {
         let field = v_flex()
             .id("prompt-box")
             .font_family(fonts::chat_family(cx))
-            .rounded(px(22.))
+            .rounded(px(20.))
             .border_1()
             .capture_key_down(
                 cx.listener(|this, event, window, cx| this.answer_key(event, window, cx)),
@@ -619,10 +617,11 @@ impl ChatSession {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.focus(window, cx)),
             );
-        let field = field.bg(aurora::noite(cx));
+        // The mockup's `.composer`: a sheet with a hairline, no ring; focus darkens the rule.
+        let field = field.bg(aurora::noite_2(cx));
         let field = match focused {
-            true => field.border_color(theme.ring).shadow(campo::halo(cx)),
-            false => field.border_color(aurora::borda_forte(cx)),
+            true => field.border_color(aurora::borda_forte(cx)),
+            false => field.border_color(aurora::borda(cx)),
         };
         // What the agent does, for how long, and how to stop it. The ring turns with the turn
         // clock's tick (see `tick_period`): no animation runs of its own.
@@ -634,13 +633,16 @@ impl ChatSession {
                 true => (aurora::brasa(cx), aurora::brasa_text(cx)),
                 false => (aurora::boreal(cx), aurora::nevoa(cx)),
             };
-            let mark = gpui_kit::component::Icon::new(gpui_kit::assets::IconName::LoaderCircle)
-                .size(px(12.))
-                .flex_none()
-                .text_color(ring);
             let mark = match waiting {
-                true => mark,
-                false => mark.rotate(spin_angle(started.unwrap_or_default())),
+                true => crate::sidebar::status_glyph(&TurnState::NeedsYou, false, cx)
+                    .flex_none()
+                    .into_any_element(),
+                false => gpui_kit::component::Icon::new(gpui_kit::assets::IconName::LoaderCircle)
+                    .size(px(12.))
+                    .flex_none()
+                    .text_color(ring)
+                    .rotate(spin_angle(started.unwrap_or_default()))
+                    .into_any_element(),
             };
             h_flex()
                 .id("turn-status")
@@ -649,7 +651,12 @@ impl ChatSession {
                 .text_size(fonts::chat(cx, 12.))
                 .text_color(text)
                 .child(mark)
-                .child(div().min_w_0().truncate().child(doing))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(doing.trim_end_matches('…').to_string()),
+                )
                 .child(
                     div()
                         .flex_none()
@@ -698,7 +705,7 @@ impl ChatSession {
         };
         let row = composer::prompt_row(
             cx.entity_id(),
-            strip,
+            Some(strip.into_any_element()),
             field,
             content,
             self.prompt_width,

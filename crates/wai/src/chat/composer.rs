@@ -51,7 +51,7 @@ pub(super) const MIN_FIELD: Pixels = px(360.);
 /// that fit `width`, the row's width last frame. `measured` gets this frame's.
 pub(super) fn prompt_row(
     owner: EntityId,
-    strip: impl IntoElement,
+    strip: Option<AnyElement>,
     field: Stateful<Div>,
     content: Div,
     width: Pixels,
@@ -79,7 +79,7 @@ pub(super) fn prompt_row(
             .child(slot.view)
     };
     // The chips sit inside the capsule, above the field.
-    let content = v_flex().gap_2().child(strip).child(content);
+    let content = v_flex().gap_2().children(strip).child(content);
     let field = match inside {
         Some(inside) => field
             .flex_row()
