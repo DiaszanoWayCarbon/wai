@@ -13,7 +13,7 @@ Each agent session can have its own browser, a real Chromium inside wai, in a pa
 | Topic | Decision | Why |
 |---|---|---|
 | Engine | Full Chromium via CEF, crate `cef` (tauri-apps/cef-rs) `=158.0.0` (Chromium 158), embedded in the bundle | Owner's choice (2026-12-03) over a CDP screencast of the system Chrome: smoother interaction, wai owns the browser |
-| Rendering | Off-screen rendering (OSR). S0 starts with `on_paint` (CPU BGRA) into a GPUI image; S1 moves to `on_accelerated_paint` (IOSurface copied into a CVPixelBuffer for GPUI's `surface()`) | A windowed CEF NSView would sit over GPUI's Metal layer: no clipping, popups under it, manual resize sync |
+| Rendering | Off-screen rendering (OSR). `on_paint` (CPU BGRA) into a GPUI image. Accelerated paint is dropped (S1): GPUI's `surface()` only takes NV12 CVPixelBuffers and CEF's IOSurface is BGRA; S0 measured 0 paints idle and a crisp 2x frame on the CPU path | A windowed CEF NSView would sit over GPUI's Metal layer: no clipping, popups under it, manual resize sync |
 | Event loop | `external_message_pump`; `on_schedule_message_pump_work` schedules `do_message_loop_work` on GPUI's main thread | `multi_threaded_message_loop` is not available on macOS |
 | NSApplication | At startup, before GPUI runs, add CEF's `CrAppProtocol`/`CrAppControlProtocol`/`CefAppProtocol` methods (`isHandlingSendEvent`, `setHandlingSendEvent:`) and a `sendEvent:` wrapper to the runtime class `GPUIApplication` (registered by gpui-fast in a `#[ctor]`, no `sendEvent:` of its own) | No fork of gpui-fast |
 | Processes | One helper binary `wai-browser-helper`, copied into the five helper apps (`wai Helper`, `(GPU)`, `(Renderer)`, `(Plugin)`, `(Alerts)`) under `Contents/Frameworks`, next to `Chromium Embedded Framework.framework` | CEF's macOS layout; cef-rs `bundle-cef-app` shows it |
@@ -51,7 +51,7 @@ Each agent session can have its own browser, a real Chromium inside wai, in a pa
 | Slice | Delivers | Done when |
 |---|---|---|
 | **S0 spike** | Crate `wai-browser`; CEF runs inside a GPUI window; a page renders and takes mouse, wheel and keys; Playwright MCP drives it over CDP; dev `.app` with helpers | The spike app shows example.com, scrolls and clicks; `mcp-check` navigates and snapshots it; numbers recorded (bundle size, cold start, memory, frame rate). **Owner decides go/no-go** |
-| S1 pane | `Pane::Browser`, ⌘⇧B, address bar, per-session context, accelerated paint, status item, globe | You browse localhost in a pane beside a session; two sessions keep separate logins |
+| S1 pane | `Pane::Browser`, ⌘⇧B, address bar, per-session context, status item, globe | You browse localhost in a pane beside a session; two sessions keep separate logins |
 | S2 agent | Per-session CDP proxy + Playwright MCP passed to sessions; control strip and activity text | The fake agent receives the server; a real Claude session navigates and clicks in its own pane only |
 | S3 control | Take Control / Give Back | While you hold it, the agent's actions wait and resume after Give Back |
 | S4 DevTools | Inspector docked in the pane | Console errors show in the pane and the agent's `console_messages` sees them |
