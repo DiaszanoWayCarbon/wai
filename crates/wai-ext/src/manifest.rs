@@ -97,7 +97,7 @@ pub struct McpServerSpec {
 
 /// The extension API this wai speaks: `initialize` sends it, and a manifest's `api` may not be
 /// newer.
-pub const API: &str = "1.16";
+pub const API: &str = "1.17";
 
 pub const MAX_ITEMS: usize = 3;
 

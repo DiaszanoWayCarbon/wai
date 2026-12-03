@@ -1,5 +1,5 @@
-//! The declarative panel schema (API 1.2; `scene` 1.14): the tree an extension sends in `panel/render` (and, as
-//! a display-only `card`, in `item/update`), checked
+//! The declarative panel schema (API 1.2; `scene` 1.14, `drawer` 1.17): the tree an extension
+//! sends in `panel/render` (and, as a display-only `card`, in `item/update`), checked
 //! into typed nodes. The tree is untrusted: parsing never panics and never recurses past
 //! `MAX_DEPTH`. An unknown or broken node becomes `Unsupported`; only a tree beyond the size limits
 //! is refused whole (`TooLarge`, shown as "Panel too large").
@@ -234,6 +234,16 @@ pub enum Node {
     },
     /// A grid of coloured tiles with sprites on it (API 1.14).
     Scene(Box<Scene>),
+    /// A sheet over the panel's right edge (API 1.17): a header with `icon`, `title`, `end` and a
+    /// close button, then its children. Closing it sends its `id`.
+    Drawer {
+        id: String,
+        title: Option<Arc<str>>,
+        icon: Option<Arc<str>>,
+        width: Option<f32>,
+        end: Vec<Node>,
+        children: Vec<Node>,
+    },
     /// An unknown type, or a known one that is broken.
     Unsupported,
 }
@@ -426,6 +436,11 @@ impl Node {
             }
             Node::Tabs { tabs, end, .. } => {
                 for child in end.iter().chain(tabs.iter().flat_map(|tab| &tab.children)) {
+                    child.walk(f);
+                }
+            }
+            Node::Drawer { end, children, .. } => {
+                for child in end.iter().chain(children) {
                     child.walk(f);
                 }
             }
@@ -670,6 +685,21 @@ impl Parser {
                     open: flag(o, "open"),
                     badge: line(o, "badge"),
                     children: self.children(o, "children", depth)?.unwrap_or_default(),
+                })
+            }
+            "drawer" => {
+                let (Some(id), Some(children)) = (id(o), self.children(o, "children", depth)?)
+                else {
+                    return Ok(None);
+                };
+                Some(Node::Drawer {
+                    id,
+                    title: line(o, "title"),
+                    icon: icon(o),
+                    width: (o.get("width").and_then(Value::as_f64))
+                        .map(|w| w.clamp(MIN_WIDTH, MAX_WIDTH) as f32),
+                    end: self.children(o, "end", depth)?.unwrap_or_default(),
+                    children,
                 })
             }
             "tabs" => self.tabs(o, depth)?,
@@ -2650,6 +2680,44 @@ mod tests {
             }
         });
         assert_eq!(seen, ["hidden"]);
+    }
+
+    #[test]
+    fn drawer_parses() {
+        let tree = json!({"type": "drawer", "id": "card", "title": "EC-1", "icon": "bookmark",
+            "width": 9_000, "end": [{"type": "button", "id": "next", "label": "Next"}],
+            "children": [{"type": "text", "text": "x"}]});
+        let Ok(Node::Drawer {
+            id,
+            title,
+            icon,
+            width,
+            end,
+            children,
+        }) = parse(&tree)
+        else {
+            panic!()
+        };
+        assert_eq!((id.as_str(), title.as_deref()), ("card", Some("EC-1")));
+        assert_eq!(
+            (icon.as_deref(), width),
+            (Some("bookmark"), Some(MAX_WIDTH as f32))
+        );
+        assert!(matches!(end[..], [Node::Button { .. }]));
+        assert!(matches!(children[..], [Node::Text { .. }]));
+        let mut texts = 0;
+        parse(&tree)
+            .unwrap()
+            .walk(&mut |n| texts += matches!(n, Node::Text { .. }) as usize);
+        assert_eq!(texts, 1);
+        // An id and children are required.
+        let broken = [
+            json!({"type": "drawer", "children": []}),
+            json!({"type": "drawer", "id": "d"}),
+        ];
+        for tree in broken {
+            assert_eq!(parse(&tree), Ok(Node::Unsupported));
+        }
     }
 
     #[test]

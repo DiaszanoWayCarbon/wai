@@ -52,6 +52,10 @@ const LIST_MIN_WIDTH: f32 = 160.;
 const LOG_LINE: f32 = 18.;
 /// A `kv` key's width.
 const KV_KEY: f32 = 120.;
+/// A drawer's width when it gives none, and how long it takes to slide in and out.
+const DRAWER_WIDTH: f32 = 480.;
+const DRAWER_IN: Duration = Duration::from_millis(220);
+const DRAWER_OUT: Duration = Duration::from_millis(160);
 
 /// A list item or button was clicked: `values` holds each form field's value by id.
 pub struct PanelAction {
@@ -114,6 +118,25 @@ impl Field {
     }
 }
 
+/// The drawer across renders (API 1.17).
+#[derive(Default)]
+struct Drawer {
+    /// The id of the drawer drawn by the last render, and by this one so far.
+    shown: Option<String>,
+    drawn: Option<String>,
+    /// Counts the drawers opened: each slides in once.
+    opened: usize,
+    /// Closed by the user: hidden until a tree leaves it out.
+    dismissed: Option<String>,
+    /// Ends the slide out. Until then the tree stays, and the newest one waits in `next`.
+    leaving: Option<Task<()>>,
+    next: Option<Result<Node, TooLarge>>,
+    /// Built by `node` where the drawer sits, drawn over the panel by `render`.
+    overlay: Option<AnyElement>,
+    /// Taken when a drawer opens, so Esc closes it.
+    focus: Option<FocusHandle>,
+}
+
 /// Where a node sits. `column`: every parent is a column (or the panel), so a `fill` may grow;
 /// `row`: the parent is a row; `click`: inside a clickable card or table row.
 #[derive(Clone, Copy)]
@@ -153,6 +176,7 @@ pub struct ExtPanel {
     typing: Option<Subscription>,
     /// Drawn under the sidebar tabs: sized by its content, the menus shown on hover.
     pub(crate) foot: bool,
+    drawer: Drawer,
 }
 
 impl EventEmitter<PanelAction> for ExtPanel {}
@@ -174,10 +198,32 @@ impl ExtPanel {
             ticker: None,
             typing: None,
             foot: false,
+            drawer: Drawer::default(),
         }
     }
 
     pub fn set_tree(&mut self, tree: Result<Node, TooLarge>, cx: &mut Context<Self>) {
+        // A drawer sliding out is drawn from the tree it is in; the newest tree waits for the end.
+        if self.drawer.leaving.is_some() {
+            self.drawer.next = Some(tree);
+            return;
+        }
+        let mut drawers = Vec::new();
+        if let Ok(tree) = &tree {
+            tree.walk(&mut |node| {
+                if let Node::Drawer { id, .. } = node {
+                    drawers.push(id.clone());
+                }
+            });
+        }
+        if (self.drawer.dismissed.as_ref()).is_some_and(|id| !drawers.contains(id)) {
+            self.drawer.dismissed = None;
+        }
+        let open = (drawers.iter()).any(|id| Some(id) != self.drawer.dismissed.as_ref());
+        if self.drawer.shown.is_some() && !open {
+            self.drawer.next = Some(tree);
+            return self.leave(cx);
+        }
         // A refused tree leaves the form as it was.
         if let Ok(tree) = &tree {
             let (mut inputs, mut fields) = (HashSet::new(), HashSet::new());
@@ -255,6 +301,171 @@ impl ExtPanel {
         self.tree = Some(tree.map(Rc::new));
         self.ensure_ticker(cx);
         cx.notify();
+    }
+
+    /// Slides the drawer out; then the tree that waits, if any, replaces the one it is drawn from.
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        self.drawer.leaving = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DRAWER_OUT).await;
+            this.update(cx, |this, cx| {
+                this.drawer.leaving = None;
+                this.drawer.shown = None;
+                match this.drawer.next.take() {
+                    Some(tree) => this.set_tree(tree, cx),
+                    None => cx.notify(),
+                }
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// The user closed the drawer: it slides out at once, and its id goes to the extension.
+    fn close_drawer(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.drawer.leaving.is_some() {
+            return;
+        }
+        self.drawer.dismissed = Some(id.clone());
+        self.act(id, cx);
+        self.leave(cx);
+    }
+
+    /// A drawer over the panel's right edge, sliding in when it opens and out when it goes;
+    /// sliding out, it takes no clicks.
+    #[allow(clippy::too_many_arguments)]
+    fn drawer(
+        &mut self,
+        id: &str,
+        title: Option<&Arc<str>>,
+        icon: Option<&str>,
+        width: Option<f32>,
+        (end, children): (&[Node], &[Node]),
+        n: &mut usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let leaving = self.drawer.leaving.is_some();
+        let focus = (self.drawer.focus)
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
+        if !leaving && self.drawer.shown.is_none() {
+            self.drawer.opened += 1;
+            focus.focus(window, cx);
+        }
+        self.drawer.drawn = Some(id.to_string());
+        let end_at = At {
+            column: false,
+            row: true,
+            click: false,
+        };
+        let end: Vec<_> = (end.iter())
+            .map(|child| self.node(child, end_at, n, window, cx).0)
+            .collect();
+        let body_at = At {
+            column: true,
+            row: false,
+            click: false,
+        };
+        let (body, fills) = self.flex(children, None, None, None, body_at, n, window, cx);
+        let theme = cx.theme();
+        let (muted, line) = (theme.muted_foreground, campo::line(cx));
+        let close_id = id.to_string();
+        let close = campo::icon(
+            Button::new(name("panel-drawer-close", id))
+                .small()
+                .icon(Lucide::X),
+        )
+        .tooltip("Close")
+        .accessibility_label("Close")
+        .on_click(cx.listener(move |this, _, _, cx| this.close_drawer(close_id.clone(), cx)));
+        let head = h_flex()
+            .h(px(40.))
+            .flex_none()
+            .gap_2()
+            .pl_3()
+            .pr_1p5()
+            .border_b_1()
+            .border_color(line)
+            .text_sm()
+            .children(
+                (icon.and_then(lucide)).map(|i| Icon::new(i).with_size(px(14.)).text_color(muted)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .children(title.map(SharedString::from)),
+            )
+            .children(end)
+            .child(close);
+        let esc_id = id.to_string();
+        let sheet = v_flex()
+            .id(name("panel-drawer", id))
+            .size_full()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(line)
+            .bg(theme.popover)
+            .shadow_lg()
+            .overflow_hidden()
+            .occlude()
+            .track_focus(&focus)
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close_drawer(esc_id.clone(), cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(head)
+            .child(
+                v_flex()
+                    .id(name("panel-drawer-body", id))
+                    .flex_1()
+                    .min_h_0()
+                    .p_3()
+                    .when(!fills, |el| el.overflow_y_scroll())
+                    .child(body),
+            )
+            .when(leaving, |el| el.child(div().absolute().inset_0().occlude()))
+            .test_support();
+        let width = width.unwrap_or(DRAWER_WIDTH);
+        // From past the panel's edge, padding included.
+        let travel = width + 8.;
+        let slot = (div()
+            .relative()
+            .h_full()
+            .w(px(width))
+            .max_w_full()
+            .flex_none())
+        .child(sheet);
+        let slot = match leaving {
+            false => slot
+                .with_animation(
+                    ("panel-drawer-in", self.drawer.opened),
+                    Animation::new(DRAWER_IN).with_easing(ease_out_quint()),
+                    move |el, d| el.left(px(travel * (1. - d))).opacity(0.4 + 0.6 * d),
+                )
+                .into_any_element(),
+            true => slot
+                .with_animation(
+                    ("panel-drawer-out", self.drawer.opened),
+                    Animation::new(DRAWER_OUT).with_easing(quadratic),
+                    move |el, d| el.left(px(travel * d)).opacity(1. - 0.6 * d),
+                )
+                .into_any_element(),
+        };
+        // Takes no clicks itself: the panel under it stays usable beside the drawer.
+        div()
+            .absolute()
+            .inset_0()
+            .p_2()
+            .flex()
+            .justify_end()
+            .overflow_hidden()
+            .child(slot)
+            .into_any_element()
     }
 
     fn typing(cx: &App) -> bool {
@@ -1515,6 +1726,34 @@ impl ExtPanel {
                 let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
                 own(ext_scene::draw(scene, &state, &focus, now, window, cx), at)
             }
+            Node::Drawer {
+                id,
+                title,
+                icon,
+                width,
+                end,
+                children,
+            } => {
+                // In a foot, after another drawer or dismissed, it draws nothing.
+                let dismissed = self.drawer.leaving.is_none()
+                    && self.drawer.dismissed.as_deref() == Some(id.as_str());
+                if self.foot || self.drawer.drawn.is_some() || dismissed {
+                    *n += end.iter().chain(children).map(size).sum::<usize>();
+                } else {
+                    let overlay = self.drawer(
+                        id,
+                        title.as_ref(),
+                        icon.as_deref(),
+                        *width,
+                        (end, children),
+                        n,
+                        window,
+                        cx,
+                    );
+                    self.drawer.overlay = Some(overlay);
+                }
+                div().into_any_element()
+            }
             Node::Unsupported => unsupported(cx),
         };
         (element, false)
@@ -1847,6 +2086,7 @@ fn size(node: &Node) -> usize {
             let tabs = tabs.iter().flat_map(|t| &t.children);
             end.iter().chain(tabs).map(size).sum()
         }
+        Node::Drawer { end, children, .. } => end.iter().chain(children).map(size).sum(),
         _ => 0,
     }
 }
@@ -2081,11 +2321,16 @@ impl Render for ExtPanel {
             row: false,
             click: false,
         };
+        self.drawer.drawn = None;
         let (body, fills) = match self.tree.clone() {
             None => (status("Waiting for the extension…", "panel-waiting"), false),
             Some(Err(TooLarge)) => (status("Panel too large", "panel-too-large"), false),
             Some(Ok(tree)) => self.node(&tree, at, &mut 0, window, cx),
         };
+        let drawer = self.drawer.overlay.take();
+        if self.drawer.leaving.is_none() {
+            self.drawer.shown = self.drawer.drawn.take();
+        }
         // A filling list scrolls itself; anything else scrolls with the panel.
         match self.foot {
             true => v_flex()
@@ -2096,12 +2341,18 @@ impl Render for ExtPanel {
                 .pt_1()
                 .child(body)
                 .into_any_element(),
-            false => v_flex()
-                .id("ext-panel")
+            false => div()
+                .relative()
                 .size_full()
-                .p_2()
-                .when(!fills, |el| el.overflow_y_scroll())
-                .child(body)
+                .child(
+                    v_flex()
+                        .id("ext-panel")
+                        .size_full()
+                        .p_2()
+                        .when(!fills, |el| el.overflow_y_scroll())
+                        .child(body),
+                )
+                .children(drawer)
                 .into_any_element(),
         }
     }
@@ -2885,6 +3136,112 @@ mod tests {
         assert!(shown(("panel-row", 1usize), cx));
         assert!(shown(("panel-log-line", 1usize), cx));
         assert!(lucide("git-pull-request").is_some() && lucide("no-such-icon").is_none());
+    }
+
+    fn drawer_tree(drawer: bool) -> Value {
+        let mut kids = vec![json!({"type": "button", "id": "board", "label": "Board"})];
+        if drawer {
+            kids.push(
+                json!({"type": "drawer", "id": "card", "title": "EC-1", "icon": "bookmark",
+                "end": [{"type": "button", "id": "next", "label": "Next"}],
+                "children": [{"type": "button", "id": "move", "label": "Move"}]}),
+            );
+        }
+        json!({"type": "column", "children": kids})
+    }
+
+    fn found(id: &str, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, _| window.try_find(name(id)).is_some())
+    }
+
+    /// Past a slide, with what it unblocked drawn.
+    fn slid(cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(ms(200));
+        cx.run_until_parked();
+        frame(cx);
+    }
+
+    #[gpui_kit::test]
+    fn drawer_draws_over_the_panel_and_sends_its_buttons(cx: &mut TestAppContext) {
+        use crate::extensions_view::tests::click;
+
+        let (panel, cx) = panel_window(cx);
+        let acts = actions(&panel, cx);
+        show(&panel, drawer_tree(true), cx);
+        slid(cx);
+        assert!(found("panel-drawer:card", cx));
+        assert!(found("panel-button:board", cx));
+        assert!(cx.debug_bounds("panel-unsupported").is_none());
+        click(name("panel-button:next"), cx);
+        click(name("panel-button:move"), cx);
+        assert_eq!(sent(&acts), ["next", "move"]);
+    }
+
+    #[gpui_kit::test]
+    fn closed_drawer_slides_out_before_the_next_tree(cx: &mut TestAppContext) {
+        use crate::extensions_view::tests::click;
+
+        let (panel, cx) = panel_window(cx);
+        let acts = actions(&panel, cx);
+        show(&panel, drawer_tree(true), cx);
+        slid(cx);
+        click(name("panel-drawer-close:card"), cx);
+        assert_eq!(sent(&acts), ["card"]);
+        // The answer waits while the drawer slides out.
+        let after = json!({"type": "column", "children": [
+            {"type": "button", "id": "after", "label": "After"}]});
+        show(&panel, after, cx);
+        assert!(found("panel-drawer:card", cx));
+        assert!(!found("panel-button:after", cx));
+        slid(cx);
+        assert!(!found("panel-drawer:card", cx));
+        assert!(found("panel-button:after", cx));
+        // A new drawer opens again.
+        show(&panel, drawer_tree(true), cx);
+        assert!(found("panel-drawer:card", cx));
+    }
+
+    #[gpui_kit::test]
+    fn dismissed_drawer_stays_hidden_until_left_out(cx: &mut TestAppContext) {
+        let (panel, cx) = panel_window(cx);
+        let acts = actions(&panel, cx);
+        show(&panel, drawer_tree(true), cx);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(sent(&acts), ["card"]);
+        slid(cx);
+        // The extension did not take it out: it stays closed.
+        assert!(!found("panel-drawer:card", cx));
+        show(&panel, drawer_tree(true), cx);
+        assert!(!found("panel-drawer:card", cx));
+        show(&panel, drawer_tree(false), cx);
+        show(&panel, drawer_tree(true), cx);
+        assert!(found("panel-drawer:card", cx));
+    }
+
+    #[gpui_kit::test]
+    fn drawer_left_out_slides_out(cx: &mut TestAppContext) {
+        let (panel, cx) = panel_window(cx);
+        show(&panel, drawer_tree(true), cx);
+        show(&panel, drawer_tree(false), cx);
+        assert!(found("panel-drawer:card", cx));
+        slid(cx);
+        assert!(!found("panel-drawer:card", cx));
+        assert!(found("panel-button:board", cx));
+    }
+
+    #[gpui_kit::test]
+    fn only_the_first_drawer_draws(cx: &mut TestAppContext) {
+        let (panel, cx) = panel_window(cx);
+        let second = json!({"type": "drawer", "id": "other", "children": []});
+        let tree = json!({"type": "column", "children": [
+            {"type": "tabs", "id": "t", "tabs": [
+                {"id": "a", "title": "A", "children": []},
+                {"id": "b", "title": "B", "children": [
+                    {"type": "drawer", "id": "hidden", "children": []}]}]},
+            drawer_tree(true), second]});
+        show(&panel, tree, cx);
+        assert!(found("panel-drawer:card", cx));
+        assert!(!found("panel-drawer:hidden", cx) && !found("panel-drawer:other", cx));
     }
 
     /// Focuses the `query` input and presses Enter.
