@@ -92,6 +92,12 @@ Measured 2026-12-03 on this Mac (arm64, debug build, CEF 158.0.0). This session 
 - Cursors don't change, and drag and drop is not wired.
 - Playwright's `browser_click` takes `target` (not `ref`).
 - CDP also lists a `chrome-extension://…/background.js` service worker target. The S2 proxy must hide it from the agent.
+- From the final review, not tried by hand:
+  - ⌘C, ⌘V, ⌘X, ⌘A and ⌘Z are sent as plain keys. OSR has no Edit menu to turn them into commands, so they probably do nothing (S1: call the frame's `copy`/`paste`/`cut`/`select_all`/`undo`).
+  - A drag released outside the view never sends `mouse_up` (S1).
+- Security for S2 and S5:
+  - CEF's own remote debugging port is open to every local process. The per-session token proxy only scopes the agent if that raw port is unreachable (S2: a pipe or an unguessable binding).
+  - The spike runs with `no_sandbox`. Turn the sandbox back on together with signing (S5).
 - Correction to Decisions: CEF checks only `CrAppProtocol`/`CrAppControlProtocol`. `CefAppProtocol` was dropped, because the framework never references it.
 
 **Risks**
