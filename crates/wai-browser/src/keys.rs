@@ -15,6 +15,35 @@ pub(crate) fn modifier_flags(m: &Modifiers) -> u32 {
     .fold(0, |acc, (_, f)| acc | f.0)
 }
 
+/// An Edit menu command: OSR has no menu to turn ⌘C and friends into commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Edit {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// The Edit command a keystroke means: ⌘ alone (⇧ only for redo) plus c, v, x, a or z.
+pub(crate) fn edit_command(k: &Keystroke) -> Option<Edit> {
+    let m = &k.modifiers;
+    if !m.platform || m.control || m.alt || m.function {
+        return None;
+    }
+    match (k.key.as_str(), m.shift) {
+        ("z", true) => Some(Edit::Redo),
+        (_, true) => None,
+        ("z", false) => Some(Edit::Undo),
+        ("x", false) => Some(Edit::Cut),
+        ("c", false) => Some(Edit::Copy),
+        ("v", false) => Some(Edit::Paste),
+        ("a", false) => Some(Edit::SelectAll),
+        _ => None,
+    }
+}
+
 /// (Windows virtual key code, macOS virtual key code) for a GPUI key name.
 /// Chromium on macOS rebuilds the NSEvent from the macOS code, so that one matters most.
 fn codes(key: &str) -> Option<(i32, i32)> {
@@ -120,6 +149,21 @@ mod tests {
     use super::*;
     use cef::KeyEventType;
     use gpui_kit::Keystroke;
+
+    #[test]
+    fn edit_shortcuts_become_frame_commands() {
+        let k = |s| Keystroke::parse(s).unwrap();
+        assert_eq!(edit_command(&k("cmd-c")), Some(Edit::Copy));
+        assert_eq!(edit_command(&k("cmd-v")), Some(Edit::Paste));
+        assert_eq!(edit_command(&k("cmd-x")), Some(Edit::Cut));
+        assert_eq!(edit_command(&k("cmd-a")), Some(Edit::SelectAll));
+        assert_eq!(edit_command(&k("cmd-z")), Some(Edit::Undo));
+        assert_eq!(edit_command(&k("cmd-shift-z")), Some(Edit::Redo));
+        assert_eq!(edit_command(&k("c")), None);
+        assert_eq!(edit_command(&k("cmd-alt-c")), None);
+        assert_eq!(edit_command(&k("ctrl-c")), None);
+        assert_eq!(edit_command(&k("cmd-shift-c")), None);
+    }
 
     #[test]
     fn letters_and_enter_become_cef_key_events() {
