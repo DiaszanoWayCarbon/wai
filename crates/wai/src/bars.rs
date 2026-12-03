@@ -40,6 +40,18 @@ pub(crate) struct Status {
     pub tooltip: String,
 }
 
+/// The open browser pages, one per session that opened one; none says nothing.
+pub(crate) fn browser_status(pages: usize) -> Option<Status> {
+    (pages > 0).then(|| Status {
+        text: match pages {
+            1 => "Browser 1 page".into(),
+            n => format!("Browser {n} pages"),
+        },
+        tone: Tone::Neutral,
+        tooltip: "Open browser pages, one per session".into(),
+    })
+}
+
 /// `tag` without its `v`, clamped.
 fn shown_version(tag: &str) -> String {
     clamp(tag.strip_prefix('v').unwrap_or(tag), 32)
@@ -494,6 +506,13 @@ impl Workspace {
                 bottom_item("bottombar-usage", &status, Some(Lucide::Gauge), false, cx)
                     .test_support()
             });
+        let browser = (self.shown("wai.browser"))
+            .then(|| browser_status(self.browsers.len()))
+            .flatten()
+            .map(|status| {
+                bottom_item("bottombar-browser", &status, Some(Lucide::Globe), false, cx)
+                    .test_support()
+            });
         let version = self.shown("wai.version").then(|| {
             let status = version_status(&self.update);
             let icon = (status.tone == Tone::Info).then_some(Lucide::Download);
@@ -514,6 +533,7 @@ impl Workspace {
                 ("wai.mcp", "MCP servers"),
                 ("wai.extensions", "Stopped extensions"),
                 ("wai.usage", "Usage limit"),
+                ("wai.browser", "Browser pages"),
                 ("wai.version", "Version"),
             ],
             &items,
@@ -535,6 +555,7 @@ impl Workspace {
             .children(ext_items)
             .child(div().flex_1())
             .children(usage)
+            .children(browser)
             .children(version)
             .test_support()
             .context_menu(move |menu, _, _| hide_menu(menu, &entries, &hidden, workspace.clone()))
@@ -635,8 +656,8 @@ mod tests {
     use wai_settings::AppState;
 
     use super::{
-        RateLimit, Status, VersionClick, clock, item_tooltip, mcp_status, ordered, rate_limit,
-        stopped_status, usage_status, version, version_click, version_status,
+        RateLimit, Status, VersionClick, browser_status, clock, item_tooltip, mcp_status, ordered,
+        rate_limit, stopped_status, usage_status, version, version_click, version_status,
     };
     use crate::claude_config::NO_CLAUDE;
     use crate::settings_view::Section;
@@ -875,6 +896,13 @@ mod tests {
         );
         assert_eq!(read(json!({"status":"allowed_warning"})), warn(None));
         assert_eq!(read(json!({"resetsAt":1800000000})), None);
+    }
+
+    #[test]
+    fn browser_status_counts_pages() {
+        assert!(browser_status(0).is_none());
+        assert_eq!(browser_status(1).unwrap().text, "Browser 1 page");
+        assert_eq!(browser_status(3).unwrap().text, "Browser 3 pages");
     }
 
     #[test]

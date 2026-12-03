@@ -13,7 +13,7 @@ use gpui_kit::*;
 use wai_ext::Bar;
 
 use crate::agents_view::status_label;
-use crate::app::{OpenPalette, ToggleAgents, ToggleSidebar, ToggleTerminal};
+use crate::app::{OpenPalette, ToggleAgents, ToggleBrowser, ToggleSidebar, ToggleTerminal};
 use crate::appearance::fonts;
 use crate::aurora;
 use crate::bars::{TOP_ITEMS, drawn, ext_item, hide_entries, hide_menu};
@@ -223,6 +223,18 @@ impl Workspace {
         .on_click(
             cx.listener(|this, _, window, cx| this.toggle_terminal(&ToggleTerminal, window, cx)),
         );
+        let browser = crate::browser::BUILT.then(|| {
+            tb_button(
+                "topbar-browser",
+                Lucide::Globe,
+                "Show/Hide Browser (⌘⇧B)",
+                self.browser_shown(),
+                cx,
+            )
+            .on_click(
+                cx.listener(|this, _, window, cx| this.toggle_browser(&ToggleBrowser, window, cx)),
+            )
+        });
         // Only while Agents is on the right: shows or hides its panel; the tooltip says how many
         // need the user.
         let agents = self.agents_right.then(|| {
@@ -247,6 +259,9 @@ impl Workspace {
         let own_items = [
             self.shown("wai.terminal")
                 .then(|| terminal.into_any_element()),
+            browser
+                .filter(|_| self.shown("wai.browser-toggle"))
+                .map(|browser| browser.into_any_element()),
             self.shown("wai.palette")
                 .then(|| palette.into_any_element()),
             agents
@@ -280,6 +295,9 @@ impl Workspace {
             ("wai.terminal", "Terminal"),
         ];
         // Listed only while its button can show.
+        if crate::browser::BUILT {
+            own.push(("wai.browser-toggle", "Browser"));
+        }
         if self.agents_right {
             own.push(("wai.agents-toggle", "Agents panel"));
         }

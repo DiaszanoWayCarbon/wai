@@ -1764,19 +1764,33 @@ impl Workspace {
         let (over, target) = (session.clone(), session.clone());
         let fg = theme.foreground;
         let renamed = input.is_some();
-        let line_one = h_flex().map(|el| match input {
-            Some(input) => el.child(input),
-            None => el.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(fonts::ui(cx, 13.))
-                    .line_height(px(18.))
-                    .text_color(fg)
-                    .when(needs, |el| el.font_weight(FontWeight::SEMIBOLD))
-                    .child(title.clone()),
-            ),
+        let browser = self.browsers.contains_key(&session.entity_id()).then(|| {
+            div()
+                .id(("open-browser", ix))
+                .flex_none()
+                .aria_label("Has a browser")
+                .child(
+                    Icon::new(Lucide::Globe)
+                        .size(px(12.))
+                        .text_color(theme.muted_foreground),
+                )
         });
+        let line_one = h_flex()
+            .gap(px(4.))
+            .map(|el| match input {
+                Some(input) => el.child(input),
+                None => el.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(fonts::ui(cx, 13.))
+                        .line_height(px(18.))
+                        .text_color(fg)
+                        .when(needs, |el| el.font_weight(FontWeight::SEMIBOLD))
+                        .child(title.clone()),
+                ),
+            })
+            .children(browser);
         let age = age.map(|age| {
             div()
                 .id(("open-age", ix))

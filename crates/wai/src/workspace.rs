@@ -2487,7 +2487,12 @@ impl Workspace {
     /// ⌘⇧B: hides the focused browser, or the focused session's; else shows that session's
     /// browser (made on first use) in an empty pane, a new one to the right, or at `MAX_PANES`
     /// the next pane that is not the editor's (its tabs would go). The page stays open hidden.
-    fn toggle_browser(&mut self, _: &ToggleBrowser, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_browser(
+        &mut self,
+        _: &ToggleBrowser,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let focused = self.focused_pane;
         if matches!(self.panes[focused], Pane::Browser(_)) {
             return self.close_pane(focused, window, cx);
