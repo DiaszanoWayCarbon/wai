@@ -106,3 +106,27 @@ Measured 2026-12-03 on this Mac (arm64, debug build, CEF 158.0.0). This session 
 3. OSR input fidelity: **open**. The basics work; popups, IME, cursors and drag and drop are still S1 and later.
 4. Bundle size and signing: size **known** (160 MB zipped). Signing nested helpers in CI is **open** (S5).
 5. Take Control vs agent timeouts: **open** (S3).
+
+## S1 results
+
+Measured 2026-12-03 on this Mac (debug build, CEF 158.0.0), without Screen Recording or Accessibility permission, so nothing below was clicked in a visible window.
+
+**Passed**
+- `cargo test -p wai-browser --features cef --lib`: 8 passed. `cargo test -p wai`: 939 passed, including seven workspace tests for the browser pane:
+  - it opens beside its session;
+  - hiding keeps the page;
+  - each session has its own page;
+  - a pane without a session gets no browser;
+  - `end_session` drops the session's page;
+  - at four panes it spares both the focused session and the editor.
+- Isolation check: a cookie set on one session's page is not visible on another's (`ok`). Run with the shared context it fails, as it should.
+- `mcp-check.mjs` still drives the page over CDP (`ok`).
+- Lazy start: the dev `wai.app` runs with 0 `wai Helper` processes until a browser opens. SIGTERM exits it in under 1 s and leaves no helpers.
+- `crates/wai-browser/scripts/cef-dev.sh bundle wai` builds `target/debug/wai.app` (id `dev.wai.browser`).
+- Rendering stays CPU (`on_paint`). Accelerated paint is not in S1.
+
+**Owner's manual check**
+1. Quit the installed wai, or launch the dev app from a terminal with `WAI_STATE_PATH` set. Without `TERM`, wai loads the cached login-shell environment, and its `WAI_STATE_PATH` replaces yours.
+2. Open `target/debug/wai.app`, open a session and press ⌘⇧B: the page opens beside the session.
+3. Browse to a localhost app. Type, click, scroll, and try ⌘C/⌘V and a select dropdown.
+4. Log in on one session's page, open a second session's browser and see it logged out.

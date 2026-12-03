@@ -2,7 +2,9 @@
 # Development helpers for the CEF spike (macOS arm64).
 #   cef-dev.sh fetch   install the CEF distribution at $CEF_PATH (default ~/.local/share/cef)
 #   cef-dev.sh env     print the exports a CEF build needs
-#   cef-dev.sh bundle  build target/debug/wai-browser-spike.app with the framework and helpers
+#   cef-dev.sh bundle [spike|wai]
+#                      build target/debug/wai-browser-spike.app (default), or target/debug/wai.app
+#                      (wai with the `browser` feature), with the framework and helpers
 set -eu
 export PATH="$HOME/.cargo/bin:$PATH"
 CEF_PATH="${CEF_PATH:-$HOME/.local/share/cef}"
@@ -33,11 +35,22 @@ PLIST
 }
 
 bundle() {
-  name=wai-browser-spike
-  id=dev.wai.browser-spike
   bin="${CARGO_TARGET_DIR:-target}/debug"
+  case "${1:-spike}" in
+    spike)
+      name=wai-browser-spike
+      id=dev.wai.browser-spike
+      CEF_PATH="$CEF_PATH" cargo build -p wai-browser --features "cef ${SPIKE_FEATURES:-}" --bin "$name" --bin wai-browser-helper
+      ;;
+    wai)
+      name=wai
+      id=dev.wai.browser
+      CEF_PATH="$CEF_PATH" cargo build -p wai --features browser
+      CEF_PATH="$CEF_PATH" cargo build -p wai-browser --features cef --bin wai-browser-helper
+      ;;
+    *) echo "usage: $0 bundle [spike|wai]" >&2; exit 2 ;;
+  esac
   app="$bin/$name.app"
-  CEF_PATH="$CEF_PATH" cargo build -p wai-browser --features "cef ${SPIKE_FEATURES:-}" --bin "$name" --bin wai-browser-helper
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
   cp "$bin/$name" "$app/Contents/MacOS/$name"
   plist "$app" "$name" "$id"
@@ -59,6 +72,6 @@ case "${1:-}" in
     print_env
     ;;
   env) print_env ;;
-  bundle) bundle ;;
-  *) echo "usage: $0 fetch|env|bundle" >&2; exit 2 ;;
+  bundle) bundle "${2:-}" ;;
+  *) echo "usage: $0 fetch|env|bundle [spike|wai]" >&2; exit 2 ;;
 esac
