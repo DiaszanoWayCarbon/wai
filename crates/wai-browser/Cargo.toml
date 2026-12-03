@@ -6,13 +6,14 @@ publish.workspace = true
 
 [features]
 # Off by default: without it the crate is empty and nothing downloads CEF.
-cef = ["dep:cef", "dep:gpui-kit", "dep:objc2", "dep:async-channel", "dep:smol"]
+cef = ["dep:cef", "dep:gpui-kit", "dep:objc2", "dep:async-channel", "dep:smol", "dep:image"]
 
 [dependencies]
 cef = { version = "=158.0.0", optional = true, default-features = false }
 gpui-kit = { workspace = true, optional = true }
 async-channel = { workspace = true, optional = true }
 smol = { workspace = true, optional = true }
+image = { version = "0.25.10", default-features = false, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6.5", optional = true }

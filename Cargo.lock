@@ -8490,6 +8490,7 @@ dependencies = [
  "async-channel",
  "cef",
  "gpui-kit",
+ "image",
  "objc2 0.6.5",
  "smol",
 ]
