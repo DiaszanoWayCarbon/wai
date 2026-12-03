@@ -8487,9 +8487,11 @@ dependencies = [
 name = "wai-browser"
 version = "0.6.2"
 dependencies = [
+ "async-channel",
  "cef",
  "gpui-kit",
  "objc2 0.6.5",
+ "smol",
 ]
 
 [[package]]

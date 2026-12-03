@@ -37,17 +37,23 @@ pub fn install_app_protocol() -> Result<(), String> {
         [
             (
                 sel!(isHandlingSendEvent),
-                std::mem::transmute(is_handling_send_event as extern "C-unwind" fn(_, _) -> _),
+                std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel) -> Bool, Imp>(
+                    is_handling_send_event,
+                ),
                 c"B@:",
             ),
             (
                 sel!(setHandlingSendEvent:),
-                std::mem::transmute(set_handling_send_event as extern "C-unwind" fn(_, _, _)),
+                std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, Bool), Imp>(
+                    set_handling_send_event,
+                ),
                 c"v@:B",
             ),
             (
                 sel!(sendEvent:),
-                std::mem::transmute(send_event as extern "C-unwind" fn(_, _, _)),
+                std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject), Imp>(
+                    send_event,
+                ),
                 c"v@:@",
             ),
         ]
