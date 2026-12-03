@@ -469,7 +469,7 @@ mod tests {
             &[],
         );
         run(cx, &Settings::default(), None, &[]);
-        cx.update(|cx| assert_eq!(cx.theme().primary, Hsla::from(rgb(0x36e2c0))));
+        cx.update(|cx| assert_eq!(cx.theme().primary, Hsla::from(rgb(0x0070ea))));
     }
 
     #[test]

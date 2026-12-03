@@ -1,6 +1,6 @@
-//! The "wai Aurora" look, after the Central de IA: its palette, its gpui-component themes (dark and
-//! "wai Aurora Light") and the bundled display font.
-//! Palette: docs/superpowers/specs/2026-11-09-wai-visual-aurora-design.md.
+//! The "wai Aurora" look: its palette roles, its gpui-component themes (dark and "wai Aurora
+//! Light"), the shared card, chip and button helpers, and the bundled display font.
+//! The design system and the rules for new UI: docs/design-system.md.
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -116,6 +116,11 @@ pub(crate) fn card_fill(cx: &App) -> Hsla {
     Palette::global(cx).card_fill
 }
 
+/// The floating sidebar and rail (C's `--color-glass`).
+pub(crate) fn glass(cx: &App) -> Hsla {
+    Palette::global(cx).glass
+}
+
 /// The static aurora behind the cards, dark only: the Central's `.aurora` base gradient and its
 /// three blobs, each a circle painted only by a blurred shadow, centred where `.aurora-1..3` put
 /// their 64 vmax circles.
@@ -179,13 +184,13 @@ pub(crate) fn backdrop(cx: &App) -> Option<AnyElement> {
 /// pane of a split) gets a violet border and a stronger glow. Light mode: a plain bordered panel.
 pub(crate) fn card(focused: bool, cx: &App) -> Div {
     let theme = cx.theme();
-    if !theme.is_dark() {
+    if !theme.is_dark() || Palette::global(cx).glows.iter().all(Option::is_none) {
         let border = if focused { theme.ring } else { theme.border };
         return div()
             .bg(theme.background)
             .border_1()
             .border_color(border)
-            .rounded(px(12.))
+            .rounded(px(16.))
             .overflow_hidden();
     }
     let (border, glow) = if focused {
@@ -389,7 +394,7 @@ mod tests {
             assert_eq!(theme.theme_name(), "wai Aurora");
             assert_eq!(hex(theme.background), hex(noite(cx)));
             assert_eq!(hex(theme.primary), hex(boreal(cx)));
-            assert_eq!(hex(theme.ring), 0x8d72ff73);
+            assert_eq!(hex(theme.ring), 0x59a0f9ff);
             // Keys the theme file misspells are skipped silently (Default Dark's own
             // `link.foreground` and `drag_border` are).
             assert_eq!(hex(theme.link), hex(ceu(cx)));
@@ -409,7 +414,7 @@ mod tests {
         cx.update(|cx| {
             app::init(&settings, cx);
             assert_eq!(cx.theme().theme_name(), "wai Aurora Light");
-            assert_eq!(hex(cx.theme().background), 0xf5f6fbff);
+            assert_eq!(hex(cx.theme().background), 0xfdfdfeff);
         });
     }
 

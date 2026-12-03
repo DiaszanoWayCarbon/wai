@@ -205,7 +205,7 @@ mod tests {
         assert_eq!(string.map(|s| s.color), before.map(|s| s.color));
         assert_eq!(wai["boreal"], "#00ff00");
         assert_eq!(wai["backdrop.glow_1"], "#112233");
-        assert_eq!(wai["noite"], "#070a18");
+        assert_eq!(wai["noite"], "#1e1e1f");
     }
 
     #[test]

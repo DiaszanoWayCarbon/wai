@@ -12,7 +12,9 @@ use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_agent::SessionSummary;
@@ -332,7 +334,11 @@ impl Workspace {
 
     /// The activity bar: one icon per panel, the sessions' badge counting those that need the
     /// user, then Extensions and Settings at the foot.
-    pub(crate) fn render_rail(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    pub(crate) fn render_rail(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let panels = self.ext_host.read(cx).rail_panels();
         let needs_you = (self.visible_sessions())
@@ -340,27 +346,25 @@ impl Workspace {
             .count();
         let ring = theme.ring;
         let lilas = aurora::lilas(cx);
-        let (idle, selected) = (theme.muted_foreground, theme.foreground);
-        let (fill, border, hover) = (
-            theme.list_active,
-            theme.list_active_border,
-            theme.list_hover,
-        );
-        let item = |id: ElementId, label: SharedString, on: bool| {
+        let (idle, selected, accent) = (aurora::tinta_2(cx), aurora::tinta(cx), aurora::ceu(cx));
+        let (fill, hover) = (theme.list_active, theme.list_hover);
+        let item = |id: ElementId, label: SharedString, on: bool, mark: AnyElement| {
             div()
                 .id(id)
                 .relative()
                 .flex_none()
-                .size(px(32.))
-                .rounded(px(9.))
+                .w_full()
+                .h(px(50.))
+                .rounded(px(8.))
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
+                .gap(px(2.))
                 .cursor_pointer()
                 .border_1()
                 .border_color(gpui_kit::transparent_black())
-                .text_size(fonts::ui(cx, 10.5))
-                .font_weight(FontWeight::EXTRA_BOLD)
+                .text_size(fonts::ui(cx, 11.))
                 .aria_label(label.clone())
                 .focus_visible(move |el| el.border_color(ring))
                 // Focusable, and Enter or Space clicks it.
@@ -370,26 +374,21 @@ impl Workspace {
                     move |window, cx| Tooltip::new(label.clone()).build(window, cx)
                 })
                 .map(|el| match on {
-                    true => el.bg(fill).border_color(border).text_color(selected).child(
-                        div()
-                            .absolute()
-                            .left(px(-7.))
-                            .top(px(7.))
-                            .bottom(px(7.))
-                            .w(px(2.))
-                            .rounded(px(2.))
-                            .bg(aurora::lilas(cx)),
-                    ),
+                    true => el
+                        .bg(fill)
+                        .text_color(selected)
+                        .font_weight(FontWeight::SEMIBOLD),
                     false => el.text_color(idle).hover(move |el| el.bg(hover)),
                 })
+                .child(div().text_color(if on { accent } else { idle }).child(mark))
+                .child(div().max_w_full().px(px(2.)).truncate().child(label))
         };
-        let icon = |name: Lucide| Icon::new(name).size(px(17.));
+        let icon = |name: Lucide| Icon::new(name).size(px(20.));
         let tab_item = |tab: SidebarTab, id: ElementId, label: SharedString, body: AnyElement| {
             let on = !self.sidebar_hidden && self.sidebar_tab == tab;
-            item(id, label, on)
+            item(id, label, on, body)
                 .role(Role::Tab)
                 .aria_selected(on)
-                .child(body)
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     // As in VS Code: the selected tab's icon hides the sidebar, or shows it.
                     // A double click's second click shows it again.
@@ -427,19 +426,19 @@ impl Workspace {
                             .id("sessions-badge")
                             .aria_label(count.clone())
                             .absolute()
-                            .top(px(-3.))
-                            .right(px(-4.))
-                            .min_w(px(14.))
-                            .h(px(14.))
-                            .px(px(3.))
-                            .rounded(px(7.))
+                            .top(px(2.))
+                            .right(px(10.))
+                            .min_w(px(15.))
+                            .h(px(15.))
+                            .px(px(4.))
+                            .rounded(px(8.))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(theme.warning)
-                            .text_color(aurora::noite(cx))
-                            .text_size(fonts::ui(cx, 9.5))
-                            .font_weight(FontWeight::EXTRA_BOLD)
+                            .bg(aurora::brasa(cx))
+                            .text_color(aurora::on_boreal(cx))
+                            .text_size(fonts::ui(cx, 10.))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .child(count)
                             .test_support(),
                     );
@@ -462,8 +461,8 @@ impl Workspace {
                 Some(PanelIcon::Lucide(name)) => icon(*name).into_any_element(),
                 Some(PanelIcon::Svg(path)) => svg()
                     .external_path(path.clone())
-                    .size(px(17.))
-                    .text_color(if on { selected } else { idle })
+                    .size(px(20.))
+                    .text_color(if on { accent } else { idle })
                     .into_any_element(),
                 None => div()
                     .id(("panel-initials", ix))
@@ -471,7 +470,7 @@ impl Workspace {
                     .size(px(20.))
                     .rounded(px(6.))
                     .border(px(1.5))
-                    .border_color(if on { selected } else { idle })
+                    .border_color(if on { accent } else { idle })
                     .flex()
                     .items_center()
                     .justify_center()
@@ -485,9 +484,8 @@ impl Workspace {
                 return (p.key(), el.into_any_element());
             }
             let view = p.view.clone();
-            let el = item(("tab-panel", ix).into(), title.into(), on)
+            let el = item(("tab-panel", ix).into(), title.into(), on, mark)
                 .role(Role::Button)
-                .child(mark)
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_panel(view.clone(), true, window, cx)
                 }))
@@ -563,30 +561,33 @@ impl Workspace {
             .collect();
         let (hidden, workspace) = (self.hidden_items.clone(), cx.entity().downgrade());
         let foot = |id: &'static str, label: &'static str, name: Lucide, open: Option<Section>| {
-            item(id.into(), label.into(), false)
-                .role(Role::Button)
-                .child(icon(name))
-                .on_click(
-                    cx.listener(move |this, _: &ClickEvent, window, cx| match open {
-                        Some(section) => this.open_settings(section, None, window, cx),
-                        None => {
-                            this.show_extensions(window, cx);
-                        }
-                    }),
-                )
-                .test_support()
+            item(
+                id.into(),
+                label.into(),
+                false,
+                icon(name).into_any_element(),
+            )
+            .role(Role::Button)
+            .on_click(
+                cx.listener(move |this, _: &ClickEvent, window, cx| match open {
+                    Some(section) => this.open_settings(section, None, window, cx),
+                    None => {
+                        this.show_extensions(window, cx);
+                    }
+                }),
+            )
+            .test_support()
         };
         v_flex()
             .id("rail")
             .debug_selector(|| "rail".into())
             .flex_none()
-            .w(px(44.))
+            .w(px(72.))
             .h_full()
-            .items_center()
-            .gap(px(6.))
-            .py(px(8.))
-            .border_r_1()
-            .border_color(theme.border)
+            .px(px(8.))
+            .pb(px(8.))
+            .gap(px(2.))
+            .child(rail_top(window))
             .children(icons)
             .child(div().flex_1())
             .child(foot(
@@ -1714,13 +1715,31 @@ pub(crate) fn panel_title(label: &str, cx: &App) -> Div {
     h_flex()
         .items_center()
         .gap_1()
-        .px(px(6.))
-        .pt(px(4.))
-        .pb(px(6.))
-        .text_size(fonts::ui(cx, 11.))
-        .font_weight(FontWeight::BOLD)
-        .text_color(cx.theme().muted_foreground)
-        .child(div().flex_1().child(label.to_uppercase()))
+        .h(px(TOP_ROW))
+        .flex_none()
+        .pl(px(12.))
+        .pr(px(6.))
+        .text_size(fonts::ui(cx, 15.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(aurora::tinta(cx))
+        .child(div().flex_1().child(label.to_string()))
+}
+
+/// The height of the window's top row: the rail's gap for the traffic lights, the sidebar's
+/// header and the toolbar share it.
+pub(crate) const TOP_ROW: f32 = 44.;
+
+/// The rail's first row: the traffic lights sit over it, and it moves the window.
+fn rail_top(window: &Window) -> impl IntoElement + use<> {
+    let row = TitleBar::new()
+        .pl_0()
+        .h(px(TOP_ROW))
+        .bg(gpui_kit::transparent_black());
+    // In full screen the traffic lights leave and the row shrinks.
+    match window.is_fullscreen() {
+        true => div().h(px(8.)).into_any_element(),
+        false => row.into_any_element(),
+    }
 }
 
 /// The line a filter that matches nothing shows.
@@ -1908,11 +1927,11 @@ fn line_two(id: impl Into<ElementId>, detail: Detail, live: usize, cx: &App) -> 
         .test_support()
 }
 
-fn session_title(s: &ChatSession) -> &str {
+pub(crate) fn session_title(s: &ChatSession) -> &str {
     s.model.shown_title().unwrap_or("New session")
 }
 
-fn draft_title(draft: &Entity<DraftView>, cx: &App) -> String {
+pub(crate) fn draft_title(draft: &Entity<DraftView>, cx: &App) -> String {
     let starting = draft.read(cx).starting.as_ref().map(|chat| chat.read(cx));
     let title = starting.and_then(|s| s.model.shown_title());
     title.unwrap_or("New session").to_string()

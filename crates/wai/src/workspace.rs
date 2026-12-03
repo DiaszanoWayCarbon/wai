@@ -59,7 +59,7 @@ use crate::update::{self, Outcome, UpdateStatus};
 use crate::{aurora, campo};
 
 pub(crate) const CHOOSE_AI: &str = "Choose an AI to start a session.";
-const SIDEBAR_WIDTH: f32 = 280.;
+const SIDEBAR_WIDTH: f32 = 264.;
 const TERMINAL_HEIGHT: f32 = 288.;
 pub const MAX_PANES: usize = 4;
 /// Events kept per session id that is not open yet (see `Workspace::early`).
@@ -3643,7 +3643,7 @@ impl Workspace {
                             })),
                     )
             })
-            .children(problem.map(|p| div().max_w(px(480.)).text_color(theme.danger).child(p)))
+            .children(problem.map(|p| div().max_w(px(700.)).text_color(theme.danger).child(p)))
             // In a split, its × drops it; a lone one's closes the main area.
             .map(|el| {
                 let close = Button::new("pane-close")
@@ -3811,11 +3811,11 @@ fn on_card(card: Div, content: impl IntoElement) -> Div {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_prompt_slots(cx);
-        let top_bar = self.render_top_bar(window, cx);
+        let top_bar = self.render_top_bar(cx);
         let bottom_bar = self.render_bottom_bar(window, cx);
         let sidebar = self.render_sidebar(cx);
         let terminal_panel = self.render_terminal_panel(window, cx);
-        let rail = self.render_rail(cx);
+        let rail = self.render_rail(window, cx);
         let theme = cx.theme();
         let split = self.panes.len() > 1;
         let dragging = cx.has_active_drag();
@@ -3871,8 +3871,8 @@ impl Render for Workspace {
         let main_shown = self.main_shown(cx);
         let sidebar_shown = !self.sidebar_hidden || !main_shown;
         let sidebar = sidebar_shown.then(|| {
-            let sidebar =
-                on_card(aurora::card(false, cx), sidebar).debug_selector(|| "sidebar".into());
+            let sidebar = on_card(aurora::card(false, cx).bg(aurora::glass(cx)), sidebar)
+                .debug_selector(|| "sidebar".into());
             // Alone, it takes the main area's width.
             match main_shown {
                 true => resizable_panel().size(px(SIDEBAR_WIDTH)).fixed(),
@@ -3890,11 +3890,15 @@ impl Render for Workspace {
                 .fixed()
                 .visible(self.terminal_visible)
                 .child(terminal);
+            let center = v_resizable("center")
+                .with_handle_appearance(aurora::handle())
+                .child(resizable_panel().child(panes))
+                .child(terminal);
             resizable_panel().child(
-                v_resizable("center")
-                    .with_handle_appearance(aurora::handle())
-                    .child(resizable_panel().child(panes))
-                    .child(terminal),
+                v_flex()
+                    .size_full()
+                    .child(top_bar)
+                    .child(div().flex_1().min_h_0().child(center)),
             )
         });
         let agents = resizable_panel()
@@ -3938,12 +3942,18 @@ impl Render for Workspace {
             .child(
                 v_flex()
                     .size_full()
-                    .child(top_bar)
                     .child(
                         h_flex()
                             .flex_1()
                             .min_h_0()
-                            .child(rail)
+                            .child(
+                                div().h_full().p_1().child(
+                                    aurora::card(false, cx)
+                                        .bg(aurora::glass(cx))
+                                        .h_full()
+                                        .child(rail),
+                                ),
+                            )
                             .child(div().flex_1().min_w_0().h_full().p_1().child(columns)),
                     )
                     .child(bottom_bar),
@@ -4764,7 +4774,7 @@ pub(crate) mod tests {
         cx.simulate_keystrokes("secondary-b");
         assert!(shown(cx));
 
-        click("topbar-sidebar", cx);
+        cx.simulate_keystrokes("secondary-b");
         assert!(!shown(cx));
         click("topbar-sidebar", cx);
         assert!(shown(cx));
@@ -5312,7 +5322,7 @@ pub(crate) mod tests {
     }
 
     #[gpui_kit::test]
-    fn light_mode_has_no_backdrop(light: &mut TestAppContext, dark: &mut TestAppContext) {
+    fn bundled_themes_have_no_backdrop(light: &mut TestAppContext, dark: &mut TestAppContext) {
         let settings = Settings {
             theme: ThemeSettings {
                 mode: ThemeChoice::Light,
@@ -5326,10 +5336,10 @@ pub(crate) mod tests {
 
         let (_, dark) = open(dark, Settings::default());
         dark.run_until_parked();
-        assert!(dark.debug_bounds("aurora-backdrop").is_some());
+        assert!(dark.debug_bounds("aurora-backdrop").is_none());
     }
 
-    /// At 760 px, with a 60-character project name and 4 panes, the project name gives way and
+    /// At 700 px, with a 60-character project name and 4 panes, the project name gives way and
     /// every action stays inside the window, clear of the status.
     #[gpui_kit::test]
     fn top_bar_fits_narrow_window(cx: &mut TestAppContext) {
@@ -5347,16 +5357,16 @@ pub(crate) mod tests {
             chip.size.width
         };
         let wide = chip_width(size(px(1400.), px(900.)), cx);
-        let narrow = chip_width(size(px(760.), px(700.)), cx);
+        let narrow = chip_width(size(px(700.), px(700.)), cx);
 
         assert!(
             narrow < wide,
-            "the name truncates: {narrow:?} at 760 px, {wide:?} at 1400 px"
+            "the name truncates: {narrow:?} at 700 px, {wide:?} at 1400 px"
         );
         assert!(crate::sidebar::tests::label("bottombar-version", cx).is_some());
         let status = cx.debug_bounds("topbar-status").expect("status drawn");
         let actions = cx.debug_bounds("topbar-actions").expect("actions drawn");
-        assert!(actions.right() <= px(760.), "{actions:?}");
+        assert!(actions.right() <= px(700.), "{actions:?}");
         assert!(status.right() < actions.left(), "{status:?} {actions:?}");
     }
 
@@ -5388,18 +5398,20 @@ pub(crate) mod tests {
         press_and_nudge(project.center(), cx);
     }
 
-    /// In full screen the traffic lights leave, and so does the title bar's 80 pt gap.
+    /// In full screen the traffic lights leave, and the rail's top row shrinks with them.
     #[cfg(target_os = "macos")]
     #[gpui_kit::test]
-    fn top_bar_drops_the_gap_in_full_screen(cx: &mut TestAppContext) {
+    fn rail_drops_the_traffic_light_row_in_full_screen(cx: &mut TestAppContext) {
         let (_, cx) = open(cx, Settings::default());
-        let left = |cx: &mut VisualTestContext| {
-            cx.update(|window, cx| window.render_frame(cx));
-            cx.debug_bounds("topbar").expect("top bar drawn").left()
+        let top = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find("tab-sessions").bounds().top()
+            })
         };
-        assert_eq!(left(cx), px(80.));
+        let windowed = top(cx);
         cx.update(|window, _| window.toggle_fullscreen());
-        assert_eq!(left(cx), px(12.));
+        assert!(top(cx) < windowed);
     }
 
     #[gpui_kit::test]

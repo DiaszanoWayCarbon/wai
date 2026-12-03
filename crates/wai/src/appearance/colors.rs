@@ -26,6 +26,7 @@ pub(crate) const KEYS: &[&str] = &[
     "borda",
     "borda_forte",
     "card_fill",
+    "glass",
     "control.recessed",
     "control.glass",
     "control.glass_hover",
@@ -63,6 +64,7 @@ pub(crate) struct Palette {
     pub borda: Hsla,
     pub borda_forte: Hsla,
     pub card_fill: Hsla,
+    pub glass: Hsla,
     pub control_recessed: Hsla,
     pub control_glass: Hsla,
     pub control_glass_hover: Hsla,
@@ -119,6 +121,7 @@ impl Palette {
             borda: get("borda", c.border),
             borda_forte: get("borda_forte", c.border),
             card_fill: get("card_fill", c.background.opacity(0.84)),
+            glass: get("glass", c.background),
             control_recessed: get("control.recessed", black.alpha(0.2)),
             control_glass: get("control.glass", c.foreground.opacity(0.045)),
             control_glass_hover: get("control.glass_hover", c.foreground.opacity(0.09)),
@@ -159,7 +162,7 @@ pub(crate) fn parse(value: &Value) -> Result<Hsla, String> {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{hsla, rgb, rgba};
+    use gpui_kit::{hsla, rgb};
     use serde_json::json;
 
     use super::*;
@@ -167,51 +170,24 @@ mod tests {
 
     const BUNDLED: &str = include_str!("../../assets/theme/aurora.json");
 
-    fn white(alpha: f32) -> Hsla {
-        hsla(0., 0., 1., alpha)
-    }
-
-    /// The values `aurora.rs` drew before the palette moved into the theme file.
-    fn old(key: &str) -> Hsla {
-        match key {
-            "noite" => rgb(0x070a18).into(),
-            "noite_2" => rgb(0x0d1230).into(),
-            "boreal" => rgb(0x36e2c0).into(),
-            "lilas" => rgb(0x8d72ff).into(),
-            "magenta" => rgb(0xff6ec7).into(),
-            "ceu" => rgb(0x5bb8ff).into(),
-            "brasa" => rgb(0xff8f4f).into(),
-            "ambar" => rgb(0xffc15a).into(),
-            "erro" => rgb(0xff6b8b).into(),
-            "tinta" => rgb(0xeceffe).into(),
-            "tinta_2" => rgb(0xc4cbeb).into(),
-            "nevoa" => rgb(0x8f99c2).into(),
-            "nevoa_2" => rgb(0x626c98).into(),
-            "ok" => rgb(0x46e39a).into(),
-            "vidro" => white(0.055),
-            "vidro_forte" => white(0.09),
-            "borda" => white(0.1),
-            "borda_forte" => white(0.16),
-            "card_fill" => Hsla::from(rgb(0x080b1c)).alpha(0.84),
-            "on_boreal" => rgb(0x0b1024).into(),
-            "mark.orange" => rgb(0xff9a5a).into(),
-            "brasa_text" => rgb(0xffb68a).into(),
-            "backdrop.top" => rgb(0x060816).into(),
-            "backdrop.bottom" => rgb(0x0a0e24).into(),
-            _ => unreachable!("{key}"),
-        }
-    }
-
-    /// The `campo.rs` constants, which differed per mode.
-    fn old_control(key: &str, dark: bool) -> Hsla {
+    /// The bundled themes' roles, from `docs/design-system.md`.
+    fn pinned(key: &str, dark: bool) -> Hsla {
         let (d, l) = match key {
-            "control.recessed" => (0x0000_0033, 0x1419_3a0a),
-            "control.glass" => (0xffff_ff0b, 0xffff_ffff),
-            "control.glass_hover" => (0xffff_ff17, 0x1419_3a0a),
-            "control.dim" => (0x626c_98ff, 0x8a91_adff),
+            "noite" => (0x1e1e1f, 0xfdfdfe),
+            "noite_2" => (0x292a2c, 0xfdfeff),
+            "boreal" => (0x0070ea, 0x0070ea),
+            "lilas" => (0x0070ea, 0x0070ea),
+            "ceu" => (0x60b0ff, 0x0062d8),
+            "brasa" => (0xff9d36, 0xe96500),
+            "ambar" => (0xf0c543, 0xe0a61e),
+            "erro" => (0xff655a, 0xdb2c2b),
+            "ok" => (0x44d070, 0x009342),
+            "tinta" => (0xeeeeef, 0x1a1b1c),
+            "nevoa" => (0xb0b1b4, 0x5b5c5f),
+            "borda" => (0x353536, 0xdfdfe1),
             _ => unreachable!("{key}"),
         };
-        rgba(if dark { d } else { l }).into()
+        rgb(if dark { d } else { l }).into()
     }
 
     fn control_fields(p: &Palette) -> [(&'static str, Hsla); 4] {
@@ -257,22 +233,25 @@ mod tests {
     }
 
     #[test]
-    fn aurora_keys_match_old_constants() {
+    fn bundled_keys_follow_the_c_tokens() {
         use gpui_kit::component::ThemeMode::{Dark, Light};
         for (name, mode) in [("wai Aurora", Dark), ("wai Aurora Light", Light)] {
             let wai = bundled(name, mode);
             let (palette, notices) = Palette::from(&wai, &ThemeColor::default());
             assert!(notices.is_empty(), "{notices:?}");
             for (key, color) in fields(&palette) {
-                assert_eq!(color, old(key), "{name} {key}");
+                if let Some(want) = [
+                    "noite", "noite_2", "boreal", "lilas", "ceu", "brasa", "ambar", "erro", "ok",
+                    "tinta", "nevoa", "borda",
+                ]
+                .contains(&key)
+                .then(|| pinned(key, mode == Dark))
+                {
+                    assert_eq!(color, want, "{name} {key}");
+                }
             }
-            for (key, color) in control_fields(&palette) {
-                assert_eq!(color, old_control(key, mode == Dark), "{name} {key}");
-            }
-            if mode == Dark {
-                assert_eq!(palette.backdrop_top, old("backdrop.top"));
-                assert_eq!(palette.backdrop_bottom, old("backdrop.bottom"));
-            }
+            assert_eq!(palette.backdrop_top, palette.noite);
+            assert_eq!(palette.backdrop_bottom, palette.noite);
         }
     }
 
@@ -280,17 +259,10 @@ mod tests {
     fn glows_only_where_theme_sets_them() {
         use gpui_kit::component::ThemeMode::{Dark, Light};
         let colors = ThemeColor::default();
-        let (dark, _) = Palette::from(&bundled("wai Aurora", Dark), &colors);
-        assert_eq!(
-            dark.glows,
-            [
-                Some(rgb(0x36e2c0).into()),
-                Some(rgb(0x8d72ff).into()),
-                Some(rgb(0xff6ec7).into())
-            ]
-        );
-        let (light, _) = Palette::from(&bundled("wai Aurora Light", Light), &colors);
-        assert_eq!(light.glows, [None, None, None]);
+        for (name, mode) in [("wai Aurora", Dark), ("wai Aurora Light", Light)] {
+            let (palette, _) = Palette::from(&bundled(name, mode), &colors);
+            assert_eq!(palette.glows, [None, None, None]);
+        }
         let one = json!({"backdrop.glow_2": "#112233"});
         let (partial, _) = Palette::from(one.as_object().unwrap(), &colors);
         assert_eq!(partial.glows, [None, Some(rgb(0x112233).into()), None]);

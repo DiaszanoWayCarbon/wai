@@ -1,89 +1,79 @@
-//! The top bar: the brand, the project, how many agents work, and the global actions. On macOS
-//! it is the title bar, the traffic lights inline.
+//! The top bar: the focused session's title, a capsule with the project, branch and status, and
+//! the global actions. On macOS it is the title bar of the main panel; the rail holds the traffic
+//! lights.
 
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex};
+use gpui_kit::component::{Icon, IconName, Sizable as _, TitleBar, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_ext::Bar;
 use wai_ext::panel::clamp;
 
+use crate::agents_view::status_label;
 use crate::app::{OpenPalette, ToggleAgents, ToggleSidebar, ToggleTerminal};
 use crate::appearance::fonts;
-use crate::aurora::{self, DISPLAY_FONT};
+use crate::aurora;
 use crate::bars::{TOP_ITEMS, drawn, ext_item, hide_entries, hide_menu};
 use crate::chat::TurnState;
-use crate::workspace::{Workspace, folder_name};
+use crate::chat::elapsed;
+use crate::sidebar::{TOP_ROW, draft_title, session_title};
+use crate::workspace::{Pane, Workspace, folder_name};
 
 pub(crate) static BRAND: LazyLock<Arc<Image>> = LazyLock::new(|| {
     let png = include_bytes!("../assets/icon/icon.png");
     Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec()))
 });
 
-/// The status pill's words: how many sessions are working, then how many need the user.
-pub(crate) fn status_label(working: usize, needs_you: usize) -> String {
-    let working = match working {
-        0 => "No agent working".to_string(),
-        1 => "1 agent working".to_string(),
-        n => format!("{n} agents working"),
-    };
-    match needs_you {
-        0 => working,
-        1 => format!("{working} · 1 needs you"),
-        n => format!("{working} · {n} need you"),
+/// The title of the focused pane: its session's, a draft's, else the project's.
+fn pane_title(pane: Option<&Pane>, project: &std::path::Path, cx: &App) -> String {
+    match pane {
+        Some(Pane::Session(session)) => session_title(session.read(cx)).to_string(),
+        Some(Pane::Draft(draft)) => draft_title(draft, cx),
+        _ => folder_name(project),
     }
 }
 
 impl Workspace {
-    pub(crate) fn render_top_bar(
-        &self,
-        window: &Window,
-        cx: &mut Context<Workspace>,
-    ) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        let dark = theme.is_dark();
-        let (working, needs_you) = (self.visible_sessions()).fold((0, 0), |(w, n), session| {
-            match session.read(cx).status() {
-                TurnState::Working => (w + 1, n),
-                TurnState::NeedsYou => (w, n + 1),
-                _ => (w, n),
-            }
+    pub(crate) fn render_top_bar(&self, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+        let needs_you = (self.visible_sessions())
+            .filter(|session| *session.read(cx).status() == TurnState::NeedsYou)
+            .count();
+        let pane = self.panes.get(self.focused_pane);
+        let title = pane_title(pane, &self.project, cx);
+        let session = pane.and_then(Pane::session).map(|s| s.read(cx));
+        let branch = session
+            .and_then(|s| s.head.as_ref())
+            .and_then(|head| head.branch.clone());
+        let state = session.and_then(|s| {
+            let said = status_label(s.status(), s.model.done)?;
+            let timer = s.turn_started().filter(|_| s.busy());
+            Some(match timer {
+                Some(at) => format!("{said} {}", elapsed(at.elapsed().as_secs())),
+                None => said.to_string(),
+            })
         });
-        let starting = self.drafts.iter().filter(|d| d.read(cx).starting.is_some());
-        let working = working + starting.count();
-        let (on, off, warn) = if dark {
-            (aurora::boreal(cx), aurora::nevoa_2(cx), aurora::ambar(cx))
-        } else {
-            // Light's warning (yellow-500) reads ~1.5:1 on the pill; the text colour reads.
-            (theme.cyan, theme.muted_foreground, theme.foreground)
-        };
-        let dot = div()
-            .flex_none()
-            .size(px(7.))
-            .rounded_full()
-            .bg(if working > 0 { on } else { off })
-            .when(working > 0, |el| {
-                el.shadow(vec![BoxShadow::new(px(0.), px(0.), on).blur_radius(px(5.))])
+        let working = matches!(session.map(|s| s.status()), Some(TurnState::Working));
+        let (on, off) = (aurora::boreal(cx), aurora::nevoa_2(cx));
+        let status = self
+            .shown("wai.status")
+            .then_some(state)
+            .flatten()
+            .map(|text| {
+                let dot = div()
+                    .flex_none()
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(if working { on } else { off });
+                h_flex()
+                    .flex_none()
+                    .gap(px(6.))
+                    .child(dot)
+                    .child(div().flex_none().child(text))
             });
-        let label = status_label(working, needs_you);
-        let needs = label.find(" · ").map(|ix| {
-            let style = HighlightStyle {
-                color: Some(warn),
-                ..Default::default()
-            };
-            (ix..label.len(), style)
-        });
-        let status = self.shown("wai.status").then(|| {
-            aurora::pill(cx)
-                .debug_selector(|| "topbar-status".into())
-                .flex_none()
-                .child(dot)
-                .child(StyledText::new(label).with_highlights(needs))
-        });
         let items = self.bar_items(Bar::Top, cx);
         let drawn = (items.iter())
             .filter(|i| drawn(i, &self.hidden_items))
@@ -93,51 +83,53 @@ impl Workspace {
             .map(|(ix, item)| ext_item(item, true, ("topbar-item", ix), cx))
             .collect();
 
-        let brand = h_flex()
-            .flex_none()
-            .gap_2()
-            .child(img(BRAND.clone()).size(px(22.)).rounded(px(6.)))
-            .child(
-                div()
-                    .font_family(DISPLAY_FONT)
-                    .text_size(fonts::ui(cx, 15.))
-                    .font_weight(FontWeight::BOLD)
-                    .child("wai"),
-            );
-        let project = aurora::pill(cx)
+        let project = h_flex()
             .debug_selector(|| "topbar-project".into())
             .min_w_0()
+            .max_w(px(220.))
+            .gap(px(6.))
             .child(Icon::new(IconName::Folder).with_size(px(12.)))
             .child(div().min_w_0().truncate().child(folder_name(&self.project)));
-        // Clipped: in a very narrow window the brand and status give way, not the actions.
+        let capsule = aurora::pill(cx)
+            .debug_selector(|| "topbar-status".into())
+            .min_w_0()
+            .overflow_hidden()
+            .child(project)
+            .children(branch.map(|b| {
+                h_flex()
+                    .flex_none()
+                    .gap(px(6.))
+                    .text_color(aurora::nevoa(cx))
+                    .child(Icon::new(IconName::ChevronRight).with_size(px(10.)))
+                    .child(div().max_w(px(160.)).truncate().child(b))
+            }))
+            .children(status);
+        // Clipped: in a very narrow window the title gives way, not the actions.
         let left = h_flex()
             .flex_1()
+            .w_0()
             .min_w_0()
             .overflow_hidden()
             .gap_2()
-            .child(brand)
-            .child(project)
-            .children(status)
-            .children(ext_items);
+            .when(self.sidebar_hidden, |el| el.child(self.sidebar_button(cx)))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(fonts::ui(cx, 15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(aurora::tinta(cx))
+                    .child(title),
+            );
 
         let palette = Button::new("topbar-palette")
             .ghost()
             .small()
-            .icon(IconName::Menu)
-            .tooltip("Run a command…")
-            .accessibility_label("Run a command…")
+            .icon(IconName::Search)
+            .tooltip("Search and run commands…")
+            .accessibility_label("Search and run commands…")
             .on_click(
                 cx.listener(|this, _, window, cx| this.open_palette(&OpenPalette, window, cx)),
-            );
-        let sidebar = Button::new("topbar-sidebar")
-            .ghost()
-            .small()
-            .icon(IconName::PanelLeft)
-            .tooltip("Toggle sidebar")
-            .accessibility_label("Toggle sidebar")
-            .selected(!self.sidebar_hidden)
-            .on_click(
-                cx.listener(|this, _, window, cx| this.toggle_sidebar(&ToggleSidebar, window, cx)),
             );
         let terminal =
             Button::new("topbar-terminal")
@@ -175,17 +167,19 @@ impl Workspace {
             // The title bar moves the window on a press anywhere in it, then a 1 px move, and
             // zooms on a double click; neither may start on a button.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .flex_none()
+            .flex_1()
+            .w_0()
+            .min_w(px(160.))
+            .justify_end()
             .gap_1()
+            .children(ext_items)
             .children(self.templates_menu(cx))
             .children(self.shown("wai.palette").then_some(palette))
-            .children(self.shown("wai.sidebar-toggle").then_some(sidebar))
             .children(self.shown("wai.terminal").then_some(terminal))
             .children(agents.filter(|_| self.shown("wai.agents-toggle")));
         let mut own = vec![
             ("wai.status", "Agent status"),
             ("wai.palette", "Command palette"),
-            ("wai.sidebar-toggle", "Sidebar"),
             ("wai.terminal", "Terminal"),
         ];
         // Listed only while its button can show.
@@ -205,21 +199,36 @@ impl Workspace {
             .h_full()
             .gap_3()
             .pr_2()
+            .items_center()
             .child(left)
+            .child(div().min_w_0().child(capsule))
             .child(right)
             .test_support()
             .context_menu(move |menu, _, _| hide_menu(menu, &entries, &hidden, workspace.clone()));
         if cfg!(target_os = "macos") {
-            // Transparent over the aurora; light mode keeps the title bar's own colours.
+            // The rail owns the traffic lights; this row starts at the main panel's edge.
             TitleBar::new()
-                .when(dark, |el| el.bg(transparent_black()))
-                // In full screen the traffic lights leave, but the title bar keeps their 80 pt.
-                .when(window.is_fullscreen(), |el| el.pl_0())
+                .bg(transparent_black())
+                .pl_0()
+                .h(px(TOP_ROW))
                 .child(bar)
                 .into_any_element()
         } else {
-            h_flex().h(px(40.)).pl_3().child(bar).into_any_element()
+            h_flex().h(px(TOP_ROW)).pl_3().child(bar).into_any_element()
         }
+    }
+
+    /// Brings the sidebar back; shown only while it is hidden.
+    fn sidebar_button(&self, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+        Button::new("topbar-sidebar")
+            .ghost()
+            .small()
+            .icon(IconName::PanelLeft)
+            .tooltip("Toggle sidebar")
+            .accessibility_label("Toggle sidebar")
+            .on_click(
+                cx.listener(|this, _, window, cx| this.toggle_sidebar(&ToggleSidebar, window, cx)),
+            )
     }
 
     /// "New from template", while there are templates (an extension's too).
@@ -256,18 +265,5 @@ impl Workspace {
                 .debug_selector(|| "sidebar-templates".into())
                 .child(menu),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::status_label;
-
-    #[test]
-    fn status_label_counts() {
-        assert_eq!(status_label(0, 0), "No agent working");
-        assert_eq!(status_label(1, 0), "1 agent working");
-        assert_eq!(status_label(3, 1), "3 agents working · 1 needs you");
-        assert_eq!(status_label(0, 2), "No agent working · 2 need you");
     }
 }
