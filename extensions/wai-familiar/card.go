@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -68,7 +69,7 @@ func (s *server) headTree() node {
 	p := s.st.Pet
 	if p == nil {
 		return node{"type": "column", "id": "head", "children": []node{{"type": "row", "children": []node{
-			pixels(sprite("ovo", "idle", 0, false, 0), 2, ""), text("Hatching…", true)}}}}
+			pixels(sprite("ovo", "idle", 0, false, 0), "ovo", 2, ""), text("Hatching…", true)}}}}
 	}
 	form := formOf(p)
 	r := rarities[lineByID(p.Species).Rarity]
@@ -83,7 +84,7 @@ func (s *server) headTree() node {
 		sub += " · final form"
 	}
 	return node{"type": "column", "id": "head", "children": []node{{"type": "row", "children": []node{
-		pixels(sprite(form.ID, "idle", 0, p.Shiny, 0), 2, ""),
+		pixels(sprite(form.ID, "idle", 0, p.Shiny, 0), form.ID, 2, ""),
 		{"type": "column", "children": []node{
 			{"type": "row", "children": name},
 			text(sub, true),
@@ -121,7 +122,7 @@ func (s *server) needsTree(now time.Time) (node, int) {
 		slices.Sort(urls)
 		for _, url := range urls {
 			start := button("fix-start-"+url, "Fix")
-			start["style"] = "primary"
+			start["style"], start["icon"] = "primary", "wrench"
 			start["confirm"] = node{"title": "Fix this PR?", "text": "A background session fixes " + prName(url) + " and pushes to its branch. It never merges or deploys.", "confirm_label": "Fix"}
 			items = append(items, item(prName(url), reasonLabels[s.prs[url]], start, link(url)))
 		}
@@ -149,7 +150,7 @@ func (s *server) needsTree(now time.Time) (node, int) {
 	if len(items) == 0 {
 		return nil, 0
 	}
-	return titled("needs", "Needs you", "", items...), len(items)
+	return titled("needs", "Needs you", strconv.Itoa(len(items)), items...), len(items)
 }
 
 func (s *server) workingTree() node {
@@ -251,15 +252,22 @@ func (s *server) creatureTab() []node {
 		lv := level(p.XP)
 		cur := formOf(p)
 		reachedNext := false
+		cell := func(art node, name, sub string, current bool) node {
+			t := text(name, !current)
+			if current {
+				t["style"] = "strong"
+			}
+			return node{"type": "column", "children": []node{art, t, text(sub, true)}}
+		}
 		for _, f := range lineByID(p.Species).Forms {
 			switch {
 			case f.ID == cur.ID:
-				forms = append(forms, text(fmt.Sprintf("%s · Lv %d", f.Name, lv), false))
+				forms = append(forms, cell(thumb(f.ID, p.Shiny, true, 1), f.Name, fmt.Sprintf("Lv %d", lv), true))
 			case f.Level <= lv:
-				forms = append(forms, text("✓ "+f.Name, true))
+				forms = append(forms, cell(thumb(f.ID, p.Shiny, true, 1), "✓ "+f.Name, "", false))
 			case !reachedNext:
 				reachedNext = true
-				forms = append(forms, text(fmt.Sprintf("%s · Lv %d", f.Name, f.Level), true))
+				forms = append(forms, cell(thumb(f.ID, false, false, 1), f.Name, fmt.Sprintf("Lv %d", f.Level), false))
 			}
 		}
 		var rows []string
@@ -290,25 +298,29 @@ func (s *server) creatureTab() []node {
 	}
 	kids = append(kids, node{"type": "column", "id": "eggs", "children": []node{text(eggs, true), hatch}})
 
-	var dexRows []node
+	var dexRows, thumbs []node
 	seen, no := 0, 0
 	for _, l := range dex {
 		r := rarities[l.Rarity]
 		for _, f := range l.Forms {
 			no++
 			name := fmt.Sprintf("#%03d ???", no)
-			if shiny, ok := s.st.Seen[f.ID]; ok {
+			shiny, ok := s.st.Seen[f.ID]
+			if ok {
 				seen++
 				name = fmt.Sprintf("#%03d %s", no, f.Name)
 				if shiny {
 					name += " ✦"
 				}
 			}
+			thumbs = append(thumbs, thumb(f.ID, shiny, ok, 1))
 			dexRows = append(dexRows, node{"cells": []any{name, node{"type": "badge", "text": r.name, "tone": r.tone}}})
 		}
 	}
-	kids = append(kids, node{"type": "section", "id": "s-dex", "title": "Collection", "open": false, "badge": fmt.Sprintf("%d/%d", seen, no), "children": []node{
-		{"type": "table", "columns": []node{{"title": "Form"}, {"title": "Rarity", "width": 110}}, "rows": dexRows},
+	kids = append(kids, node{"type": "section", "id": "s-dex", "title": "Collection", "badge": fmt.Sprintf("%d/%d", seen, no), "children": []node{
+		{"type": "row", "children": thumbs},
+		{"type": "section", "id": "s-dex-list", "title": "All forms", "open": false, "children": []node{
+			{"type": "table", "columns": []node{{"title": "Form"}, {"title": "Rarity", "width": 110}}, "rows": dexRows}}},
 	}})
 	var pastRows []node
 	for _, q := range s.st.Past {
@@ -343,4 +355,21 @@ func (s *server) cardTree(now time.Time) node {
 		{"id": "memory", "title": "Memory", "badge": strconv.Itoa(mems), "children": memKids},
 		{"id": "creature", "title": "Creature", "children": s.creatureTab()},
 	}})}
+}
+
+var thumbCache sync.Map // "form/shiny/seen/scale" → its pixels node, drawn once
+
+// thumb is a form's art at scale: in its colours when seen, else a silhouette.
+func thumb(form string, shiny, seen bool, scale int) node {
+	k := fmt.Sprint(form, shiny, seen, scale)
+	if n, ok := thumbCache.Load(k); ok {
+		return n.(node)
+	}
+	g := sprite(form, "idle", 0, shiny && seen, 0)
+	n := silhouette(g, scale)
+	if seen {
+		n = pixels(g, form, scale, "")
+	}
+	thumbCache.Store(k, n)
+	return n
 }

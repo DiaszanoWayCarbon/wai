@@ -224,6 +224,7 @@ fn first_party_manifests_validate() {
     );
     assert_eq!(rotinas.process.unwrap().command, "bin/wai-rotinas");
     assert_eq!(rotinas.contributes.panels[0].id, "rotinas");
+    assert!(rotinas.contributes.panels[0].wide);
 
     // wai-familiar: a pet in the sidebar's foot, and its card in the sidebar.
     let pet = read("wai-familiar");
@@ -232,6 +233,7 @@ fn first_party_manifests_validate() {
         [
             Permission::Process,
             Permission::Panels,
+            Permission::Bar,
             Permission::SessionsRead,
             Permission::SessionsContent,
             Permission::SessionsControl,

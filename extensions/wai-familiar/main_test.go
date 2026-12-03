@@ -596,7 +596,7 @@ func TestDockTree(t *testing.T) {
 		t.Fatalf("no pet: %v", kids)
 	}
 	egg := stage(sprite("ovo", "egg", 0, false, 0), h.s.walk.x, false)
-	if !reflect.DeepEqual(kids[1]["rows"], egg) {
+	if !reflect.DeepEqual(kids[1]["rows"], paintRows(egg)) {
 		t.Error("the stage shows the egg")
 	}
 	h.action("hatch")

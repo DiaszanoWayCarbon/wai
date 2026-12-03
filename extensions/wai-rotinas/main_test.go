@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -645,15 +646,22 @@ func (r *rpc) runNow(t *testing.T, name string) map[string]any {
 	}
 }
 
-// badge is the status of routine `name`: the badge in the row that starts with its name.
+// badge is the status of routine `name`: the badge in its row of the list table.
 func badge(n map[string]any, name string) string {
-	kids, _ := n["children"].([]any)
-	if n["type"] == "row" && len(kids) > 1 {
-		first, second := kids[0].(map[string]any), kids[1].(map[string]any)
-		if first["text"] == name && second["type"] == "badge" {
-			return second["text"].(string)
+	if n["type"] == "table" {
+		rows, _ := n["rows"].([]any)
+		for _, r := range rows {
+			cells, _ := r.(map[string]any)["cells"].([]any)
+			if len(cells) > 1 {
+				first, _ := cells[0].(map[string]any)
+				second, _ := cells[1].(map[string]any)
+				if first["text"] == name && second["type"] == "badge" {
+					return second["text"].(string)
+				}
+			}
 		}
 	}
+	kids, _ := n["children"].([]any)
 	for _, k := range kids {
 		if b := badge(k.(map[string]any), name); b != "" {
 			return b
@@ -662,8 +670,24 @@ func badge(n map[string]any, name string) string {
 	return ""
 }
 
+// textOf is every text in the tree: texts, alerts, kv values, table string cells and log lines.
 func textOf(n map[string]any) string {
 	s, _ := n["text"].(string)
+	for _, k := range []string{"items", "rows"} {
+		items, _ := n[k].([]any)
+		for _, it := range items {
+			m, _ := it.(map[string]any)
+			s += " " + fmt.Sprint(m["value"])
+			cells, _ := m["cells"].([]any)
+			for _, c := range cells {
+				if cm, ok := c.(map[string]any); ok {
+					s += " " + textOf(cm)
+				} else {
+					s += fmt.Sprint(" ", c)
+				}
+			}
+		}
+	}
 	kids, _ := n["children"].([]any)
 	for _, k := range kids {
 		s += " " + textOf(k.(map[string]any))
@@ -766,5 +790,214 @@ func TestItemCountsRoutinesRunToday(t *testing.T) {
 	s.routines = nil
 	if _, ok := s.item(now)["text"]; ok {
 		t.Fatal("no routines, no item")
+	}
+}
+
+// actionValues clicks `id` with form values and reads the render that follows.
+func (r *rpc) actionValues(t *testing.T, id string, values map[string]any) map[string]any {
+	t.Helper()
+	b, _ := json.Marshal(values)
+	go r.send(`{"jsonrpc":"2.0","id":8,"method":"panel/action","params":{"panel":"rotinas","action_id":"` + id + `","values":` + string(b) + `}}`)
+	for {
+		m := r.recv()
+		if m["id"] == float64(8) && m["method"] == nil {
+			break
+		}
+		if m["method"] == "notify" {
+			r.notified = append(r.notified, m["params"].(map[string]any))
+		}
+	}
+	return r.render(t)
+}
+
+func findNode(n map[string]any, typ string) []map[string]any {
+	var out []map[string]any
+	if n["type"] == typ {
+		out = append(out, n)
+	}
+	kids, _ := n["children"].([]any)
+	for _, k := range kids {
+		out = append(out, findNode(k.(map[string]any), typ)...)
+	}
+	return out
+}
+
+func TestHistoryAndOutputOfRuns(t *testing.T) {
+	dir := t.TempDir()
+	sh := script(t, dir, "a.sh", "echo hello; echo oops >&2; exit 3")
+	config(t, dir, routine("a", sh, `every = "1h"`))
+	r := start(t, dir)
+	r.initialize(t)
+	tree := r.until(t, "a", "Failed")
+	var logText string
+	for _, l := range findNode(tree, "log") {
+		logText += l["text"].(string)
+	}
+	if !strings.Contains(logText, "hello") || !strings.Contains(logText, "oops") {
+		t.Errorf("output of the last run in the log: %q", logText)
+	}
+	if txt := textOf(tree); !strings.Contains(txt, "exit status 3") {
+		t.Errorf("the reason: %q", txt)
+	}
+	var rows int
+	for _, tb := range findNode(tree, "table") {
+		if tb["columns"].([]any)[0].(map[string]any)["title"] == "Started" {
+			rows = len(tb["rows"].([]any))
+		}
+	}
+	if rows != 1 {
+		t.Errorf("history rows: %d", rows)
+	}
+}
+
+func TestEditNewAndDeleteWriteRotinasToml(t *testing.T) {
+	dir := t.TempDir()
+	chmod(t, dir, 0o700)
+	a := script(t, dir, "a.sh", "echo a")
+	b := script(t, dir, "b.sh", "echo b")
+	config(t, dir, "# mine\n"+routine("a", a, `every = "1h"`))
+	chmod(t, filepath.Join(dir, configFile), 0o640)
+	seed(t, dir, "a")
+	r := start(t, dir)
+	r.initialize(t)
+	form := func(name, path, kind, when string) map[string]any {
+		return map[string]any{"f-name": name, "f-script": path, "f-kind": kind, "f-when": when}
+	}
+
+	// New: an unsafe script is refused and nothing is written.
+	r.actionValues(t, "new", map[string]any{})
+	open := filepath.Join(dir, "open.sh")
+	script(t, dir, "open.sh", "echo")
+	chmod(t, open, 0o777)
+	tree := r.actionValues(t, "save", form("c", open, kindEvery, "30m"))
+	if txt := textOf(tree); !strings.Contains(txt, "writable by group or others") {
+		t.Errorf("unsafe script: %q", txt)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, configFile)); strings.Contains(string(got), `"c"`) {
+		t.Errorf("an unsafe routine was written:\n%s", got)
+	}
+	// A bad interval and a repeated name are refused too.
+	for _, f := range []map[string]any{form("c", b, kindEvery, "30s"), form("a", b, kindEvery, "1h"), form("c", "rel.sh", kindEvery, "1h")} {
+		tree = r.actionValues(t, "save", f)
+		if txt := textOf(tree); !strings.Contains(txt, "Fix the checks") {
+			t.Errorf("%v saved: %q", f, txt)
+		}
+	}
+	// A good one is written, the mode kept, the old file kept as .bak.
+	r.actionValues(t, "save", form("b", b, kindAt, "07:05"))
+	r.until(t, "b", "OK")
+	r.notified = nil
+	cfg := filepath.Join(dir, configFile)
+	got, _ := os.ReadFile(cfg)
+	routines, err := parseConfig(string(got))
+	if err != nil || len(routines) != 2 || routines[1] != (Routine{Name: "b", Script: b, At: 7*60 + 5}) {
+		t.Fatalf("written: %v %v\n%s", routines, err, got)
+	}
+	if fi, _ := os.Stat(cfg); fi.Mode().Perm() != 0o640 {
+		t.Errorf("mode %v", fi.Mode().Perm())
+	}
+	if old, _ := os.ReadFile(cfg + ".bak"); !strings.HasPrefix(string(old), "# mine") {
+		t.Errorf(".bak: %q", old)
+	}
+
+	// Edit: renaming moves the history.
+	r.actionValues(t, "sel:a", map[string]any{})
+	r.actionValues(t, "edit", map[string]any{})
+	r.actionValues(t, "save", form("a2", a, kindEvery, "2h30m"))
+	got, _ = os.ReadFile(cfg)
+	if !strings.Contains(string(got), `name   = "a2"`) || !strings.Contains(string(got), `every  = "2h30m"`) || strings.Contains(string(got), `"a"`) {
+		t.Errorf("edited:\n%s", got)
+	}
+	if _, ok := loadState(filepath.Join(dir, stateFile))["a2"]; !ok {
+		t.Error("the history stayed with the old name")
+	}
+
+	// Delete.
+	r.actionValues(t, "sel:b", map[string]any{})
+	tree = r.actionValues(t, "delete", map[string]any{})
+	got, _ = os.ReadFile(cfg)
+	if strings.Contains(string(got), `"b"`) || !strings.Contains(string(got), `"a2"`) {
+		t.Errorf("after delete:\n%s", got)
+	}
+	if badge(tree, "b") != "" || !strings.Contains(textOf(tree), "1 routines from") {
+		t.Errorf("list after delete: %v", textOf(tree))
+	}
+}
+
+func TestWriteConfigRefusesAnUnsafeFile(t *testing.T) {
+	dir := t.TempDir()
+	chmod(t, dir, 0o700)
+	config(t, dir, routine("a", "/x", `every = "1h"`))
+	chmod(t, filepath.Join(dir, configFile), 0o666)
+	err := writeConfig(filepath.Join(dir, configFile), []Routine{{Name: "a", Script: "/x", Every: time.Hour}})
+	if err == nil || !strings.Contains(err.Error(), "writable by group or others") {
+		t.Fatalf("err: %v", err)
+	}
+}
+
+func TestFormatRoundTrips(t *testing.T) {
+	in := []Routine{{Name: `q"uote é`, Script: "/a b/c", Every: 90 * time.Minute}, {Name: "x", Script: "/y", At: 9*60 + 30}, {Name: "h", Script: "/h", Every: 6 * time.Hour}}
+	out, err := parseConfig(formatConfig(in))
+	if err != nil || !slices.Equal(in, out) {
+		t.Fatalf("%v %v\n%s", out, err, formatConfig(in))
+	}
+	if fmtEvery(time.Hour) != "1h" || fmtEvery(90*time.Minute) != "1h30m" || fmtEvery(time.Minute) != "1m" {
+		t.Errorf("fmtEvery: %s %s", fmtEvery(time.Hour), fmtEvery(90*time.Minute))
+	}
+}
+
+func TestLogTailIsCapped(t *testing.T) {
+	dir := t.TempDir()
+	big := strings.Repeat("é", maxLog)
+	if err := saveOutput(dir, "n", outcome{output: []byte(big), truncated: true}); err != nil {
+		t.Fatal(err)
+	}
+	got := loadOutput(dir, "n")
+	if len(got) > maxLog || !utf8.ValidString(got) || !strings.HasSuffix(got, "(output cut at 1 MB)\n") {
+		t.Errorf("tail: %d bytes, valid %v", len(got), utf8.ValidString(got))
+	}
+}
+
+// TestDumpTree writes the panel's tree to $WAI_DUMP_DIR for a screenshot (skipped without it).
+func TestDumpTree(t *testing.T) {
+	out := os.Getenv("WAI_DUMP_DIR")
+	if out == "" {
+		t.Skip("WAI_DUMP_DIR is not set")
+	}
+	dir := t.TempDir()
+	now := time.Now()
+	s := newServer(io.Discard, dir)
+	s.routines = []Routine{
+		{Name: "Weekly digest", Script: "/Users/gui/routines/digest.sh", At: 9 * 60},
+		{Name: "Dependency check", Script: "/Users/gui/routines/deps.sh", Every: time.Hour},
+		{Name: "Backup logs", Script: "/Users/gui/routines/backup.sh", At: 22 * 60},
+		{Name: "Sync dashboards", Script: "/Users/gui/routines/sync.sh", Every: 30 * time.Minute},
+		{Name: "Export usage", Script: "/Users/gui/routines/usage.sh", Every: 2 * time.Hour},
+		{Name: "Release notes", Script: "/Users/gui/routines/notes.sh", At: 17*60 + 30},
+	}
+	runs := func(st ...string) []runLog {
+		var l []runLog
+		for i, x := range st {
+			l = append(l, runLog{Start: now.Add(-time.Duration(i+1) * time.Hour), Ms: int64(3000 + 1000*i), Status: x})
+		}
+		return l
+	}
+	s.state = map[string]record{
+		"Weekly digest":    {LastRun: now.Add(-3 * time.Hour), Status: "OK"},
+		"Dependency check": {LastRun: now.Add(-time.Hour), Status: "Failed: exit status 1", Runs: runs("Failed: exit status 1", "OK", "OK", "Timed out", "OK")},
+		"Backup logs":      {LastRun: now.Add(-5 * time.Hour), Status: "Timed out"},
+		"Sync dashboards":  {LastRun: now.Add(-time.Hour), Status: "Refused: refusing script /Users/gui/routines/sync.sh: it is writable by group or others"},
+		"Export usage":     {LastRun: now.Add(-time.Hour), Status: "OK"},
+	}
+	saveOutput(dir, "Dependency check", outcome{output: []byte("$ npm audit --omit=dev\nfound 2 high severity vulnerabilities\n  tar  <6.2.1  Denial of service\nexit status 1\n")})
+	s.selected = "Dependency check"
+	s.running = "Export usage"
+	s.queued["Release notes"] = true
+	for name, mode := range map[string]string{"rotinas-list.json": "", "rotinas-edit.json": "edit"} {
+		s.mode, s.form = mode, draftOf(s.routines[1])
+		b, _ := json.Marshal(s.tree())
+		if err := os.WriteFile(filepath.Join(out, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

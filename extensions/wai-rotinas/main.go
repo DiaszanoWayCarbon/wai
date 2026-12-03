@@ -54,6 +54,11 @@ type server struct {
 	state    map[string]record
 	running  string
 	queued   map[string]bool // Run now
+
+	selected string // the routine the detail shows
+	mode     string // "", "edit" or "new": the form beside the detail
+	form     draft
+	formErr  string
 }
 
 func newServer(out io.Writer, dir string) *server {
@@ -80,12 +85,24 @@ func (s *server) kick() {
 }
 
 func (s *server) load() {
-	routines, err := readConfig(filepath.Join(s.dir, configFile))
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.reread()
+}
+
+// reread reads rotinas.toml again; under s.mu.
+func (s *server) reread() {
+	routines, err := readConfig(filepath.Join(s.dir, configFile))
 	s.routines, s.problem, s.queued = routines, "", map[string]bool{}
 	if err != nil {
 		s.problem = err.Error()
+	}
+	if _, ok := s.find(s.selected); !ok {
+		s.selected = ""
+		if len(routines) > 0 {
+			s.selected = routines[0].Name
+		}
+		s.mode = ""
 	}
 }
 
@@ -114,54 +131,12 @@ func (s *server) item(now time.Time) node {
 	}
 	item["text"] = fmt.Sprintf("%d of %d routines today", n, len(s.routines))
 	item["icon"] = "timer"
+	if failed := s.failed(); failed > 0 {
+		item["tooltip"] = item["text"].(string) + fmt.Sprintf(", %d failed", failed)
+		item["text"] = fmt.Sprintf("%d failed", failed)
+		item["tone"] = "danger"
+	}
 	return item
-}
-
-func (s *server) tree() node {
-	reload := node{"type": "button", "id": "reload", "label": "Reload"}
-	text := func(t string, muted bool) node { return node{"type": "text", "text": t, "muted": muted} }
-	switch {
-	case s.problem != "":
-		return node{"type": "column", "children": []node{text(s.problem, false), reload}}
-	case len(s.routines) == 0:
-		hint := "No routines. Add them to " + filepath.Join(s.dir, configFile) + " (see the wai-rotinas README), then Reload."
-		return node{"type": "column", "children": []node{text(hint, true), reload}}
-	}
-	var kids []node
-	for _, r := range s.routines {
-		rec, ran := s.state[r.Name]
-		status, why, _ := strings.Cut(rec.Status, ": ")
-		var detail []string
-		if ran {
-			detail = append(detail, "Last run: "+rec.LastRun.Local().Format("Jan 2 15:04"))
-		}
-		switch {
-		case s.running == r.Name:
-			status = "Running"
-		case s.queued[r.Name]:
-			status = "Queued"
-		default:
-			if !ran {
-				status = "Never run"
-			}
-			next := "now"
-			if due := s.due(r); due.After(time.Now()) {
-				next = due.Local().Format("Jan 2 15:04")
-			}
-			detail = append(detail, "Next: "+next)
-		}
-		kids = append(kids, node{"type": "row", "children": []node{
-			{"type": "text", "text": r.Name},
-			{"type": "badge", "text": status},
-			{"type": "button", "id": "run:" + r.Name, "label": "Run now"}}})
-		if len(detail) > 0 {
-			kids = append(kids, text(strings.Join(detail, " · "), true))
-		}
-		if why != "" {
-			kids = append(kids, text(why, false))
-		}
-	}
-	return node{"type": "column", "children": append(kids, reload)}
 }
 
 // due is when r runs next, wall-clock; in the past when it was missed. A routine never run is due
@@ -247,9 +222,13 @@ func (s *server) run(r Routine) {
 	}
 	sum := sha256.Sum256(append([]byte(o.status+"\n"), o.output...))
 	hash := hex.EncodeToString(sum[:])
+	if err := saveOutput(s.dir, r.Name, o); err != nil {
+		fmt.Fprintln(os.Stderr, "wai-rotinas: cannot save the output:", err)
+	}
 	s.mu.Lock()
 	prev, seen := s.state[r.Name]
-	s.state[r.Name] = record{LastRun: start, Status: o.status, Hash: hash}
+	runs := append([]runLog{{start, time.Since(start).Milliseconds(), o.status}}, prev.Runs...)
+	s.state[r.Name] = record{LastRun: start, Status: o.status, Hash: hash, Runs: runs[:min(len(runs), maxRuns)]}
 	s.running = ""
 	s.mu.Unlock()
 	s.render()
@@ -307,21 +286,12 @@ func (s *server) handle(m message) {
 		}()
 	case "panel/action":
 		var p struct {
-			Action string `json:"action_id"`
+			Action string         `json:"action_id"`
+			Values map[string]any `json:"values"`
 		}
 		json.Unmarshal(m.Params, &p)
 		s.write(node{"jsonrpc": "2.0", "id": m.ID, "result": nil})
-		if p.Action == "reload" {
-			s.load()
-		} else if name, ok := strings.CutPrefix(p.Action, "run:"); ok {
-			s.mu.Lock()
-			for _, r := range s.routines {
-				if r.Name == name && s.running != name {
-					s.queued[name] = true
-				}
-			}
-			s.mu.Unlock()
-		}
+		s.act(p.Action, p.Values)
 		s.render()
 		s.kick()
 	default:
@@ -358,4 +328,112 @@ func main() {
 		os.Exit(1)
 	}
 	serve(newServer(os.Stdout, dir), os.Stdin)
+}
+
+// act applies one click or form change.
+func (s *server) act(action string, values map[string]any) {
+	str := func(k string) string { v, _ := values[k].(string); return v }
+	if action == "reload" {
+		s.load()
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.mode != "" && action != "new" && action != "edit" && !strings.HasPrefix(action, "sel:") {
+		s.form = draft{str("f-name"), str("f-script"), str("f-kind"), str("f-when")}
+		if s.form.kind == "" {
+			s.form.kind = kindEvery
+		}
+	}
+	switch {
+	case action == "delete":
+		s.remove()
+	case action == "new":
+		s.mode, s.form, s.formErr = "new", newDraft(), ""
+	case action == "edit":
+		if r, ok := s.find(s.selected); ok {
+			s.mode, s.form, s.formErr = "edit", draftOf(r), ""
+		}
+	case action == "cancel":
+		s.mode, s.formErr = "", ""
+	case action == "f-kind":
+		s.form.when = map[string]string{kindEvery: "1h", kindAt: "09:00"}[s.form.kind]
+	case action == "save":
+		s.save()
+	case strings.HasPrefix(action, "sel:"):
+		if name := strings.TrimPrefix(action, "sel:"); name != s.selected {
+			if _, ok := s.find(name); ok {
+				s.selected, s.mode, s.formErr = name, "", ""
+			}
+		}
+	case action == "run-sel":
+		s.enqueue(s.selected)
+	default:
+		if name, ok := strings.CutPrefix(action, "run:"); ok {
+			s.enqueue(name)
+		}
+	}
+}
+
+func (s *server) enqueue(name string) {
+	if _, ok := s.find(name); ok && s.running != name {
+		s.queued[name] = true
+	}
+}
+
+// save writes the form into rotinas.toml, then reads the file back through the same checks as
+// Reload. Under s.mu.
+func (s *server) save() {
+	self := s.selected
+	if s.mode == "new" {
+		self = ""
+	}
+	r, _, warn := s.form.validate(s.routines, self)
+	if r.Name == "" {
+		s.formErr = "Fix the checks above first. " + warn
+		return
+	}
+	if err := writeConfig(filepath.Join(s.dir, configFile), s.with(r, self)); err != nil {
+		s.formErr = err.Error()
+		return
+	}
+	if self != "" && self != r.Name {
+		s.state[r.Name] = s.state[self]
+		delete(s.state, self)
+		os.Rename(outputPath(s.dir, self), outputPath(s.dir, r.Name))
+		if s.running == self {
+			s.running = r.Name
+		}
+	}
+	s.mode, s.formErr, s.selected = "", "", r.Name
+	s.reread()
+	s.saveState()
+}
+
+// remove takes the selected routine out of rotinas.toml. Under s.mu.
+func (s *server) remove() {
+	var rest []Routine
+	for _, r := range s.routines {
+		if r.Name != s.selected {
+			rest = append(rest, r)
+		}
+	}
+	if len(rest) == len(s.routines) {
+		return
+	}
+	if err := writeConfig(filepath.Join(s.dir, configFile), rest); err != nil {
+		s.formErr = err.Error()
+		return
+	}
+	delete(s.state, s.selected)
+	os.Remove(outputPath(s.dir, s.selected))
+	s.mode, s.formErr, s.selected = "", "", ""
+	s.reread()
+	s.saveState()
+}
+
+func (s *server) saveState() {
+	if err := saveState(filepath.Join(s.dir, stateFile), s.state); err != nil {
+		fmt.Fprintln(os.Stderr, "wai-rotinas: cannot save the last runs:", err)
+	}
 }

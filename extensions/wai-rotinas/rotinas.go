@@ -313,6 +313,15 @@ type record struct {
 	Status  string    `json:"status"`
 	// Of the status and the output: a run notifies when it differs.
 	Hash string `json:"hash"`
+	// Runs is the history, newest first, at most maxRuns.
+	Runs []runLog `json:"runs,omitempty"`
+}
+
+// runLog is one finished run: when it started, how long it took (ms) and its status.
+type runLog struct {
+	Start  time.Time `json:"start"`
+	Ms     int64     `json:"ms"`
+	Status string    `json:"status"`
 }
 
 // loadState: a missing or broken file is no history.

@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -121,9 +122,41 @@ func formOf(p *Pet) Form {
 	return f
 }
 
-// pixels is a pixels panel node; id is left out when empty.
-func pixels(g grid, scale int, id string) node {
-	n := node{"type": "pixels", "rows": g.rows(), "scale": scale}
+// plateOf is the theme plate colour a line's pets are painted with: its place in the dex, over the
+// six plates, starting at the green one so the first line is the green blob of the mockups.
+func plateOf(form string) string {
+	for i, l := range dex {
+		for _, f := range l.Forms {
+			if f.ID == form {
+				return "plate-" + strconv.Itoa((i+2)%6+1)
+			}
+		}
+	}
+	return "plate-1"
+}
+
+// paintRows turns the art's '#' (the outline and details) and '+' (the body) into the characters of
+// a palette: 1 is plate-ink, 2 the form's plate. Anything else stays empty.
+func paintRows(rows []string) []string {
+	r := strings.NewReplacer("#", "1", "+", "2")
+	out := make([]string, len(rows))
+	for i, row := range rows {
+		out[i] = r.Replace(row)
+	}
+	return out
+}
+
+func paintPalette(form string) []string { return []string{"plate-ink", plateOf(form)} }
+
+// silhouette is a form not seen yet: every filled cell in the dim colour.
+func silhouette(g grid, scale int) node {
+	rows := strings.NewReplacer("#", "1", "+", "1").Replace(strings.Join(g.rows(), "\n"))
+	return node{"type": "pixels", "rows": strings.Split(rows, "\n"), "scale": scale, "palette": []string{"dim"}}
+}
+
+// pixels is a pixels panel node, painted in its form's colours; id is left out when empty.
+func pixels(g grid, form string, scale int, id string) node {
+	n := node{"type": "pixels", "rows": paintRows(g.rows()), "scale": scale, "palette": paintPalette(form)}
 	if id != "" {
 		n["id"] = id
 	}

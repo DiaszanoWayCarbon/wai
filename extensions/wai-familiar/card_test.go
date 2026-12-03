@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -293,10 +294,32 @@ func TestCardCreature(t *testing.T) {
 	for _, id := range []string{"name", "rename", "hatch", "eggs"} {
 		byID(t, tree, id)
 	}
-	for _, id := range []string{"s-dex", "s-past"} {
+	for _, id := range []string{"s-dex-list", "s-past"} {
 		if s := byID(t, tree, id); s["open"] != false {
 			t.Errorf("%s %v", id, s)
 		}
+	}
+	// The collection is a grid of thumbnails: seen forms in colour, the rest silhouettes.
+	var grid []any
+	for _, k := range byID(t, tree, "s-dex")["children"].([]any) {
+		if k := k.(map[string]any); k["type"] == "row" {
+			grid = k["children"].([]any)
+		}
+	}
+	coloured, shadows := 0, 0
+	for _, g := range grid {
+		switch pal := g.(map[string]any)["palette"].([]any); {
+		case len(pal) == 2 && pal[0] == "plate-ink" && strings.HasPrefix(pal[1].(string), "plate-"):
+			coloured++
+		case len(pal) == 1 && pal[0] == "dim":
+			shadows++
+		}
+	}
+	if seen := len(h.s.st.Seen); len(grid) != 40 || coloured != seen || shadows != 40-seen {
+		t.Errorf("grid %d: %d coloured, %d silhouettes, %d seen", len(grid), coloured, shadows, seen)
+	}
+	if evo := byID(t, tree, "evo"); !strings.Contains(fmt.Sprint(evo), "plate-ink") {
+		t.Errorf("the evolution row has art: %v", evo)
 	}
 	if b, _ := json.Marshal(byID(t, tree, "s-past")); !strings.Contains(string(b), `{"title":"Familiar"}`) {
 		t.Errorf("past %s", b)
@@ -403,4 +426,75 @@ func TestCardDueLabels(t *testing.T) {
 	}
 	h.s.st.Pet.Stats[0] = 12
 	h.card() // a stat above 10 must not panic
+}
+
+func TestBarItemCountsWhatNeedsYou(t *testing.T) {
+	h := petted(t)
+	items := func(msgs []map[string]any) (last map[string]any) {
+		for _, m := range msgs {
+			if m["method"] == "item/update" {
+				last = m["params"].(map[string]any)
+			}
+		}
+		return
+	}
+	if items(h.send(`{"jsonrpc":"2.0","method":"event/file_saved","params":{"path":"/x"}}`)) != nil {
+		t.Fatal("nothing changed: no new item")
+	}
+	h.s.st.addCommitment("Mandar planilha", "Ana", "", "https://teams/1", "")
+	h.s.st.addCommitment("Revisar PR", "Bruno", "", "https://teams/2", "")
+	h.s.render()
+	got := items(h.send(`{"jsonrpc":"2.0","method":"event/file_saved","params":{"path":"/x"}}`))
+	if want := h.s.st.Pet.Name + " 2 need you"; got["item"] != "needs" || got["text"] != want || got["tone"] != "warning" {
+		t.Fatalf("item = %v, want %q", got, want)
+	}
+	msgs := h.send(`{"jsonrpc":"2.0","id":3,"method":"item/action","params":{"item":"needs"}}`)
+	if msgs[0]["id"] != 3.0 || msgs[1]["method"] != "panel/open" {
+		t.Errorf("a click opens the card: %v", msgs)
+	}
+	h.action("todo-done-1")
+	h.action("todo-done-2")
+	if got := items(h.send(`{"jsonrpc":"2.0","method":"event/file_saved","params":{"path":"/x"}}`)); got != nil && got["text"] != nil {
+		t.Errorf("nothing needs you: %v", got)
+	}
+}
+
+// TestDumpTree writes the panels' trees to $WAI_DUMP_DIR for a screenshot (skipped without it).
+func TestDumpTree(t *testing.T) {
+	out := os.Getenv("WAI_DUMP_DIR")
+	if out == "" {
+		t.Skip("WAI_DUMP_DIR is not set")
+	}
+	h := petted(t)
+	st := &h.s.st
+	st.Pet.Name, st.Pet.Species, st.Pet.XP = "Gosma", "gotinha", xpFor(9)+40
+	st.Eggs = 2
+	for _, id := range []string{"gotinha", "gosma", "larvinha", "bug", "fagulha", "bit", "alevino", "bauzinho", "goblin", "grifinho", "drone", "dragaozinho", "fenix", "kraken"} {
+		st.Seen[id] = id == "kraken"
+	}
+	st.Past = []Pet{{Name: "Velho", Species: "larvinha", Born: h.now, XP: 300}}
+	st.addCommitment("Send the emissions export to Marina", "Marina Costa", "2026-11-10", "https://teams/1", "")
+	st.addCommitment("Reply to Lucas about the staging deploy", "Lucas", "", "https://teams/2", "")
+	st.remember("Answer in pt-BR, short", true, "taught", h.now)
+	st.remember("Never touch main, always a worktree", true, "taught", h.now)
+	st.remember("ext_host tests hang on macOS, use --test-threads=4", false, "observed", h.now)
+	h.s.prs = map[string]string{"https://github.com/waycarbon/wai/pull/482": "changes_requested"}
+	h.s.say("needs_you")
+	h.s.render()
+	write := func(name string, tree node) {
+		b, _ := json.Marshal(tree)
+		if err := os.WriteFile(filepath.Join(out, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("familiar-dock.json", h.s.dockTree(h.now))
+	for _, tab := range []string{"now", "memory", "creature"} {
+		tree := h.card()
+		for _, k := range tree["children"].([]node) {
+			if k["type"] == "tabs" {
+				k["value"] = tab
+			}
+		}
+		write("familiar-card-"+tab+".json", tree)
+	}
 }

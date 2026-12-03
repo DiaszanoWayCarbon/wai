@@ -358,7 +358,7 @@ func (s *server) dockTree(now time.Time) node {
 	}
 	kids := []node{
 		{"type": "row", "children": []node{{"type": "text", "text": title}, {"type": "spacer"}, s.menu()}},
-		{"type": "pixels", "id": "pet", "scale": 2, "rows": stage(g, s.walk.x, s.walk.dir < 0 && mood == "idle")},
+		{"type": "pixels", "id": "pet", "scale": 2, "palette": paintPalette(form.ID), "rows": paintRows(stage(g, s.walk.x, s.walk.dir < 0 && mood == "idle"))},
 	}
 	if c := s.talk.cur; c != nil {
 		bubble := node{"type": "bubble", "id": c.ID, "text": c.Text, "sticky": c.Sticky}
@@ -412,6 +412,23 @@ func (s *server) render() {
 		s.sent[p.id] = string(b)
 		s.call("panel/render", node{"panel": p.id, "tree": json.RawMessage(b)})
 	}
+	s.renderItem(now)
+}
+
+// renderItem is the bottom bar's "<name> N need you", empty (hidden) when nothing needs you.
+func (s *server) renderItem(now time.Time) {
+	it := node{"item": "needs"}
+	if _, n := s.needsTree(now); n > 0 && s.st.Pet != nil {
+		it["text"] = fmt.Sprintf("%s %d need you", s.st.Pet.Name, n)
+		it["icon"], it["tone"] = "paw-print", "warning"
+		it["tooltip"] = "Click to open the Familiar's card"
+	}
+	b, _ := json.Marshal(it)
+	if s.sent["item:needs"] == string(b) {
+		return
+	}
+	s.sent["item:needs"] = string(b)
+	s.call("item/update", json.RawMessage(b))
 }
 
 // tick advances the animation, and the walk while the pet is idle.
@@ -541,6 +558,9 @@ func (s *server) handle(m message) {
 		s.ready = true
 		s.request("sessions/list", nil, pendingCall{})
 		s.render()
+	case "item/action":
+		s.write(node{"jsonrpc": "2.0", "id": m.ID, "result": nil})
+		s.call("panel/open", node{"panel": cardPanel})
 	case "panel/action":
 		var p struct {
 			Action string         `json:"action_id"`
