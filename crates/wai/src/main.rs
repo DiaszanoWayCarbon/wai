@@ -8,6 +8,7 @@ mod appearance;
 mod areas;
 mod aurora;
 mod bars;
+mod browser;
 mod campo;
 mod chat;
 mod claude_config;

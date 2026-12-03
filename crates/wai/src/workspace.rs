@@ -394,6 +394,7 @@ impl Workspace {
             for tab in &this.terminals {
                 tab.view.update(cx, |t, _| t.stop());
             }
+            crate::browser::shutdown(cx);
             agents
         });
         // R28: quitting or closing the window asks about unsaved edits first. Deferred: a key

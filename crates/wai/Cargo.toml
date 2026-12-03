@@ -20,6 +20,7 @@ gpui-kit = { workspace = true, features = [
     "tree-sitter-yaml",
 ] }
 wai-agent = { path = "../wai-agent" }
+wai-browser = { path = "../wai-browser" }
 wai-ext = { path = "../wai-ext" }
 wai-project = { path = "../wai-project" }
 wai-settings = { path = "../wai-settings" }
@@ -72,6 +73,8 @@ demo = []
 # WAI_SHOT=docs/screens/fase-1-shell.png cargo run -p wai --features screenshot -- <folder>
 # With WAI_SHOT_PROMPT too, the capture waits for that turn's permission card (fase-1-chat.png).
 screenshot = ["demo", "gpui-kit/test-support"]
+# The embedded Chromium (macOS; run from a bundle: crates/wai-browser/scripts/cef-dev.sh bundle wai).
+browser = ["wai-browser/cef"]
 
 # `cargo packager --release` (docs/building.md). No `formats`: the platform default is app + dmg
 # on macOS and nsis on Windows. Version: the workspace's.
