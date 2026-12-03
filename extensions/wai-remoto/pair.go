@@ -42,6 +42,13 @@ func (p *pairing) live() (string, time.Time, bool) {
 	return p.code, p.expires, true
 }
 
+// dismiss hides the shown code: it can no longer be redeemed.
+func (p *pairing) dismiss() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.code = ""
+}
+
 // redeem pairs a device with the live code and returns its token; the code is then used.
 func (p *pairing) redeem(code, name string) (string, error) {
 	p.mu.Lock()

@@ -60,7 +60,7 @@ func nodes(n any) []map[string]any {
 		out = append(out, map[string]any{"type": "text", "text": v})
 	case map[string]any:
 		out = append(out, v)
-		for _, k := range []string{"children", "cells", "rows"} {
+		for _, k := range []string{"children", "cells", "rows", "actions"} {
 			if kids, ok := v[k].([]any); ok {
 				for _, kid := range kids {
 					out = append(out, nodes(kid)...)
@@ -192,16 +192,16 @@ func TestPairShowsQRWithURLAndCode(t *testing.T) {
 	if !reflect.DeepEqual(rows, want) {
 		t.Errorf("the QR rows are not the tunnel URL and the code's")
 	}
-	if !shows(tree, "Scan it in wai-mobile. Expires in 5:00") {
+	if !shows(tree, "5:00") {
 		t.Errorf("time left: %v", tree)
 	}
 
 	a.h.advance(2*time.Minute + 30*time.Second)
-	a.h.waitTree("2:30 left", func(tr map[string]any) bool { return shows(tr, "Scan it in wai-mobile. Expires in 2:30") })
+	a.h.waitTree("2:30 left", func(tr map[string]any) bool { return shows(tr, "2:30") })
 
 	// A new code replaces the shown one.
 	a.h.click("pair", form(port, tunnelURL))
-	a.h.waitTree("a new code", func(tr map[string]any) bool { return shows(tr, "Scan it in wai-mobile. Expires in 5:00") })
+	a.h.waitTree("a new code", func(tr map[string]any) bool { return shows(tr, "5:00") })
 	if again, _, _ := a.h.s.pairing.live(); again == code {
 		t.Error("Pair a device kept the old code")
 	}
@@ -331,5 +331,31 @@ func TestPanelRevokeAndSignOutAll(t *testing.T) {
 	}
 	if _, ok := a.h.s.store.lookup(other); ok {
 		t.Error("a token works after sign out all")
+	}
+}
+
+// The bar item shows only while listening, with the connected count; hiding the pairing sheet
+// drops the code.
+func TestBarItemAndSheetDismiss(t *testing.T) {
+	a := startAPI(t)
+	a.stopAtEnd()
+	if it := a.h.s.item(); it["text"] != nil {
+		t.Errorf("item while stopped: %v", it)
+	}
+	port := strconv.Itoa(freePort(t))
+	a.h.click("start", form(port, tunnelURL))
+	a.h.waitTree("started", func(tr map[string]any) bool { return find(tr, "button", "pair") != nil })
+	if it := a.h.s.item(); it["text"] != "Remoto on" {
+		t.Errorf("item: %v", it)
+	}
+	a.h.click("pair", form(port, tunnelURL))
+	tree := a.h.waitTree("the sheet", func(tr map[string]any) bool { return find(tr, "sheet", "pairing") != nil })
+	if find(tree, "button", "newcode") == nil || find(tree, "progress", "") == nil {
+		t.Errorf("sheet: %v", tree)
+	}
+	a.h.click("pairing", form(port, tunnelURL))
+	a.h.waitTree("hidden", func(tr map[string]any) bool { return find(tr, "sheet", "") == nil })
+	if _, _, ok := a.h.s.pairing.live(); ok {
+		t.Error("the code stays live after Hide")
 	}
 }

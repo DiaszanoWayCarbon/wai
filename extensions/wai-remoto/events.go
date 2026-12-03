@@ -105,14 +105,17 @@ func (h *hub) kick(device string) { h.end(func(st *stream) bool { return st.devi
 func (h *hub) closeAll() { h.end(func(*stream) bool { return true }) }
 
 // connected counts the devices with an open stream (DEV-01).
-func (h *hub) connected() int {
+func (h *hub) connected() int { return len(h.connectedDevices()) }
+
+// connectedDevices are the ids of the devices with an open stream.
+func (h *hub) connectedDevices() map[string]bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	devices := map[string]bool{}
 	for st := range h.streams {
 		devices[st.device] = true
 	}
-	return len(devices)
+	return devices
 }
 
 // publish sends one wai event to every stream. A stream too slow to take it is ended: the app

@@ -182,6 +182,7 @@ func TestTwentyFailuresNotifyOnce(t *testing.T) {
 		if m["method"] != "notify" || m["id"] != nil || p["title"] != "wai-remoto: 20 failed sign-ins in the last hour" {
 			t.Errorf("%s: want the notify, got %v", when, m)
 		}
+		h.next() // the panel redrawn with the warning
 	}
 
 	bad(19)

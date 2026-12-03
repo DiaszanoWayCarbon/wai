@@ -387,6 +387,7 @@ func TestPairRoute(t *testing.T) {
 	if p, _ := m["params"].(map[string]any); m["method"] != "notify" || p["title"] != "wai-remoto: 20 failed sign-ins in the last hour" {
 		t.Errorf("want the failed sign-ins notify, got %v", m)
 	}
+	a.h.next() // the panel redrawn with the warning
 }
 
 // DEV-06: POST /v1/unpair revokes the calling device's token, and only that one.

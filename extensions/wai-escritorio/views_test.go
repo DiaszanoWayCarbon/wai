@@ -15,9 +15,11 @@ func walk(n any, f func(node)) {
 		return
 	}
 	f(m)
-	if kids, ok := m["children"].([]any); ok {
-		for _, k := range kids {
-			walk(k, f)
+	for _, key := range []string{"children", "actions"} {
+		if kids, ok := m[key].([]any); ok {
+			for _, k := range kids {
+				walk(k, f)
+			}
 		}
 	}
 }
@@ -72,8 +74,17 @@ func TestNoSetupShowsForm(t *testing.T) {
 		}
 	}
 	sel := find(tree, func(m node) bool { return m["type"] == "select" })
-	if opts, _ := sel["options"].([]string); len(opts) != 8 {
+	opts, _ := sel["options"].([]any)
+	if len(opts) != 8 {
 		t.Errorf("avatar options: %v", sel["options"])
+	}
+	for i, o := range opts {
+		if m := o.(node); m["label"] != avatarNames[i] || m["swatch"] == "" {
+			t.Errorf("avatar option %d: %v", i, o)
+		}
+	}
+	if len(ofType(tree, "sheet")) != 1 {
+		t.Error("the form is a sheet")
 	}
 	if len(ofType(tree, "scene")) != 0 {
 		t.Error("no scene before setup")
@@ -221,5 +232,22 @@ func TestFormNeverDrawsToken(t *testing.T) {
 	}
 	if !strings.Contains(s, `"value":"Ana"`) || !strings.Contains(s, `"value":"wss://x"`) || !strings.Contains(s, `"value":"Green"`) {
 		t.Errorf("prefill: %s", s)
+	}
+}
+
+func TestSheetHiddenWithoutSetupAndBarItem(t *testing.T) {
+	v := view{Hidden: true}
+	if len(ofType(presenceTree(v), "sheet")) != 0 || find(presenceTree(v), func(m node) bool { return m["id"] == "change" }) == nil {
+		t.Error("a hidden sheet leaves a Set up button and no sheet")
+	}
+	if it := v.item(); it["text"] != nil {
+		t.Errorf("offline item: %v", it)
+	}
+	on := onlineView()
+	if it := on.item(); it["text"] != "Office 3 here" || it["tooltip"] != "3 in the office, nearby: bruno" {
+		t.Errorf("online item: %v", it)
+	}
+	if find(presenceTree(on), func(m node) bool { return m["text"] == "Connected to x.example" }) == nil {
+		t.Error("no connection line")
 	}
 }

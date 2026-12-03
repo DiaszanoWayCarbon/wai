@@ -18,17 +18,26 @@ const (
 	failLimit  = 20       // EDGE-06: this many failed sign-ins in failWindow send one notify
 	failWindow = time.Hour
 	failNotice = "wai-remoto: 20 failed sign-ins in the last hour"
+	failTitle  = "20 failed sign-ins in the last hour"
+	failBody   = "Someone is guessing pairing codes or tokens through your tunnel. Sign out all devices if it was not you."
 )
 
 // guard checks every request before a route sees it, in this order: Origin (403), Host (421),
 // body size (413), then the device's Bearer token (401).
 type guard struct {
 	store  *store
-	notify func(title string)
+	notify func(title string) // sent to wai with failBody as its body
 
 	mu       sync.Mutex
 	fails    []time.Time // the last failLimit failures
 	notified time.Time
+}
+
+// alerting: the notify went out within the last failWindow, so the panel keeps the warning.
+func (g *guard) alerting(now time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return !g.notified.IsZero() && now.Sub(g.notified) < failWindow
 }
 
 type deviceKey struct{}

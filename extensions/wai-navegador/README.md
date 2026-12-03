@@ -24,7 +24,7 @@ Nothing is enabled before you consent.
 
 ## Requirements
 
-- Node.js, with `npx` on wai's `PATH`. wai looks a bare command up on `PATH` itself; if `npx` is not there, the server is left out and wai logs `wai: MCP server playwright: npx is not on PATH`.
+- Node.js, with `npx` on wai's `PATH` (declared as `requires.commands`, so the extension's page shows Found with the path, or Missing). wai looks a bare command up on `PATH` itself; if `npx` is not there, the server is left out and wai logs `wai: MCP server playwright: npx is not on PATH`.
 - A browser Playwright can drive. By default the server uses Chrome; if it is missing, ask the agent to install one (the server has a tool for it).
 
 The first session after install waits while npx downloads the package.

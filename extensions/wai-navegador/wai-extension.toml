@@ -4,6 +4,11 @@ version = "0.1.0"
 description = "Gives agents a browser: Playwright's MCP server, started with npx"
 # `network`: npx downloads the server and the browser goes online (informational in v1).
 permissions = ["process", "network"]
+api = "1.19"
+
+# wai shows Found (path) or Missing under Requirements on the extension's page.
+[requires]
+commands = ["npx"]
 
 [[contributes.mcp_servers]]
 name = "playwright"

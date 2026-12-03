@@ -2,12 +2,18 @@ id = "wai-remoto"
 name = "Remoto"
 version = "0.1.0"
 description = "Follow and drive your sessions from your phone, through a Tailscale tunnel"
-api = "1.10"
-permissions = ["process", "panels", "sessions:read", "sessions:content", "sessions:control", "notify", "listen"]
+api = "1.19"
+permissions = ["process", "panels", "sessions:read", "sessions:content", "sessions:control", "notify", "listen", "bar"]
 
 [process]
 command = "bin/wai-remoto"
 
 [[contributes.panels]]
 id = "remoto"
+title = "Remoto"
+wide = true
+
+[[contributes.items]]
+id = "status"
+bar = "bottom"
 title = "Remoto"

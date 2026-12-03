@@ -191,6 +191,7 @@ fn first_party_manifests_validate() {
     // wai-navegador: manifest-only; Playwright's MCP server through npx, at an exact version.
     let nav = read("wai-navegador");
     assert!(nav.process.is_none());
+    assert_eq!(nav.requires.commands, ["npx"]);
     assert_eq!(nav.permissions, [Permission::Process, Permission::Network]);
     let [mcp] = nav.contributes.mcp_servers.as_slice() else {
         panic!("one MCP server: {nav:?}")
@@ -278,7 +279,8 @@ fn first_party_manifests_validate() {
             Permission::SessionsContent,
             Permission::SessionsControl,
             Permission::Notify,
-            Permission::Listen
+            Permission::Listen,
+            Permission::Bar
         ]
     );
     assert_eq!(remoto.process.unwrap().command, "bin/wai-remoto");
@@ -289,6 +291,14 @@ fn first_party_manifests_validate() {
         (panel.id.as_str(), panel.title.as_str(), panel.location),
         ("remoto", "Remoto", PanelLocation::Sidebar)
     );
+    assert!(panel.wide);
+    assert_eq!(remoto.contributes.items.len(), 1);
+
+    // wai-escritorio: a sidebar panel and a main one, and a bar item.
+    let office = read("wai-escritorio");
+    assert!(office.permissions.contains(&Permission::Bar));
+    assert_eq!(office.contributes.panels.len(), 2);
+    assert_eq!(office.contributes.items.len(), 1);
 }
 
 #[test]

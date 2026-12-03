@@ -74,6 +74,9 @@ type server struct {
 	codeTick time.Duration // how often the time left is redrawn
 	done     chan struct{} // closed when wai closes stdin
 
+	imu      sync.Mutex
+	lastItem string // the bar item last sent; starts as hidden
+
 	smu     sync.Mutex
 	states  map[sessionKey]string  // each session's last state, from wai
 	prompts map[string][]time.Time // each device's prompts in the last promptWindow
@@ -88,6 +91,7 @@ func newServer(out io.Writer, now func() time.Time) *server {
 		codeTick: codeTick,
 		done:     make(chan struct{}),
 	}
+	s.lastItem = `{"item":"status"}`
 	s.hub.changed = s.render // the connected-device count
 	return s
 }
@@ -144,11 +148,39 @@ func (s *server) answered(m message) {
 
 // notify shows the user a system notification.
 func (s *server) notify(title string) {
-	s.call("notify", node{"title": title})
+	s.call("notify", node{"title": title, "body": failBody})
+	s.render()
 }
 
 func (s *server) render() {
+	if s.store != nil {
+		s.imu.Lock()
+		if b, _ := json.Marshal(s.item()); string(b) != s.lastItem {
+			s.lastItem = string(b)
+			s.call("item/update", json.RawMessage(b))
+		}
+		s.imu.Unlock()
+	}
 	s.call("panel/render", node{"panel": panelID, "tree": s.tree()})
+}
+
+// item is the bottom bar's "Remoto on 2": hidden while not listening.
+func (s *server) item() node {
+	item := node{"item": "status"}
+	if _, on := s.status(); !on {
+		return item
+	}
+	n := s.hub.connected()
+	item["icon"] = "smartphone"
+	item["text"] = "Remoto on"
+	item["tooltip"] = fmt.Sprintf("Remoto is listening, %d devices connected", n)
+	if n > 0 {
+		item["text"] = fmt.Sprintf("Remoto on %d", n)
+	}
+	if s.guard != nil && s.guard.alerting(s.now()) {
+		item["tone"] = "warning"
+	}
+	return item
 }
 
 func (s *server) handle(m message) {
@@ -174,6 +206,11 @@ func (s *server) handle(m message) {
 		s.render()
 	case "panel/action":
 		s.handleAction(m)
+	case "item/action":
+		if m.ID != nil {
+			s.write(node{"jsonrpc": "2.0", "id": m.ID, "result": nil})
+		}
+		s.call("panel/open", node{"panel": panelID})
 	default:
 		if streamed[m.Method] {
 			if m.Method == "event/session_state" {

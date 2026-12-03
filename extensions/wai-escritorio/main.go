@@ -46,6 +46,7 @@ type ext struct {
 
 	listID, reqID int
 	sent          map[string]string // the last tree sent per panel
+	sentItem      string            // the last bar item sent; "" before the first
 
 	fromSrv chan serverMsg
 	toSrv   chan any
@@ -114,6 +115,10 @@ func prefill(st *Setup) Setup {
 func (s *ext) render() {
 	if !s.ready {
 		return
+	}
+	if b, _ := json.Marshal(s.v.item()); string(b) != s.sentItem {
+		s.sentItem = string(b)
+		s.write(node{"jsonrpc": "2.0", "method": "item/update", "params": json.RawMessage(b)})
 	}
 	for panel, tree := range map[string]node{presencePanel: presenceTree(s.v), officePanel: officeTree(s.v)} {
 		b, _ := json.Marshal(tree)
@@ -221,8 +226,11 @@ func (s *ext) onAction(id string, values map[string]any) {
 	switch id {
 	case "enter":
 		s.request("panel/open", node{"panel": officePanel})
+	case sheetID:
+		s.v.Editing, s.v.Hidden, s.v.FormErr = false, s.v.Setup == nil, ""
 	case "change":
 		s.stop()
+		s.v.Hidden = false
 		s.v.Editing, s.v.FormErr, s.v.Reason = true, "", ""
 		s.v.Form = prefill(s.v.Setup)
 	case "save":
@@ -292,6 +300,11 @@ func (s *ext) handle(m message) {
 		}
 		s.onAction(p.Action, p.Values)
 		s.render()
+	case "item/action":
+		if m.ID != nil {
+			s.write(node{"jsonrpc": "2.0", "id": m.ID, "result": nil})
+		}
+		s.request("panel/open", node{"panel": officePanel})
 	case "panel/key":
 		var p struct{ Panel, Scene, Key string }
 		json.Unmarshal(m.Params, &p)
