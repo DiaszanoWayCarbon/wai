@@ -21,3 +21,8 @@ For testing a build, not for releasing. The installed wai updates itself from re
    - Never quit or kill the running wai: the owner restarts it.
    - `codesign -v` says "code has no resources but signature indicates they must be present": expected for this unsigned build.
 3. `cargo clean` afterwards (the disk is nearly full).
+
+## UI
+
+Any UI work follows `docs/design-system.md`. Colours come from palette roles (`aurora::`, `Palette`), never literals.
+When you add a reusable component or token, update that doc in the same change.
