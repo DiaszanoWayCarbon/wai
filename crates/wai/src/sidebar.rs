@@ -24,7 +24,7 @@ pub use wai_settings::canonical;
 use wai_settings::{SessionGroup, WorkArea};
 
 use crate::agents::AgentStatus;
-use crate::app::{FilterSessions, NewSession, ToggleSidebar};
+use crate::app::{FilterSessions, NewSession, ToggleAgents, ToggleSidebar};
 use crate::appearance::fonts;
 use crate::aurora;
 use crate::bars::{HideEntry, hide_menu};
@@ -71,12 +71,12 @@ pub(crate) const TABS: [(SidebarTab, &str, &str, &str, Lucide); 5] = [
         "wai.sessions",
         "tab-sessions",
         "Sessions",
-        Lucide::MessageSquare,
+        Lucide::MessagesSquare,
     ),
     (
         SidebarTab::History,
         "wai.history",
-        "tab-history",
+        "seg-history",
         "History",
         Lucide::RotateCcwClock,
     ),
@@ -85,7 +85,7 @@ pub(crate) const TABS: [(SidebarTab, &str, &str, &str, Lucide); 5] = [
         "wai.files",
         "tab-files",
         "Files",
-        Lucide::Folder,
+        Lucide::FolderTree,
     ),
     (
         SidebarTab::Search,
@@ -99,7 +99,7 @@ pub(crate) const TABS: [(SidebarTab, &str, &str, &str, Lucide); 5] = [
         "wai.agents",
         "tab-agents",
         "Agents",
-        Lucide::Sparkles,
+        Lucide::Bot,
     ),
 ];
 
@@ -168,6 +168,24 @@ pub(crate) fn short_age(d: Duration) -> String {
         60..3600 => format!("{}m", s / 60),
         3600..86_400 => format!("{}h", s / 3600),
         _ => format!("{}d", s / 86_400),
+    }
+}
+
+/// One cell of the History list.
+enum HistoryEntry {
+    Day {
+        key: &'static str,
+        label: &'static str,
+        count: usize,
+    },
+    Row(usize),
+}
+
+/// A running turn's time as the mockup shows it: `0:42`, `12:08`; an hour or more as `short_age`.
+fn clock_age(d: Duration) -> String {
+    match d.as_secs() {
+        s @ 0..3600 => format!("{}:{:02}", s / 60, s % 60),
+        _ => short_age(d),
     }
 }
 
@@ -274,6 +292,10 @@ impl Workspace {
 
     /// Selects `tab` and shows the sidebar.
     pub(crate) fn show_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
+        self.extensions_open = false;
+        if tab != self.sidebar_tab {
+            self.filter_open = false;
+        }
         self.sidebar_tab = tab;
         if self.sidebar_hidden {
             self.sidebar_hidden = false;
@@ -300,9 +322,15 @@ impl Workspace {
             SidebarTab::Agents => self.render_agents(cx).into_any_element(),
         };
         let foot = self.ext_host.read(cx).panel_at(PanelLocation::SidebarFoot);
+        // The views that list or find things share the foot and the Hide Sidebar button.
+        let shared = matches!(
+            self.sidebar_tab,
+            SidebarTab::Sessions | SidebarTab::History | SidebarTab::Files | SidebarTab::Search
+        );
         v_flex()
             .size_full()
-            .py_2()
+            .relative()
+            .when(!shared, |el| el.pb_2())
             .text_color(cx.theme().sidebar_foreground)
             .child(
                 v_flex()
@@ -311,6 +339,28 @@ impl Workspace {
                     .debug_selector(|| "sidebar-body".into())
                     .child(content),
             )
+            .children(shared.then(|| self.render_foot(cx)))
+            .children(shared.then(|| {
+                // On the title row's right end (`side_title` leaves it room).
+                h_flex()
+                    .absolute()
+                    .top_0()
+                    .right(px(8.))
+                    .h(px(TOP_ROW))
+                    .items_center()
+                    .child(
+                        Button::new("sidebar-hide")
+                            .ghost()
+                            .w(px(30.))
+                            .h(px(30.))
+                            .icon(Icon::new(Lucide::PanelLeft).size(px(16.)))
+                            .tooltip("Hide Sidebar")
+                            .accessibility_label("Hide Sidebar")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_sidebar(&ToggleSidebar, window, cx)
+                            })),
+                    )
+            }))
             .children(foot.map(|p| {
                 div()
                     .id("sidebar-foot")
@@ -342,7 +392,14 @@ impl Workspace {
         let item = |id: ElementId, label: SharedString, on: bool, mark: AnyElement| {
             // The selection's fill fades in under the glyph; with "Reduce motion" it just is.
             let selection = on.then(|| {
-                let fill = div().absolute().inset_0().rounded(px(7.)).bg(fill);
+                // Over the focus ring's transparent border too: the fill is the item's whole box.
+                let fill = (div().absolute())
+                    .top(px(-1.))
+                    .right(px(-1.))
+                    .bottom(px(-1.))
+                    .left(px(-1.))
+                    .rounded(px(8.))
+                    .bg(fill);
                 match crate::motion::reduced() {
                     true => fill.into_any_element(),
                     false => fill
@@ -393,14 +450,18 @@ impl Workspace {
         };
         let icon = |name: Lucide| Icon::new(name).size(px(20.));
         let tab_item = |tab: SidebarTab, id: ElementId, label: SharedString, body: AnyElement| {
-            let on = !self.sidebar_hidden && self.sidebar_tab == tab;
+            // History is the Sessions panel's other side.
+            let on = !self.sidebar_hidden
+                && !self.extensions_open
+                && (self.sidebar_tab == tab
+                    || (tab == SidebarTab::Sessions && self.sidebar_tab == SidebarTab::History));
             item(id, label, on, body)
                 .role(Role::Tab)
                 .aria_selected(on)
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     // As in VS Code: the selected tab's icon hides the sidebar, or shows it.
                     // A double click's second click shows it again.
-                    let selected = this.sidebar_tab == tab;
+                    let selected = this.sidebar_tab == tab && !this.extensions_open;
                     // A wide panel's icon goes back to the sessions it hides.
                     if selected && event.click_count() == 1 && this.wide_shown(cx) {
                         this.show_tab(SidebarTab::Sessions, cx);
@@ -423,9 +484,25 @@ impl Workspace {
         };
         let built_in = TABS
             .into_iter()
-            // On the right, Agents has no icon.
-            .filter(|(tab, ..)| !(self.agents_right && *tab == SidebarTab::Agents))
+            // History is the Sessions panel's Open | History switch, not a rail item.
+            .filter(|(tab, ..)| *tab != SidebarTab::History)
             .map(|(tab, key, id, label, name)| {
+                // On the right, Agents is the inspector: its item shows or collapses it.
+                if tab == SidebarTab::Agents && self.agents_right {
+                    // Not selected: the sidebar's own view stays the selection.
+                    let el = item(
+                        id.into(),
+                        label.into(),
+                        false,
+                        icon(name).into_any_element(),
+                    )
+                    .role(Role::Button)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.toggle_agents(&ToggleAgents, window, cx)
+                    }))
+                    .test_support();
+                    return (key.to_string(), el.into_any_element());
+                }
                 let mut el = tab_item(tab, id.into(), label.into(), icon(name).into_any_element());
                 if tab == SidebarTab::Sessions && needs_you > 0 {
                     let count = needs_you.to_string();
@@ -435,17 +512,17 @@ impl Workspace {
                             .aria_label(count.clone())
                             .absolute()
                             .top(px(2.))
-                            .right(px(10.))
+                            .right(px(9.))
                             .min_w(px(15.))
                             .h(px(15.))
                             .px(px(4.))
-                            .rounded(px(8.))
+                            .rounded_full()
                             .flex()
                             .items_center()
                             .justify_center()
                             .bg(aurora::brasa(cx))
                             .text_color(aurora::on_boreal(cx))
-                            .text_size(fonts::ui(cx, 11.))
+                            .text_size(fonts::ui(cx, 10.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(count)
                             .test_support(),
@@ -502,6 +579,7 @@ impl Workspace {
         });
         let mut icons: HashMap<String, AnyElement> = built_in.chain(extension).collect();
         let entries: Vec<HideEntry> = (TABS.iter().skip(1))
+            .filter(|(tab, ..)| *tab != SidebarTab::History)
             .map(|(_, key, _, label, _)| HideEntry {
                 key: key.to_string(),
                 label: (*label).into(),
@@ -514,7 +592,7 @@ impl Workspace {
             }))
             .collect();
         let order = self.rail_keys(cx);
-        let icons: Vec<AnyElement> = (order.clone().into_iter())
+        let icons: Vec<(bool, AnyElement)> = (order.clone().into_iter())
             .filter(|key| key == "wai.sessions" || self.shown(key))
             .filter_map(|key| {
                 let label = (entries.iter().find(|e| e.key == key))
@@ -528,9 +606,11 @@ impl Workspace {
                 );
                 let (over, order) = (key.clone(), order.clone());
                 let el = icons.remove(&key)?;
+                let extension = !key.starts_with("wai.");
                 // The icon's border is the drop line, in the colour a drop zone's is: the bottom
                 // one when dragged down, as the icon takes the target's place.
-                Some(
+                Some((
+                    extension,
                     div()
                         .id(SharedString::from(format!("rail-{key}")))
                         .flex_none()
@@ -560,15 +640,38 @@ impl Workspace {
                         }))
                         .child(el)
                         .into_any_element(),
-                )
+                ))
             })
             .collect();
+        // A hairline between the built-in items and the pinned extensions.
+        let rule = aurora::borda_forte(cx);
+        let mut icons_with_rule: Vec<AnyElement> = Vec::new();
+        let (mut built_in_seen, mut ruled) = (false, false);
+        for (extension, el) in icons {
+            if extension && built_in_seen && !ruled {
+                ruled = true;
+                icons_with_rule.push(
+                    div()
+                        .id("rail-sep")
+                        .flex_none()
+                        .h(px(1.))
+                        .mx(px(12.))
+                        .my(px(4.))
+                        .bg(rule)
+                        .into_any_element(),
+                );
+            }
+            built_in_seen |= !extension;
+            icons_with_rule.push(el);
+        }
+        let icons = icons_with_rule;
         let (hidden, workspace) = (self.hidden_items.clone(), cx.entity().downgrade());
+        let extensions_open = self.extensions_open;
         let foot = |id: &'static str, label: &'static str, name: Lucide, open: Option<Section>| {
             item(
                 id.into(),
                 label.into(),
-                false,
+                open.is_none() && extensions_open,
                 icon(name).into_any_element(),
             )
             .role(Role::Button)
@@ -582,13 +685,15 @@ impl Workspace {
             )
             .test_support()
         };
-        // More: the same pin/hide menu as the rail's context menu, from a click.
+        // More: the same pin/hide menu as the rail's context menu, from a click; it looks like
+        // the other items.
         let more = {
             let (entries, hidden, workspace) = (entries.clone(), hidden.clone(), workspace.clone());
             Button::new("rail-more")
                 .ghost()
                 .w_full()
                 .h(px(50.))
+                .p_0()
                 .rounded(px(8.))
                 .accessibility_label("More")
                 .tooltip("More")
@@ -599,29 +704,35 @@ impl Workspace {
                         .text_color(aurora::tinta_2(cx))
                         .text_size(fonts::ui(cx, 11.))
                         .child(icon(Lucide::Ellipsis))
-                        .child("More"),
+                        .child(div().whitespace_nowrap().child("More")),
                 )
                 .dropdown_menu(move |menu, _, _| {
                     hide_menu(menu, &entries, &hidden, workspace.clone())
                 })
         };
+        // Whether the sidebar's content sits beside it: then a hairline divides the two.
+        let divided = !self.sidebar_hidden || !self.main_shown(cx);
         v_flex()
             .id("rail")
             .debug_selector(|| "rail".into())
             .flex_none()
-            .w(px(72.))
+            .w(px(RAIL_WIDTH))
             .h_full()
             .px(px(8.))
             .pb(px(8.))
             .gap(px(2.))
-            .child(rail_top(window))
+            .when(divided, |el| {
+                el.border_r_1().border_color(aurora::borda(cx))
+            })
+            // The gap below it is the top row's own.
+            .child(div().mb(px(-2.)).child(rail_top(window)))
             .children(icons)
             .child(more)
             .child(div().flex_1())
             .child(foot(
                 "sidebar-extensions",
                 "Extensions",
-                Lucide::Puzzle,
+                Lucide::Blocks,
                 None,
             ))
             .child(foot(
@@ -646,15 +757,15 @@ impl Workspace {
         }
     }
 
-    /// The Sessions panel: its title row and filter, then the Open section (drafts and sessions
-    /// outside any group, then each group under its header). A row keeps its index in `sessions`,
-    /// whichever group draws it. With text in the filter only matching titles show, and Open and a
-    /// group holding one show expanded without changing their own folded state.
+    /// The Sessions panel (the mockup's `.side-head` and `.side-scroll`): its title row and the
+    /// Open | History switch, the filter while ⌘K opened it or it holds text, then the sections
+    /// Needs You, Working, Done and Drafts (sessions outside any work area or group), then Work
+    /// Areas and Groups with the rows they hold. A row keeps its index in `sessions`, whichever
+    /// section draws it. With text in the filter only matching titles show, and a folded section
+    /// or group holding one shows expanded without changing its own folded state.
     fn render_sessions(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let theme = cx.theme();
         let filter = self.filter(cx);
         let filtering = !filter.is_empty();
-        let open_folded = self.open_folded && !filtering;
         let shown = |session: &Entity<ChatSession>| shows(&filter, session_title(session.read(cx)));
         let members = |group: Option<usize>| {
             (self.sessions.iter().enumerate()).filter(move |(_, session)| {
@@ -680,20 +791,20 @@ impl Workspace {
             by_state[slot].push(self.open_row(ix, session, false, cx).into_any_element());
         }
         let mut matched = !drafts.is_empty() || by_state.iter().any(|rows| !rows.is_empty());
-        let mut ungrouped = Vec::new();
-        for (rows, (label, hot)) in
-            by_state
-                .into_iter()
-                .zip([("Needs you", true), ("Working", false), ("Done", false)])
-        {
+        let mut ungrouped: Vec<AnyElement> = Vec::new();
+        let sections = by_state
+            .into_iter()
+            .zip([
+                ("needs", "sec-needs", "Needs You"),
+                ("working", "sec-working", "Working"),
+                ("done", "sec-done", "Done"),
+            ])
+            .chain([(drafts, ("drafts", "sec-drafts", "Drafts"))]);
+        for (rows, (key, id, label)) in sections {
             if !rows.is_empty() {
-                ungrouped.push(sub_header(label, rows.len(), hot, cx).into_any_element());
-                ungrouped.extend(rows);
+                let first = ungrouped.is_empty();
+                ungrouped.push(self.section(key, id, label, Some(rows.len()), rows, first, cx));
             }
-        }
-        if !drafts.is_empty() {
-            ungrouped.push(sub_header("Drafts", drafts.len(), false, cx).into_any_element());
-            ungrouped.extend(drafts);
         }
         let mut areas = Vec::new();
         for (ax, area) in self.work_areas.iter().enumerate() {
@@ -723,7 +834,6 @@ impl Workspace {
                 areas.extend(rows.map(IntoElement::into_any_element));
             }
         }
-        let mut groups = Vec::new();
         for (gx, group) in self.groups.iter().enumerate() {
             let all: Vec<_> = members(Some(gx)).collect();
             let hits: Vec<_> = all.iter().filter(|(_, session)| shown(session)).collect();
@@ -736,92 +846,53 @@ impl Workspace {
                 .count();
             let collapsed = group.collapsed && !filtering;
             let header = self.group_header(gx, group, all.len(), needs, collapsed, cx);
-            groups.push(header.into_any_element());
+            areas.push(header.into_any_element());
             if !collapsed {
                 let rows = hits.iter().map(|(ix, s)| self.open_row(*ix, s, true, cx));
-                groups.extend(rows.map(IntoElement::into_any_element));
+                areas.extend(rows.map(IntoElement::into_any_element));
             }
         }
         let no_match = filtering && !matched;
-        let count = self.drafts.len() + members(None).count();
-        let title = panel_title("Sessions", cx)
-            .child(
-                title_button("new-group", Lucide::FolderPlus, "New group")
-                    .on_click(cx.listener(|this, _, window, cx| this.new_group(None, window, cx))),
+        let areas = (!areas.is_empty()).then(|| {
+            self.section(
+                "areas",
+                "sec-areas",
+                "Work Areas and Groups",
+                None,
+                areas,
+                ungrouped.is_empty(),
+                cx,
             )
-            .child(
-                title_button("groups-collapse", Lucide::ChevronsDownUp, "Collapse all").on_click(
-                    cx.listener(|this, _, _, cx| {
-                        for group in &mut this.groups {
-                            group.collapsed = true;
-                        }
-                        for area in &mut this.work_areas {
-                            area.collapsed = true;
-                        }
-                        this.save_state(cx);
-                        cx.notify();
-                    }),
-                ),
-            );
-        let open_header =
-            section_header("open-section", "Open", count.to_string(), open_folded, cx)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if this.filtering(cx) {
-                        return;
-                    }
-                    this.open_folded = !this.open_folded;
-                    this.save_state(cx);
-                    cx.notify();
-                }))
-                .test_support();
+        });
         v_flex()
             .size_full()
-            .child(title)
+            .child(side_title("Sessions", cx))
             .child(self.segmented(false, cx))
-            .child(self.filter_field(cx))
+            .children((self.filter_open || filtering).then(|| self.filter_field(cx)))
             .children(no_match.then(|| no_match_hint(cx)))
             .child(
-                // Sized to its rows; then it scrolls, header included.
+                // Sized to its rows; then it scrolls.
                 v_flex()
                     .id("open-list")
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(
-                        h_flex()
-                            .id("work-areas-heading")
-                            .w_full()
-                            .pl(px(4.))
-                            .pr(px(6.))
-                            .pt(px(6.))
-                            .pb(px(3.))
-                            .text_size(fonts::ui(cx, 11.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.muted_foreground)
-                            .child(div().flex_1().child("Work areas"))
-                            .child(
-                                title_button("new-work-area", IconName::Plus, "New work area")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.new_work_area(window, cx)
-                                    })),
-                            ),
-                    )
-                    .children(areas)
+                    // The 1 px border below is the drop line's room.
+                    .px(px(7.))
+                    .pb(px(8.))
                     .child(
                         // A row dropped here leaves its group.
                         v_flex()
                             .id("open-ungrouped")
-                            // The lit border's room, so nothing moves when it lights.
                             .border_1()
                             .border_color(gpui_kit::transparent_black())
                             .drag_over(light)
                             .on_drop(cx.listener(|this, dragged: &DraggedSession, _, cx| {
                                 this.group_session(dragged, None, cx)
                             }))
-                            .child(open_header)
-                            .when(!open_folded, |el| el.children(ungrouped))
+                            .children(ungrouped)
                             .test_support(),
                     )
-                    .when(!open_folded, |el| el.children(groups)),
+                    .children(areas),
             )
             .child(
                 div()
@@ -835,35 +906,168 @@ impl Workspace {
                     }))
                     .test_support(),
             )
+    }
+
+    /// A foldable section of the Sessions panel (the mockup's `.sec`): its header, then `rows`
+    /// unless folded. `key` is what `state.json` keeps; a filter with text unfolds it.
+    #[allow(clippy::too_many_arguments)]
+    fn section(
+        &self,
+        key: &'static str,
+        id: &'static str,
+        label: &'static str,
+        count: Option<usize>,
+        rows: Vec<AnyElement>,
+        first: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let folded = self.folded.contains(key) && !self.filtering(cx);
+        v_flex()
+            .when(!first, |el| el.mt(px(12.)))
             .child(
-                div().flex_none().px(px(8.)).pt(px(4.)).child(
-                    Button::new("sessions-new")
-                        .ghost()
-                        .small()
-                        .w_full()
-                        .icon(IconName::Plus)
-                        .label("New session")
-                        .tooltip("New session")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.new_session(&NewSession, window, cx)
-                        })),
-                ),
+                section_header(id, label, count, folded, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| this.fold(key, cx)))
+                    .test_support(),
             )
+            .when(!folded, |el| el.children(rows))
+            .into_any_element()
+    }
+
+    /// Folds section `key`, or unfolds it; not while the filter has text.
+    fn fold(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.filtering(cx) {
+            return;
+        }
+        if !self.folded.remove(key) {
+            self.folded.insert(key.to_string());
+        }
+        self.save_state(cx);
+        cx.notify();
+    }
+
+    /// The panel foot every sidebar view shares (the mockup's `.side-foot`): New Session, its
+    /// templates, and the menu of what the Sessions panel's title used to hold.
+    fn render_foot(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let workspace = cx.entity().downgrade();
+        let more = Button::new("sidebar-more")
+            .ghost()
+            .small()
+            .icon(Lucide::Ellipsis)
+            .tooltip("New Group, Collapse All")
+            .accessibility_label("More: New Group, Collapse All")
+            .dropdown_menu(move |menu, _, _| {
+                let (group, area, collapse) =
+                    (workspace.clone(), workspace.clone(), workspace.clone());
+                menu.item(
+                    PopupMenuItem::new("New Group").on_click(move |_, window, cx| {
+                        group
+                            .update(cx, |w, cx| {
+                                w.show_tab(SidebarTab::Sessions, cx);
+                                w.new_group(None, window, cx)
+                            })
+                            .ok();
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new("New Work Area").on_click(move |_, window, cx| {
+                        area.update(cx, |w, cx| {
+                            w.show_tab(SidebarTab::Sessions, cx);
+                            w.new_work_area(window, cx)
+                        })
+                        .ok();
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new("Collapse All").on_click(move |_, _, cx| {
+                        collapse
+                            .update(cx, |w, cx| {
+                                for group in &mut w.groups {
+                                    group.collapsed = true;
+                                }
+                                for area in &mut w.work_areas {
+                                    area.collapsed = true;
+                                }
+                                w.save_state(cx);
+                                cx.notify();
+                            })
+                            .ok();
+                    }),
+                )
+            });
+        h_flex()
+            .flex_none()
+            .items_center()
+            .p(px(8.))
+            .gap(px(2.))
+            .border_t_1()
+            .border_color(aurora::borda(cx))
+            .child(
+                Button::new("sessions-new")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(IconName::Plus).text_color(aurora::ceu(cx)))
+                    .label("New Session")
+                    .text_size(fonts::ui(cx, 13.))
+                    .text_color(aurora::tinta(cx))
+                    .tooltip("New Session")
+                    .on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.new_session(&NewSession, window, cx)
+                        }),
+                    ),
+            )
+            .children(self.templates_menu(cx))
+            .child(div().flex_1())
+            .child(more)
+    }
+
+    /// "New from template", while there are templates (an extension's too): the sessions foot's
+    /// menu button.
+    fn templates_menu(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let templates = self.all_templates(cx);
+        if templates.is_empty() {
+            return None;
+        }
+        // One line each.
+        let names: Vec<_> = (templates.iter())
+            .map(|t| wai_ext::panel::clamp(&t.name, crate::palette::TITLE_CHARS))
+            .collect();
+        let workspace = cx.entity().downgrade();
+        let menu = Button::new("sidebar-templates")
+            .ghost()
+            .small()
+            .icon(Lucide::LayoutTemplate)
+            .tooltip("New from template")
+            .accessibility_label("New from template")
+            .dropdown_menu(move |menu, _, _| {
+                names.iter().enumerate().fold(menu, |menu, (ix, name)| {
+                    let workspace = workspace.clone();
+                    menu.item(
+                        PopupMenuItem::new(name.clone()).on_click(move |_, window, cx| {
+                            workspace
+                                .update(cx, |w, cx| w.start_template(ix, window, cx))
+                                .ok();
+                        }),
+                    )
+                })
+            });
+        Some(
+            div()
+                .debug_selector(|| "sidebar-templates".into())
+                .child(menu),
+        )
     }
 
     /// The Open | History switch under a panel's title: a capsule track, the shown side raised.
     fn segmented(&self, history: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let (track, raised, line) = (
-            aurora::vidro(cx),
-            aurora::vidro_forte(cx),
-            aurora::borda_forte(cx),
-        );
+        // The selected side is the raised sheet (`paper-3`) on the capsule track.
+        let (track, raised) = (aurora::vidro(cx), aurora::noite_2(cx));
         let (on, off, ring) = (aurora::tinta(cx), aurora::nevoa(cx), cx.theme().ring);
         let side = |id: &'static str, label: &'static str, tab: SidebarTab, shown: bool| {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(24.))
+                .h(px(22.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -881,7 +1085,6 @@ impl Workspace {
                 .map(|el| match shown {
                     true => el
                         .bg(raised)
-                        .border_color(line)
                         .text_color(on)
                         .font_weight(FontWeight::SEMIBOLD),
                     false => el.text_color(off),
@@ -892,8 +1095,9 @@ impl Workspace {
         };
         h_flex()
             .flex_none()
-            .mx(px(8.))
-            .mb(px(6.))
+            .ml(px(16.))
+            .mr(px(8.))
+            .mb(px(8.))
             .p(px(2.))
             .gap(px(2.))
             .rounded_full()
@@ -902,7 +1106,7 @@ impl Workspace {
             .child(side("seg-history", "History", SidebarTab::History, history))
     }
 
-    /// The filter field the Sessions and History panels share.
+    /// The filter field the Sessions and History panels share (the mockup's `.field`).
     fn filter_field(&self, cx: &App) -> impl IntoElement + use<> {
         let faint = faint(cx);
         let kbd = div()
@@ -913,20 +1117,29 @@ impl Workspace {
             .text_size(fonts::ui(cx, 11.))
             .text_color(faint)
             .child(FILTER_KEY);
-        div()
+        h_flex()
             .id("sessions-filter")
-            .px(px(2.))
-            .pb(px(4.))
+            .mx(px(8.))
+            .mb(px(8.))
+            .h(px(28.))
+            .px(px(8.))
+            .gap(px(8.))
+            .rounded(px(8.))
+            .bg(aurora::vidro(cx))
+            .border_1()
+            .border_color(aurora::borda_forte(cx))
+            .child(
+                Icon::new(Lucide::ListFilter)
+                    .size(px(14.))
+                    .text_color(aurora::nevoa(cx)),
+            )
             .child(
                 Input::new(&self.sessions_filter)
+                    .appearance(false)
                     .small()
-                    .prefix(
-                        Icon::new(IconName::Search)
-                            .with_size(px(12.))
-                            .text_color(faint),
-                    )
-                    .suffix(kbd),
+                    .flex_1(),
             )
+            .child(kbd)
             .test_support()
     }
 
@@ -957,6 +1170,7 @@ impl Workspace {
     ) {
         self.close_settings(window, cx);
         self.show_tab(SidebarTab::Sessions, cx);
+        self.filter_open = true;
         self.sessions_filter
             .update(cx, |input, cx| input.focus(window, cx));
     }
@@ -1174,14 +1388,12 @@ impl Workspace {
         h_flex()
             .id(("group-row", ix))
             .w_full()
-            .h(px(25.))
-            .pt(px(4.))
-            .pl(px(4.))
-            .pr(px(6.))
+            .h(px(28.))
+            .pl(px(2.))
+            .pr(px(8.))
             .gap(px(2.))
-            .text_size(fonts::ui(cx, 12.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(fg2(cx))
+            .text_size(fonts::ui(cx, 13.))
+            .text_color(aurora::tinta(cx))
             .child(
                 Button::new(("group-toggle", ix))
                     .ghost()
@@ -1207,8 +1419,8 @@ impl Workspace {
                     .min_w_0()
                     .h_full()
                     .px(px(4.))
-                    .gap(px(6.))
-                    .rounded(px(7.))
+                    .gap(px(8.))
+                    .rounded(px(8.))
                     .border_1()
                     .border_color(gpui_kit::transparent_black())
                     .aria_label(format!("{name}, {count}"))
@@ -1219,19 +1431,18 @@ impl Workspace {
                     .on_action(cx.listener(|this, _: &Escape, window, cx| {
                         this.end_rename(false, window, cx)
                     }))
-                    .child(div().flex_none().size(px(8.)).rounded(px(2.)).bg(swatch))
+                    .child(Icon::new(Lucide::Folder).size(px(14.)).text_color(swatch))
                     .map(|el| match input {
                         Some(input) => el.child(input),
                         None => el
-                            .child(div().min_w_0().truncate().child(name))
+                            .child(div().flex_1().min_w_0().truncate().child(name))
                             .child(
                                 div()
                                     .flex_none()
-                                    .font_weight(FontWeight::NORMAL)
+                                    .text_size(fonts::ui(cx, 11.))
                                     .text_color(faint)
                                     .child(count.to_string()),
                             )
-                            .child(div().flex_1())
                             .children((collapsed && needs > 0).then(|| {
                                 let text = format!("● {needs}");
                                 div()
@@ -1294,14 +1505,12 @@ impl Workspace {
         h_flex()
             .id(("work-area-row", ix))
             .w_full()
-            .h(px(25.))
-            .pt(px(4.))
-            .pl(px(4.))
-            .pr(px(6.))
+            .h(px(28.))
+            .pl(px(2.))
+            .pr(px(8.))
             .gap(px(2.))
-            .text_size(fonts::ui(cx, 12.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(fg2(cx))
+            .text_size(fonts::ui(cx, 13.))
+            .text_color(aurora::tinta(cx))
             .child(
                 Button::new(("work-area-toggle", ix))
                     .ghost()
@@ -1327,8 +1536,8 @@ impl Workspace {
                     .min_w_0()
                     .h_full()
                     .px(px(4.))
-                    .gap(px(6.))
-                    .rounded(px(7.))
+                    .gap(px(8.))
+                    .rounded(px(8.))
                     .aria_label(format!("{name}, {count}"))
                     .aria_selected(shown)
                     .drag_over(light)
@@ -1342,19 +1551,22 @@ impl Workspace {
                     .on_action(cx.listener(|this, _: &Escape, window, cx| {
                         this.end_rename(false, window, cx)
                     }))
-                    .child(div().flex_none().text_color(faint).child("▥"))
+                    .child(
+                        Icon::new(Lucide::LayoutPanelLeft)
+                            .size(px(14.))
+                            .text_color(aurora::ceu(cx)),
+                    )
                     .map(|el| match input {
                         Some(input) => el.child(input),
                         None => el
-                            .child(div().min_w_0().truncate().child(name))
+                            .child(div().flex_1().min_w_0().truncate().child(name))
                             .child(
                                 div()
                                     .flex_none()
-                                    .font_weight(FontWeight::NORMAL)
+                                    .text_size(fonts::ui(cx, 11.))
                                     .text_color(faint)
                                     .child(count.to_string()),
                             )
-                            .child(div().flex_1())
                             .children((!shown && needs > 0).then(|| {
                                 let text = format!("● {needs}");
                                 div()
@@ -1392,11 +1604,12 @@ impl Workspace {
             })
     }
 
-    /// The History panel: its title with the All projects switch and the shared filter, then the
-    /// agent's sessions the filter leaves, lazily, or the hint to choose an AI.
+    /// The History panel: its title and switch, the shared filter, the All projects row, then
+    /// the agent's sessions the filter leaves by day (each day foldable), lazily, or the hint to
+    /// choose an AI.
     fn render_history(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let rows = self.listed_history(cx).len();
-        let title = panel_title("History", cx).child(
+        let all = h_flex().px(px(16.)).pb(px(8.)).child(
             Switch::new("all-projects")
                 .xsmall()
                 .label("All projects")
@@ -1408,9 +1621,10 @@ impl Workspace {
         );
         v_flex()
             .size_full()
-            .child(title)
+            .child(side_title("Sessions", cx))
             .child(self.segmented(true, cx))
             .child(self.filter_field(cx))
+            .child(all)
             .children((self.filtering(cx) && rows == 0).then(|| no_match_hint(cx)))
             .map(|el| match self.default_agent() {
                 None => el.child(
@@ -1426,20 +1640,86 @@ impl Workspace {
                 Some(_) => el.child(
                     uniform_list(
                         "history",
-                        rows,
+                        self.history_entries(cx).len(),
                         cx.processor(|this, range: Range<usize>, _, cx| {
                             let rows = this.listed_history(cx);
+                            let entries = this.history_entries(cx);
                             range
-                                .map(|ix| this.history_row(ix, rows[ix], cx))
+                                .map(|ix| match &entries[ix] {
+                                    HistoryEntry::Day { key, label, count } => {
+                                        this.day_header(key, label, *count, cx).into_any_element()
+                                    }
+                                    HistoryEntry::Row(ix) => {
+                                        this.history_row(*ix, rows[*ix], cx).into_any_element()
+                                    }
+                                })
                                 .collect::<Vec<_>>()
                         }),
                     )
                     .flex_1()
                     .min_h_0()
-                    // The rows' 4 px inset (the mockup's `.r1` margin).
-                    .pl(px(4.)),
+                    .px(px(8.)),
                 ),
             })
+    }
+
+    /// The history list's cells: each day's header (`Today`, `Yesterday`, `Last Week`, `Earlier`)
+    /// with its count, then its rows unless folded. A row's number is its place in
+    /// `listed_history`.
+    fn history_entries(&self, cx: &App) -> Vec<HistoryEntry> {
+        let (rows, now) = (self.listed_history(cx), Utc::now());
+        let unfolded = self.filtering(cx);
+        let day = |row: &SessionSummary| {
+            let days = (row.updated_at.as_deref())
+                .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+                .map(|at| (now - at.to_utc()).num_days());
+            match days {
+                Some(..1) => ("h-today", "Today"),
+                Some(1) => ("h-yesterday", "Yesterday"),
+                Some(2..=7) => ("h-week", "Last Week"),
+                _ => ("h-earlier", "Earlier"),
+            }
+        };
+        let mut entries: Vec<HistoryEntry> = Vec::new();
+        let mut last = None;
+        for (ix, row) in rows.iter().enumerate() {
+            let (key, label) = day(row);
+            if last != Some(key) {
+                last = Some(key);
+                entries.push(HistoryEntry::Day {
+                    key,
+                    label,
+                    count: 0,
+                });
+            }
+            if let Some(HistoryEntry::Day { count, .. }) = entries
+                .iter_mut()
+                .rev()
+                .find(|e| matches!(e, HistoryEntry::Day { key: k, .. } if *k == key))
+            {
+                *count += 1;
+            }
+            if unfolded || !self.folded.contains(key) {
+                entries.push(HistoryEntry::Row(ix));
+            }
+        }
+        entries
+    }
+
+    /// A day's header cell: as tall as a row, the header at its foot, so the list stays uniform.
+    fn day_header(
+        &self,
+        key: &'static str,
+        label: &'static str,
+        count: usize,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let folded = self.folded.contains(key) && !self.filtering(cx);
+        v_flex().h(px(44.)).justify_end().pb(px(2.)).child(
+            section_header(key, label, Some(count), folded, cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.fold(key, cx)))
+                .test_support(),
+        )
     }
 
     /// An open session's row (the mockup's `.r2`): the status dot, its title and how long it has
@@ -1454,13 +1734,16 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let s = session.read(cx);
-        let glyph = status_glyph(s.status(), s.model.done, cx).mt(px(2.));
+        let glyph = status_glyph(s.status(), s.model.done, cx);
+        let needs = matches!(s.status(), TurnState::NeedsYou);
         let agent = s.agent.clone();
         let title = session_title(s).to_string();
         // ponytail: repainted by the sessions' own ticks, so an idle row's time moves only when
         // something else repaints; a 1 s timer while any row shows a time if that matters.
         let age = s.since.map(|since| match s.status() {
-            TurnState::Working => short_age(s.turn_started().unwrap_or(since).elapsed()),
+            TurnState::Working | TurnState::NeedsYou => {
+                clock_age(s.turn_started().unwrap_or(since).elapsed())
+            }
             _ => short_age(since.elapsed()),
         });
         let detail = line_two(
@@ -1479,39 +1762,29 @@ impl Workspace {
             source: Dragged::Open(session.clone()),
         };
         let (over, target) = (session.clone(), session.clone());
-        let (fg, faint) = (theme.foreground, faint(cx));
+        let fg = theme.foreground;
         let renamed = input.is_some();
-        let line_one = h_flex().gap(px(6.)).map(|el| match input {
+        let line_one = h_flex().map(|el| match input {
             Some(input) => el.child(input),
-            None => el
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(fg)
-                        .child(title.clone()),
-                )
-                .children(age.map(|age| {
-                    div()
-                        .id(("open-age", ix))
-                        .flex_none()
-                        .text_size(fonts::ui(cx, 11.))
-                        .text_color(faint)
-                        .aria_label(age.clone())
-                        .child(age)
-                        .test_support()
-                }))
-                .child(
-                    div()
-                        .flex_none()
-                        .max_w(px(56.))
-                        .truncate()
-                        .text_size(fonts::ui(cx, 11.))
-                        .text_color(faint)
-                        .child(agent),
-                ),
+            None => el.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(fonts::ui(cx, 13.))
+                    .line_height(px(18.))
+                    .text_color(fg)
+                    .when(needs, |el| el.font_weight(FontWeight::SEMIBOLD))
+                    .child(title.clone()),
+            ),
         });
+        let age = age.map(|age| {
+            div()
+                .id(("open-age", ix))
+                .aria_label(age.clone())
+                .child(age)
+                .test_support()
+        });
+        let meta = meta(age, agent, cx);
         two_line_row(active, grouped, cx)
             .id(("open-row", ix))
             // Another open row dropped here takes this one's place.
@@ -1531,10 +1804,11 @@ impl Workspace {
                     .id(("open", ix))
                     .flex_1()
                     .min_w_0()
-                    .items_start()
-                    .gap(px(9.))
+                    .items_center()
+                    .gap(px(8.))
                     .child(glyph)
                     .child(v_flex().flex_1().min_w_0().child(line_one).child(detail))
+                    .child(meta)
                     .aria_label(title)
                     .on_action(cx.listener(|this, _: &Escape, window, cx| {
                         this.end_rename(false, window, cx)
@@ -1553,7 +1827,7 @@ impl Workspace {
                     .test_support(),
             )
             .child(
-                hover_chip(cx)
+                hover_chip()
                     .when(self.panes.len() < MAX_PANES, |el| {
                         el.child(side_button(("open-side", ix)).on_click(cx.listener(
                             move |this, _, window, cx| {
@@ -1579,7 +1853,7 @@ impl Workspace {
             })
     }
 
-    /// A draft's row: a hollow dot, "New session" and `Draft` (once it sends, its session's
+    /// A draft's row: a pencil in a ring, "New session" and `Not started` (once it sends, its session's
     /// dot and line); × discards it.
     fn draft_row(
         &self,
@@ -1594,7 +1868,7 @@ impl Workspace {
         let title = draft_title(draft, cx);
         let glyph = match starting {
             Some(s) => status_glyph(s.status(), s.model.done, cx),
-            None => status_glyph(&TurnState::Idle, false, cx),
+            None => draft_glyph(cx),
         };
         let line = match starting {
             Some(s) => line_two(
@@ -1613,6 +1887,7 @@ impl Workspace {
             title: title.clone().into(),
             source: Dragged::Draft(draft.clone()),
         };
+        let agent = draft.read(cx).agent.clone();
         two_line_row(active, false, cx)
             .id(("draft-row", ix))
             .child(
@@ -1620,9 +1895,9 @@ impl Workspace {
                     .id(("draft", ix))
                     .flex_1()
                     .min_w_0()
-                    .items_start()
-                    .gap(px(9.))
-                    .child(glyph.mt(px(2.)))
+                    .items_center()
+                    .gap(px(8.))
+                    .child(glyph)
                     .child(
                         v_flex()
                             .flex_1()
@@ -1630,11 +1905,14 @@ impl Workspace {
                             .child(
                                 div()
                                     .truncate()
+                                    .text_size(fonts::ui(cx, 13.))
+                                    .line_height(px(18.))
                                     .text_color(title_color)
                                     .child(title.clone()),
                             )
                             .child(line),
                     )
+                    .child(meta(None::<Div>, agent, cx))
                     .aria_label(title)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.show_draft(open.clone(), false, window, cx)
@@ -1643,7 +1921,7 @@ impl Workspace {
                     // Registers the id so tests can find and drag it.
                     .test_support(),
             )
-            .child(hover_chip(cx).child(
+            .child(hover_chip().child(
                 chip_button(("draft-close", ix), IconName::Close, "Discard draft").on_click(
                     cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
@@ -1729,57 +2007,71 @@ impl Workspace {
         let forkable = self
             .default_agent()
             .is_some_and(|agent| self.can_fork(&agent, cx));
-        let (muted, faint) = (cx.theme().muted_foreground, faint(cx));
         let elsewhere = self.elsewhere.contains(&summary.id)
             && self.session("claude", &summary.id, cx).is_none();
-        let amber = aurora::ambar(cx);
-        aurora::tab(false, cx)
+        let agent = self.default_agent().unwrap_or_default();
+        let glyph = match elsewhere {
+            true => ring_glyph(cx).child(
+                Icon::new(Lucide::AppWindow)
+                    .size(px(11.))
+                    .text_color(aurora::nevoa(cx)),
+            ),
+            false => ring_glyph(cx).child(
+                Icon::new(Lucide::Clock)
+                    .size(px(11.))
+                    .text_color(aurora::nevoa(cx)),
+            ),
+        };
+        let line = match elsewhere {
+            true => div()
+                .id(("history-elsewhere", ix))
+                .aria_label("Open elsewhere")
+                .child("Open elsewhere")
+                .test_support()
+                .into_any_element(),
+            false => div()
+                .child(
+                    (summary.cwd.file_name())
+                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+                )
+                .into_any_element(),
+        };
+        two_line_row(false, false, cx)
             .id(("history-row", ix))
-            .group(ROW_GROUP)
-            .relative()
             // A list's row is laid out on its own: without a width it takes its title's.
             .w_full()
-            .h(px(23.))
-            .px(px(8.))
-            .rounded(px(7.))
-            .text_size(fonts::ui(cx, 12.))
+            .h(px(44.))
             .child(
                 h_flex()
                     .id(("history", ix))
                     .flex_1()
                     .min_w_0()
-                    .gap(px(7.))
+                    .items_center()
+                    .gap(px(8.))
                     .aria_label(title.clone())
-                    .child(div().flex_none().text_color(faint).child("↺"))
+                    .child(glyph)
                     .child(
-                        div()
+                        v_flex()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_color(muted)
-                            .child(title),
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(fonts::ui(cx, 13.))
+                                    .line_height(px(18.))
+                                    .text_color(cx.theme().foreground)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(fonts::ui(cx, 11.))
+                                    .line_height(px(15.))
+                                    .text_color(aurora::nevoa(cx))
+                                    .child(line),
+                            ),
                     )
-                    .when(elsewhere, |el| {
-                        el.child(
-                            div()
-                                .id(("history-elsewhere", ix))
-                                .flex_none()
-                                .text_color(amber)
-                                .aria_label("Open elsewhere")
-                                .tooltip(|window, cx| {
-                                    Tooltip::new("Open elsewhere").build(window, cx)
-                                })
-                                .child(Icon::new(Lucide::Monitor).size(px(11.)))
-                                .test_support(),
-                        )
-                    })
-                    .children(date.map(|date| {
-                        div()
-                            .flex_none()
-                            .text_size(fonts::ui(cx, 11.))
-                            .text_color(faint)
-                            .child(date)
-                    }))
+                    .child(meta(date, agent, cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.resume(&open, false, window, cx)
@@ -1790,14 +2082,12 @@ impl Workspace {
             )
             .when(self.panes.len() < MAX_PANES, |el| {
                 el.child(
-                    hover_chip(cx)
-                        .top_0()
-                        .child(side_button(("history-side", ix)).on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.resume(&side, true, window, cx)
-                            },
-                        ))),
+                    hover_chip().child(side_button(("history-side", ix)).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.resume(&side, true, window, cx)
+                        },
+                    ))),
                 )
             })
             .context_menu(move |menu, _, _| {
@@ -1828,13 +2118,21 @@ pub(crate) fn panel_title(label: &str, cx: &App) -> Div {
         .gap_1()
         .h(px(TOP_ROW))
         .flex_none()
-        .pl(px(12.))
-        .pr(px(6.))
+        .pl(px(16.))
+        .pr(px(8.))
         .text_size(fonts::ui(cx, 15.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(aurora::tinta(cx))
         .child(div().flex_1().child(label.to_string()))
 }
+
+/// A sidebar view's title row: `panel_title` with room at the right for the Hide Sidebar button.
+pub(crate) fn side_title(label: &str, cx: &App) -> Div {
+    panel_title(label, cx).pr(px(46.))
+}
+
+/// The rail's width, its divider included.
+pub(crate) const RAIL_WIDTH: f32 = 72.;
 
 /// The height of the window's top row: the rail's gap for the traffic lights, the sidebar's
 /// header and the toolbar share it.
@@ -1871,152 +2169,141 @@ fn faint(cx: &App) -> Hsla {
     aurora::nevoa_2(cx)
 }
 
-/// Secondary text: group names (the mockup's `--fg2`).
-fn fg2(cx: &App) -> Hsla {
-    aurora::tinta_2(cx)
-}
-
-/// A title row's icon button.
-fn title_button(id: &'static str, icon: impl Into<Icon>, tip: &'static str) -> Button {
-    Button::new(id)
-        .ghost()
-        .xsmall()
-        .icon(icon.into())
-        .tooltip(tip)
-        .accessibility_label(tip)
-}
-
-/// A Sessions section's header (the mockup's `.sec`): chevron, name, then `note` fainter; the
-/// caller's click folds it.
+/// A Sessions section's header (the mockup's `.sec-head`): chevron and name at the left, `count`
+/// at the right, 12 px 600 muted; the caller's click folds it.
 fn section_header(
     id: &'static str,
     name: &str,
-    note: impl Into<SharedString>,
+    count: Option<usize>,
     folded: bool,
     cx: &App,
 ) -> Stateful<Div> {
     let theme = cx.theme();
-    let (faint, ring) = (faint(cx), theme.ring);
-    let note = note.into();
+    let (muted, ring) = (aurora::nevoa(cx), theme.ring);
     let chevron = match folded {
         true => IconName::ChevronRight,
         false => IconName::ChevronDown,
     };
+    let label = match count {
+        Some(count) => format!("{name} {count}"),
+        None => name.to_string(),
+    };
     h_flex()
         .id(id)
-        .flex_1()
+        .w_full()
         .min_w_0()
-        .gap(px(5.))
-        .px(px(4.))
-        .pt(px(6.))
-        .pb(px(3.))
-        .rounded(px(6.))
+        .gap(px(4.))
+        .px(px(8.))
+        .py(px(4.))
+        .rounded(px(8.))
         .border_1()
         .border_color(gpui_kit::transparent_black())
         .cursor_pointer()
-        .text_size(fonts::ui(cx, 11.))
+        .text_size(fonts::ui(cx, 12.))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme.muted_foreground)
+        .text_color(muted)
         .role(Role::Button)
-        .aria_label(format!("{name} {note}"))
+        .aria_label(label)
         .aria_expanded(!folded)
         .focus_visible(move |el| el.border_color(ring))
         // Focusable, and Enter or Space clicks it.
         .tab_index(0)
-        .child(Icon::new(chevron).size(px(10.)).text_color(faint))
-        .child(name.to_string())
-        .child(
+        .child(Icon::new(chevron).size(px(11.)).text_color(muted))
+        .child(div().min_w_0().truncate().child(name.to_string()))
+        .child(div().flex_1())
+        .children(count.map(|count| {
             div()
-                .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(faint)
-                .child(note),
-        )
+                .flex_none()
+                .font_weight(FontWeight::NORMAL)
+                .child(count.to_string())
+        }))
 }
 
-/// A session's state as a glyph, never a bare dot: a spinner while it works, an alert while it
-/// needs the user, a check when done, a cross when it failed, a dashed circle when it has not run.
+/// A session's state as a glyph (the mockup's `.st`, 18 px): a spinner while it works, a hand on
+/// an orange disc while it needs the user, a check on a green one when done, a cross on a red
+/// one when it failed, a bare ring when it has not run.
 pub(crate) fn status_glyph(state: &TurnState, done: bool, cx: &App) -> Div {
-    let faint = faint(cx);
-    let glyph = |name: Lucide, color: Hsla| {
-        Icon::new(name)
-            .size(px(14.))
-            .text_color(color)
-            .into_any_element()
+    let disc = |fill: Hsla, name: Lucide| {
+        let mark = Icon::new(name)
+            .size(px(11.))
+            .text_color(aurora::on_boreal(cx));
+        glyph_box().bg(fill).child(mark)
     };
-    let mark = match state {
-        TurnState::Working => Spinner::new()
-            .xsmall()
-            .color(aurora::ceu(cx))
-            .into_any_element(),
-        TurnState::NeedsYou => glyph(Lucide::CircleAlert, aurora::brasa(cx)),
-        TurnState::Error(_) => glyph(Lucide::CircleX, aurora::erro(cx)),
-        TurnState::Idle if done => glyph(Lucide::CircleCheck, aurora::ok(cx)),
-        TurnState::Idle => glyph(Lucide::CircleDashed, faint),
-    };
+    match state {
+        TurnState::Working => glyph_box().child(Spinner::new().xsmall().color(aurora::ceu(cx))),
+        TurnState::NeedsYou => disc(aurora::brasa(cx), Lucide::Hand),
+        TurnState::Error(_) => disc(aurora::erro(cx), Lucide::X),
+        TurnState::Idle if done => disc(aurora::ok(cx), Lucide::Check),
+        TurnState::Idle => ring_glyph(cx),
+    }
+}
+
+/// A draft's glyph: a pencil in a ring.
+pub(crate) fn draft_glyph(cx: &App) -> Div {
+    ring_glyph(cx).child(
+        Icon::new(Lucide::Pencil)
+            .size(px(11.))
+            .text_color(aurora::nevoa(cx)),
+    )
+}
+
+fn ring_glyph(cx: &App) -> Div {
+    glyph_box().border_1().border_color(aurora::borda_forte(cx))
+}
+
+fn glyph_box() -> Div {
     div()
         .flex_none()
-        .size(px(14.))
+        .size(px(18.))
+        .rounded_full()
         .flex()
         .items_center()
         .justify_center()
-        .child(mark)
-}
-
-/// A label over a run of rows: "Needs you", "Working", "Done", "Drafts", with its count.
-fn sub_header(label: &'static str, count: usize, hot: bool, cx: &App) -> Div {
-    let color = match hot {
-        true => aurora::brasa_text(cx),
-        false => faint(cx),
-    };
-    h_flex()
-        .gap(px(6.))
-        .pl(px(12.))
-        .pr(px(8.))
-        .pt(px(8.))
-        .pb(px(2.))
-        .text_size(fonts::ui(cx, 11.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color)
-        .child(label)
-        .child(
-            div()
-                .font_weight(FontWeight::NORMAL)
-                .child(count.to_string()),
-        )
 }
 
 /// The group the rows' hover chips follow.
 const ROW_GROUP: &str = "session-row";
 
-/// A session or draft row (the mockup's `.r2`): two lines, 9 px corners, 5 × 8 px padding; a
-/// group's rows sit 10 px further in.
+/// A session or draft row (the mockup's `.srow`): 44 px, 8 px corners, 4 × 8 px padding; a
+/// group's rows sit 16 px further in.
 fn two_line_row(active: bool, grouped: bool, cx: &App) -> Div {
     aurora::tab(active, cx)
         .group(ROW_GROUP)
         .relative()
-        .items_start()
-        .py(px(5.))
+        .items_center()
+        .min_h(px(44.))
+        .py(px(4.))
         .px(px(8.))
-        .ml(px(if grouped { 14. } else { 4. }))
-        .rounded(px(9.))
+        .ml(px(if grouped { 16. } else { 0. }))
+        .rounded(px(8.))
         .text_size(fonts::ui(cx, 13.))
 }
 
-/// A row's buttons (`chip_button`) on a small glass chip at its top right, shown while the row
-/// is hovered. Transparent otherwise, they stay in place for the screen reader. The chip lies
-/// over the row's own click: its buttons stop theirs.
-fn hover_chip(cx: &App) -> Div {
-    let (fill, border) = (aurora::card_fill(cx), aurora::borda(cx));
+/// A row's buttons (`chip_button`) over its meta column, at its right end and shown while the row
+/// is hovered (the mockup's `.hover-actions` in place of `.s-meta`). Transparent otherwise, they
+/// stay in place for the screen reader. They lie over the row's own click: each stops it.
+fn hover_chip() -> Div {
     h_flex()
         .absolute()
-        .top(px(2.))
-        .right(px(4.))
-        .rounded(px(7.))
-        .border_1()
-        .border_color(gpui_kit::transparent_black())
-        .group_hover(ROW_GROUP, |style| style.bg(fill).border_color(border))
+        .top_0()
+        .bottom_0()
+        .right(px(8.))
+        .items_center()
+        .gap(px(2.))
+}
+
+/// A row's time over its agent (the mockup's `.s-meta`), hidden while the row's buttons show.
+fn meta(time: Option<impl IntoElement>, agent: String, cx: &App) -> Div {
+    v_flex()
+        .flex_none()
+        .items_end()
+        .max_w(px(64.))
+        .text_size(fonts::ui(cx, 11.))
+        .line_height(px(15.))
+        .text_color(aurora::nevoa(cx))
+        .group_hover(ROW_GROUP, |style| style.opacity(0.))
+        .children(time)
+        .child(div().max_w_full().truncate().child(agent))
 }
 
 /// A hover chip's button: invisible until its row is hovered, or the keyboard focuses it.
@@ -2032,21 +2319,22 @@ fn chip_button(id: impl Into<ElementId>, icon: IconName, tip: &'static str) -> B
         .focus_visible(|style| style.opacity(1.))
 }
 
-/// A row's second line (11 px, muted): what the session does, its lead word coloured by state,
+/// A row's second line (11 px, muted; orange while it waits on the user): what the session does,
 /// then its live subagents. Its accessible name is the whole line.
 fn line_two(id: impl Into<ElementId>, detail: Detail, live: usize, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let exited = matches!(detail, Detail::Exited);
+    let hold = matches!(detail, Detail::Permission(_) | Detail::Question(_));
     let (lead, rest) = match detail {
-        Detail::Doing(text) => (None, text),
-        Detail::Permission(title) => (Some(("Permission:", theme.warning)), format!(" {title}")),
-        Detail::Question(text) => (Some(("Question:", theme.warning)), format!(" {text}")),
-        Detail::Done => (Some(("✓ Done", theme.success)), String::new()),
-        Detail::Idle => (None, "Idle".into()),
-        Detail::Exited => (Some(("Agent exited", theme.danger)), String::new()),
-        Detail::Draft => (None, "Draft".into()),
+        Detail::Doing(text) => ("", text),
+        Detail::Permission(title) => ("Permission:", format!(" {title}")),
+        Detail::Question(text) => ("Question:", format!(" {text}")),
+        Detail::Done => ("✓ Done", String::new()),
+        Detail::Idle => ("", "Idle".into()),
+        Detail::Exited => ("Agent exited", String::new()),
+        Detail::Draft => ("", "Not started".into()),
     };
-    let text = format!("{}{}", lead.map_or("", |(l, _)| l), rest.replace('\n', " "));
+    let text = format!("{lead}{}", rest.replace('\n', " "));
     // Extra facts are their own elements, not joined by a middle dot.
     let mut extras = Vec::new();
     if exited {
@@ -2062,25 +2350,17 @@ fn line_two(id: impl Into<ElementId>, detail: Detail, live: usize, cx: &App) -> 
         .chain(extras.clone())
         .collect::<Vec<_>>()
         .join(", ");
-    let highlight = lead.map(|(l, color)| {
-        let style = HighlightStyle {
-            color: Some(color),
-            ..Default::default()
-        };
-        (0..l.len(), style)
-    });
     h_flex()
         .id(id)
         .gap(px(6.))
         .text_size(fonts::ui(cx, 11.))
-        .text_color(theme.muted_foreground)
+        .line_height(px(15.))
+        .text_color(match hold {
+            true => aurora::brasa_text(cx),
+            false => theme.muted_foreground,
+        })
         .aria_label(name)
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .child(StyledText::new(text).with_highlights(highlight)),
-        )
+        .child(div().min_w_0().truncate().child(text))
         .children(extras.into_iter().map(|e| div().flex_none().child(e)))
         .test_support()
 }
@@ -2248,8 +2528,8 @@ pub(crate) mod tests {
             })
         };
         assert!(!shown(("history-side", 0usize).into(), cx));
-        assert_eq!(label("tab-history", cx).as_deref(), Some("History"));
-        press("tab-history", cx);
+        assert_eq!(label("seg-history", cx).as_deref(), Some("History"));
+        press("seg-history", cx);
         assert!(shown("all-projects".into(), cx));
         assert!(shown(("history-side", 0usize).into(), cx));
         press("tab-files", cx);
@@ -2281,19 +2561,21 @@ pub(crate) mod tests {
         assert_eq!(label("sessions-badge", cx).as_deref(), Some("1"));
     }
 
-    /// The rail's foot opens Settings, on Extensions for the puzzle.
+    /// The rail's foot opens Settings, and the Extensions stage view.
     #[gpui_kit::test]
     fn rail_foot_opens_settings(cx: &mut TestAppContext) {
         let (workspace, cx) = open(cx, Settings::default());
         let shown = |cx: &mut VisualTestContext| {
             workspace.read_with(cx, |w, _| w.settings_view().is_some())
         };
-        for id in ["topbar-settings", "sidebar-extensions"] {
-            assert!(!shown(cx));
-            press(id, cx);
-            assert!(shown(cx), "{id}");
-            cx.simulate_keystrokes("escape");
-        }
+        press("topbar-settings", cx);
+        assert!(shown(cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!shown(cx));
+        // Extensions is a stage view with its rail item selected, not a settings page.
+        press("sidebar-extensions", cx);
+        assert!(!shown(cx));
+        assert!(workspace.read_with(cx, |w, _| w.extensions_open));
     }
 
     #[gpui_kit::test]
@@ -2303,7 +2585,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let (_workspace, cx) = open(cx, settings);
-        press("tab-history", cx);
+        press("seg-history", cx);
         let hint = cx.update(|window, cx| {
             window.render_frame(cx);
             window.try_find("history-hint")
@@ -2344,7 +2626,7 @@ pub(crate) mod tests {
             assert!(w.sessions.is_empty());
         });
 
-        press("tab-history", cx);
+        press("seg-history", cx);
         cx.update(|window, cx| window.double_click(("history", 0usize), cx));
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| {
@@ -2439,6 +2721,28 @@ pub(crate) mod tests {
         cx.run_until_parked();
     }
 
+    /// Picks `item` in the footer's menu.
+    fn footer_item(item: &str, cx: &mut VisualTestContext) {
+        press("sidebar-more", cx);
+        let at = cx.update(|window, cx| {
+            window.render_frame(cx);
+            let menu: Vec<_> = window.find_all_by_role(gpui_kit::Role::MenuItem);
+            let found = window.find_all_by_label(item);
+            let inside = |label: &&gpui_kit::test::ElementSnapshot| {
+                menu.iter().any(|m| label.path().starts_with(m.path()))
+            };
+            found
+                .iter()
+                .find(inside)
+                .expect("a menu item")
+                .bounds()
+                .center()
+        });
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.simulate_click(at, Modifiers::none());
+        cx.run_until_parked();
+    }
+
     /// Types `text` over what the focused input holds (a rename selects it all), then `key`.
     fn type_name(text: &str, key: &str, cx: &mut VisualTestContext) {
         cx.simulate_keystrokes("backspace");
@@ -2527,7 +2831,7 @@ pub(crate) mod tests {
     fn work_areas_are_created_and_renamed(cx: &mut TestAppContext) {
         let (workspace, cx) = with_sessions(1, cx);
         let before = on_screen(&workspace, cx);
-        press("new-work-area", cx);
+        footer_item("New Work Area", cx);
         let new = WorkArea {
             name: "New work area".into(),
             ..Default::default()
@@ -2565,12 +2869,12 @@ pub(crate) mod tests {
         assert_eq!(areas(&workspace, cx)[0].panes, ids(cx, &[0]));
         assert_eq!(label(work_area(0), cx).as_deref(), Some("A, 1"));
         let row = y_of(open_row(0), cx);
-        assert!(row > y_of(work_area(0), cx) && row < y_of("open-section", cx));
+        assert!(row > y_of(work_area(0), cx));
         drag(open_row(1), open_row(0), cx);
         assert_eq!(areas(&workspace, cx)[0].panes, ids(cx, &[0, 1]));
         drag(open_row(0), "open-ungrouped", cx);
         assert_eq!(areas(&workspace, cx)[0].panes, ids(cx, &[1]));
-        assert_eq!(label("open-section", cx).as_deref(), Some("Open 2"));
+        assert_eq!(label("sec-done", cx).as_deref(), Some("Done 2"));
     }
 
     #[gpui_kit::test]
@@ -2708,8 +3012,7 @@ pub(crate) mod tests {
         assert_eq!(label(open_row(0), cx).as_deref(), Some("Mine"));
         let header = cx.update(|window, cx| {
             window.render_frame(cx);
-            let pane = window.within(ElementId::View(session.entity_id()));
-            pane.find("session-title").label().map(str::to_string)
+            window.find("topbar-title").label().map(str::to_string)
         });
         assert_eq!(header.as_deref(), Some("Mine"));
         press("tab-agents", cx);
@@ -2757,7 +3060,7 @@ pub(crate) mod tests {
             w.sessions.iter().map(|s| s.read(cx).id.clone()).collect()
         });
 
-        press("new-group", cx);
+        footer_item("New Group", cx);
         assert_eq!(groups(&workspace, cx), [named("New group", &[])]);
         assert!(workspace.read_with(cx, |w, _| w.renaming.is_some()));
         type_name("Review", "enter", cx);
@@ -2804,7 +3107,7 @@ pub(crate) mod tests {
         let ids: Vec<String> = workspace.read_with(cx, |w, cx| {
             w.sessions.iter().map(|s| s.read(cx).id.clone()).collect()
         });
-        press("new-group", cx);
+        footer_item("New Group", cx);
         type_name("A", "enter", cx);
 
         menu_item(open_row(0), "Move to A", cx);
@@ -2827,7 +3130,7 @@ pub(crate) mod tests {
             [named("A", &[]), named("B", &[&ids[1]])]
         );
 
-        press("tab-history", cx);
+        press("seg-history", cx);
         assert!(label(("history", 0usize), cx).is_some());
         assert!(
             label(("history-fork", 0usize), cx).is_none(),
@@ -2853,7 +3156,7 @@ pub(crate) mod tests {
             w.sessions.iter().map(|s| s.read(cx).id.clone()).collect()
         });
         for name in ["A", "B"] {
-            press("new-group", cx);
+            footer_item("New Group", cx);
             type_name(name, "enter", cx);
         }
 
@@ -2902,7 +3205,7 @@ pub(crate) mod tests {
         drag(open_row(2), open_row(0), cx);
         assert_eq!(order(cx), ["Session 0", "Session 1", "Session 2"]);
 
-        press("new-group", cx);
+        footer_item("New Group", cx);
         type_name("A", "enter", cx);
         menu_item(open_row(2), "Move to A", cx);
         drag(open_row(0), open_row(2), cx);
@@ -2925,7 +3228,7 @@ pub(crate) mod tests {
 
         menu_item(open_row(0), "Rename", cx);
         type_name("Mine", "enter", cx);
-        press("new-group", cx);
+        footer_item("New Group", cx);
         type_name("Review", "enter", cx);
         drag(open_row(0), group(0), cx);
         press(("group-toggle", 0usize), cx);
@@ -3012,7 +3315,7 @@ pub(crate) mod tests {
     fn filter_narrows_open_and_history(cx: &mut TestAppContext) {
         let (workspace, cx) = with_sessions(3, cx);
         for name in ["A", "B"] {
-            press("new-group", cx);
+            footer_item("New Group", cx);
             type_name(name, "enter", cx);
         }
         menu_item(open_row(0), "Move to A", cx);
@@ -3066,12 +3369,14 @@ pub(crate) mod tests {
     #[gpui_kit::test]
     fn filter_unfolds_sections_without_changing_them(cx: &mut TestAppContext) {
         let (workspace, cx) = with_sessions(2, cx);
-        press("new-group", cx);
+        footer_item("New Group", cx);
         type_name("A", "enter", cx);
         menu_item(open_row(1), "Move to A", cx);
-        press("open-section", cx);
+        press("sec-areas", cx);
         let state = |cx: &mut VisualTestContext| {
-            workspace.read_with(cx, |w, _| (w.open_folded, w.groups[0].collapsed))
+            workspace.read_with(cx, |w, _| {
+                (w.folded.contains("areas"), w.groups[0].collapsed)
+            })
         };
         assert_eq!(state(cx), (true, false));
 
@@ -3094,13 +3399,7 @@ pub(crate) mod tests {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.json");
-        let order = [
-            "wai.search",
-            "wai.sessions",
-            "wai.history",
-            "wai.files",
-            "wai.agents",
-        ];
+        let order = ["wai.search", "wai.sessions", "wai.files", "wai.agents"];
         cx.executor().allow_parking();
         let (workspace, cx) = open_at(cx, fake_settings(""), Some(path.clone()));
         drag("tab-search", "tab-sessions", cx);
@@ -3124,13 +3423,7 @@ pub(crate) mod tests {
         drag("tab-sessions", "tab-files", cx);
         assert_eq!(
             workspace.read_with(cx, |w, _| w.rail_order.clone()),
-            [
-                "wai.history",
-                "wai.files",
-                "wai.sessions",
-                "wai.search",
-                "wai.agents"
-            ]
+            ["wai.files", "wai.sessions", "wai.search", "wai.agents"]
         );
     }
 
@@ -3150,28 +3443,28 @@ pub(crate) mod tests {
         }
         start_now(&workspace, cx);
         for name in ["A", "B"] {
-            press("new-group", cx);
+            footer_item("New Group", cx);
             type_name(name, "enter", cx);
         }
         let folded = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
-            workspace.read_with(cx, |w, _| w.open_folded)
+            workspace.read_with(cx, |w, _| w.folded.contains("done"))
         };
         assert!(!folded(&workspace, cx));
         assert!(label(open_row(0), cx).is_some());
-        press("open-section", cx);
+        press("sec-done", cx);
         assert!(label(open_row(0), cx).is_none());
-        assert!(label(group(0), cx).is_none());
+        assert!(
+            label(group(0), cx).is_some(),
+            "groups are their own section"
+        );
         assert!(folded(&workspace, cx));
-        assert!(AppState::load(&path).open_folded);
+        assert!(AppState::load(&path).folded_sections.contains("done"));
 
         relaunch.executor().allow_parking();
         let (workspace, cx) = open_at(relaunch, fake_settings(""), Some(path.clone()));
         launch(&workspace, cx);
         assert!(folded(&workspace, cx));
         assert_eq!(colors(&workspace, cx), [0, 1]);
-        assert!(label(open_row(0), cx).is_none());
-        press("open-section", cx);
-        assert!(label(open_row(0), cx).is_some());
         assert_eq!(
             label(("open-age", 0usize), cx),
             None,
@@ -3243,7 +3536,7 @@ pub(crate) mod tests {
             ];
             cx.notify();
         });
-        press("tab-history", cx);
+        press("seg-history", cx);
         let sidebar = cx.debug_bounds("sidebar").unwrap();
         reveal(("history-side", 0usize), cx);
         let (side, short) = cx.update(|window, cx| {
@@ -3274,7 +3567,7 @@ pub(crate) mod tests {
             w.history = (0..80).map(|ix| (w.project.clone(), row(ix))).collect();
             cx.notify();
         });
-        press("tab-history", cx);
+        press("seg-history", cx);
         cx.update(|window, cx| {
             window.render_frame(cx);
             assert!(window.try_find(("history-side", 0usize)).is_some());
@@ -3319,7 +3612,7 @@ pub(crate) mod tests {
     fn new_groups_take_the_next_colour(cx: &mut TestAppContext) {
         let (workspace, cx) = open(cx, Settings::default());
         for name in ["A", "B", "C"] {
-            press("new-group", cx);
+            footer_item("New Group", cx);
             type_name(name, "enter", cx);
         }
         assert_eq!(colors(&workspace, cx), [0, 1, 2]);

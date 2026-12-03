@@ -151,7 +151,7 @@ fn apply_with(
     notices.extend(found);
     Theme::update(cx, |theme| {
         theme.font_family = SharedString::from(fonts.ui.family.clone());
-        theme.font_size = px(fonts.ui.size);
+        theme.font_size = px(fonts.ui.size * REM_SCALE);
         theme.mono_font_family = SharedString::from(fonts.editor.family.clone());
         theme.mono_font_size = px(fonts.editor.size);
     });
@@ -164,6 +164,12 @@ fn apply_with(
     notices.retain(|n| seen.insert(n.clone()));
     notices
 }
+
+/// gpui-component sizes its text in rems (`text_sm` is 0.875 rem: buttons, inputs, menus) and the
+/// window rem is the theme's `font_size`. At 16 px that is 14 px, but the mockups' body is 13 px,
+/// so every such widget drew 8-22 % larger. The rem is the interface size times this (14.857 px
+/// at the default 16), which makes `text_sm` exactly 13 px; the setting still scales it.
+pub(crate) const REM_SCALE: f32 = 13. / 14.;
 
 #[cfg(test)]
 mod tests {
@@ -370,7 +376,7 @@ mod tests {
         assert!(notices.is_empty(), "{notices:?}");
         cx.update(|cx| {
             assert_eq!(cx.theme().font_family, "Inter");
-            assert_eq!(cx.theme().font_size, px(15.));
+            assert_eq!(cx.theme().font_size, px(15. * REM_SCALE));
         });
         assert_eq!(fonts(cx).ui.family, "Inter");
     }

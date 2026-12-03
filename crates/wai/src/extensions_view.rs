@@ -1414,24 +1414,30 @@ pub(crate) mod tests {
                 w.open_settings(Section::Extensions, None, window, cx)
             })
         });
+        assert!(workspace.read_with(cx, |w, _| w.extensions_open && w.settings_view().is_none()));
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.open_settings(Section::Ai, None, window, cx))
+        });
         let view = workspace.read_with(cx, |w, _| w.settings_view()).unwrap();
         assert_eq!(
             view.read_with(cx, |v, cx| v.nav_count(Section::Extensions, cx)),
             Some(1)
         );
-        cx.update(|window, cx| window.render_frame(cx));
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.show_extensions(window, cx));
+            window.render_frame(cx)
+        });
         assert!(cx.update(|w, _| w.try_find(("ext-enabled", 0usize)).is_some()));
         assert!(cx.update(|w, _| w.try_find("ext-more").is_some()));
     }
 
-    /// The top bar's Extensions button opens the modal on the Extensions page.
+    /// The rail's Extensions item fills the stage with the manager, not Settings.
     #[gpui_kit::test]
     fn topbar_extensions_opens_the_page(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
         let (workspace, cx) = workspace(&tmp.path().join("config"), cx);
         click("sidebar-extensions", cx);
-        let view = workspace.read_with(cx, |w, _| w.settings_view()).unwrap();
-        assert_eq!(view.read_with(cx, |v, _| v.section()), Section::Extensions);
+        assert!(workspace.read_with(cx, |w, _| w.extensions_open && w.settings_view().is_none()));
     }
 
     const PLAIN: &str = "id = \"sample\"\nname = \"Sample\"\nversion = \"1.2.0\"\n\
@@ -1597,14 +1603,12 @@ pub(crate) mod tests {
         let settings = format!("[extensions]\nindexes = ['{listed}']\n");
         std::fs::write(config.join("settings.toml"), settings).unwrap();
         let (workspace, view, cx) = shown(&config, cx);
-        let settings = workspace.read_with(cx, |w, _| w.settings_view()).unwrap();
         assert!(
             !has(("ext-listing", 0usize), cx),
             "installed: not AVAILABLE"
         );
         assert!(!has(("ext-update", 0usize), cx));
         assert_eq!(view.read_with(cx, |v, _| v.updates()), 0);
-        assert!(!shows("settings-nav-dot-extensions", cx));
 
         index(
             tmp.path(),
@@ -1615,6 +1619,11 @@ pub(crate) mod tests {
         assert!(has(("ext-update", 0usize), cx));
         assert!(!has(("ext-listing", 0usize), cx));
         assert_eq!(view.read_with(cx, |v, _| v.updates()), 1);
+        // Settings' nav still counts the updates beside its Extensions link.
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.open_settings(Section::Ai, None, window, cx))
+        });
+        let settings = workspace.read_with(cx, |w, _| w.settings_view()).unwrap();
         assert!(settings.read_with(cx, |s, cx| s.nav_updates(Section::Extensions, cx) > 0));
         assert!(shows("settings-nav-dot-extensions", cx));
     }

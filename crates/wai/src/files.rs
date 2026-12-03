@@ -267,7 +267,7 @@ fn push_rows(
 impl Render for FileTree {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let title = sidebar::panel_title("Files", cx).child(
+        let title = sidebar::side_title("Files", cx).child(
             Button::new("files-collapse")
                 .ghost()
                 .xsmall()

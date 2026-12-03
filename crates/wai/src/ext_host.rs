@@ -2204,7 +2204,7 @@ pub(crate) mod tests {
     }
 
     /// API 1.9: a `sidebar-foot` panel sits under every sidebar tab, with no rail button. Its
-    /// height is its content's; a bubble floats above it.
+    /// height is its content's, a bubble's included.
     #[gpui_kit::test]
     fn sidebar_foot_shows_on_every_tab(cx: &mut TestAppContext) {
         use gpui_kit::{ElementId, px, size};
@@ -2266,13 +2266,13 @@ pub(crate) mod tests {
             cx,
         );
         let with = foot(cx).unwrap();
-        assert_eq!(with.size.height, plain.size.height);
+        assert!(with.size.height > plain.size.height, "{with:?} {plain:?}");
         let bubble = cx.update(|window, _| {
             window
                 .find(ElementId::Name("panel-bubble:say".into()))
                 .bounds()
         });
-        assert!(bubble.top() < with.top(), "{bubble:?} {with:?}");
+        assert!(bubble.top() >= with.top(), "{bubble:?} {with:?}");
 
         draw(
             json!({"type": "column", "children": [
@@ -2337,6 +2337,71 @@ pub(crate) mod tests {
         assert!(foot.size.height <= sidebar.size.height / 2. + px(0.5));
         assert!(foot.size.height > px(100.), "{foot:?}");
         assert!(body.size.height > px(0.), "{body:?}");
+    }
+
+    /// A foot's bubble sits in the foot, clear of the sessions' "New session" row, and is the
+    /// topmost thing under the pointer, so both it and that row take their clicks.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn sidebar_foot_bubble_clears_new_session_and_takes_clicks(cx: &mut TestAppContext) {
+        use gpui_kit::{px, size};
+        use wai_ext::PanelLocation;
+        use wai_ext::panel::parse;
+
+        use crate::ext_panel::PanelAction;
+        use crate::extensions_view::tests::click;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let manifest = "id = \"pet\"\nname = \"Pet\"\nversion = \"1.0.0\"\napi = \"1.9\"\n\
+            permissions = [\"process\", \"panels\"]\n\
+            [process]\ncommand = \"bin/run\"\n\
+            [[contributes.panels]]\nid = \"foot\"\ntitle = \"Foot\"\nlocation = \"sidebar-foot\"\n";
+        install(tmp.path(), &config, manifest, "", "");
+        let (workspace, cx) = workspace_at(&config, fake_settings(""), cx);
+        cx.simulate_resize(size(px(1400.), px(800.)));
+        let host = workspace.read_with(cx, |w, _| w.ext_host.clone());
+        wait_until(cx, "the panel", |cx| {
+            host.read_with(cx, |h, _| h.panel_at(PanelLocation::SidebarFoot).is_some())
+        });
+        let slot = host.read_with(cx, |h, _| {
+            h.panel_at(PanelLocation::SidebarFoot)
+                .map(|p| p.view.clone())
+                .unwrap()
+        });
+        let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = sent.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&slot, move |_, a: &PanelAction, _| {
+                log.borrow_mut().push((a.action.clone(), a.values.clone()))
+            })
+            .detach()
+        });
+        let tree = json!({"type": "column", "children": [
+            {"type": "bubble", "id": "say", "text": "Oi", "sticky": true},
+            {"type": "text", "text": "Pipoca"},
+        ]});
+        slot.update(cx, |p, cx| p.set_tree(parse(&tree), cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+
+        let bubble = cx.debug_bounds("panel-bubble:say").unwrap();
+        let new = cx.update(|window, _| window.find("sessions-new").bounds());
+        assert!(!bubble.intersects(&new), "{bubble:?} over {new:?}");
+
+        click("panel-bubble:say", cx);
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.run_until_parked();
+        assert_eq!(
+            *sent.borrow(),
+            vec![("say".to_string(), json!({"bubble": "click"}))]
+        );
+
+        let drafts = workspace.read_with(cx, |w, _| w.drafts.len());
+        click("sessions-new", cx);
+        assert_eq!(workspace.read_with(cx, |w, _| w.drafts.len()), drafts + 1);
     }
 
     /// The real wai-familiar, built with `go`, walks its pixel pet in the sidebar's foot.
@@ -2502,9 +2567,7 @@ pub(crate) mod tests {
                 == Some("Cards stopped")
         });
         crate::workspace::tests::click("bottombar-extensions", cx);
-        let view = workspace.read_with(cx, |w, _| w.settings_view().expect("settings open"));
-        let section = view.read_with(cx, |v, _| v.section());
-        assert_eq!(section, crate::settings_view::Section::Extensions);
+        assert!(workspace.read_with(cx, |w, _| w.extensions_open));
     }
 
     /// The panes that show `view`.

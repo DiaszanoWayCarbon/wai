@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
@@ -198,7 +198,7 @@ pub(crate) const NAV: &[(&str, &[Section])] = &[
         ],
     ),
     (
-        "Other agents",
+        "Other Agents",
         &[Section::Codex, Section::Copilot, Section::Antigravity],
     ),
 ];
@@ -292,7 +292,7 @@ const FONT_AREAS: [(&str, FontKey, &str); 5] = [
 const COLUMN: f32 = 720.;
 const FIELD: f32 = 200.;
 /// Width of the nav.
-const NAV_WIDTH: f32 = 248.;
+const NAV_WIDTH: f32 = 336.;
 
 /// `inner` as the page's column, centered.
 fn column(inner: Div) -> Div {
@@ -458,8 +458,6 @@ pub struct SettingsData {
     /// Why `settings.toml` cannot be read: the screen is read-only then.
     pub error: Option<String>,
     pub notice: Option<SharedString>,
-    /// The title's suffix: the default agent and the project.
-    pub context: String,
     pub extensions: Option<Entity<ExtensionsView>>,
     /// Where `~/.claude` lives: paths on the Claude pages are shown relative to it.
     pub home: PathBuf,
@@ -471,6 +469,8 @@ pub struct SettingsData {
 pub enum SettingsEvent {
     /// Back: Esc, or the toolbar button.
     Close,
+    /// The nav's Extensions item: the manager is a stage view, not a settings page.
+    OpenExtensions,
     Change(Change),
     OpenFile,
     CheckUpdates,
@@ -613,6 +613,8 @@ pub struct SettingsView {
     /// A text field holds edits not committed yet (Enter, or blur but for the command): a reload
     /// leaves it alone.
     editing: [bool; 3],
+    /// The nav is folded away (its panel-left button).
+    nav_hidden: bool,
     /// `data` changed: the fields show it at the next frame.
     stale: bool,
     /// Read off the UI thread: `None` until it lands.
@@ -729,6 +731,7 @@ impl SettingsView {
             command,
             advanced: None,
             editing: [false; 3],
+            nav_hidden: false,
             stale: true,
             claude: None,
             busy: false,
@@ -752,10 +755,6 @@ impl SettingsView {
         self.section = section;
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         cx.notify();
-    }
-
-    pub(crate) fn context(&self) -> &str {
-        &self.data.context
     }
 
     /// The count the nav shows beside `section`.
@@ -1062,8 +1061,9 @@ impl SettingsView {
         setting(left, control).debug_selector(move || selector.into())
     }
 
-    /// A card: the radio, status and Test, then the agent's own lines indented under it.
-    fn agent_row(&self, row: &AgentRow, cx: &mut Context<Self>) -> Div {
+    /// An agent's lines in the shared card: the radio, status, Test and default model, then its own
+    /// lines indented under it.
+    fn agent_row(&self, row: &AgentRow, cx: &mut Context<Self>) -> Vec<Div> {
         let id = row.id.clone();
         let test = row.id.clone();
         let (off, muted) = (self.data.error.is_some(), cx.theme().muted_foreground);
@@ -1148,17 +1148,18 @@ impl SettingsView {
                         cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Test(test.clone()))),
                     ),
                 ),
-            );
+            )
+            .child(self.default_model(row, cx));
         let mut lines = vec![setting(name, status)];
         lines.extend(warn.map(|w| sub_setting(w, div(), cx)));
         lines.extend(install.map(|i| sub_setting(i, div(), cx)));
-        lines.push(self.default_model(row, cx));
         if row.extension.is_none() {
             lines.extend(self.advanced(row, cx));
         }
-        card(lines, cx)
+        lines
     }
 
+    /// The model popup at the end of an agent's header row (a disabled one until models are known).
     fn default_model(&self, row: &AgentRow, cx: &mut Context<Self>) -> Div {
         let selector = format!("settings-model-{}", row.id);
         let control = match (row.models.is_empty(), self.models.get(&row.id)) {
@@ -1168,14 +1169,22 @@ impl SettingsView {
                     .disabled(self.data.error.is_some()),
                 cx,
             )),
-            _ => field(
-                div()
+            _ => field(popup(
+                h_flex()
+                    .px_3()
+                    .items_center()
+                    .overflow_hidden()
                     .text_size(fonts::ui(cx, 12.))
                     .text_color(cx.theme().muted_foreground)
-                    .child("Start a session or press Test to see the models."),
-            ),
+                    .child(
+                        div()
+                            .truncate()
+                            .child("Start a session or press Test to see the models."),
+                    ),
+                cx,
+            )),
         };
-        sub_setting(div().child("Default model"), control, cx).debug_selector(move || selector)
+        control.debug_selector(move || selector)
     }
 
     /// Folded: the command, which Enter asks to run.
@@ -1541,9 +1550,13 @@ impl SettingsView {
         let agents = (!agents.is_empty()).then(|| {
             titled(
                 "Agents",
-                v_flex()
-                    .gap(px(10.))
-                    .children(agents.iter().map(|a| self.agent_row(a, cx))),
+                card(
+                    agents
+                        .iter()
+                        .flat_map(|a| self.agent_row(a, cx))
+                        .collect::<Vec<_>>(),
+                    cx,
+                ),
                 None,
                 cx,
             )
@@ -1690,7 +1703,10 @@ impl SettingsView {
                     .text_color(chip_ink)
                     .child(n.to_string())
             }))
-            .on_click(cx.listener(move |this, _, window, cx| this.show(s, window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| match s {
+                Section::Extensions => cx.emit(SettingsEvent::OpenExtensions),
+                _ => this.show(s, window, cx),
+            }))
             .test_support()
             .into_any_element()
     }
@@ -1726,7 +1742,6 @@ impl Render for SettingsView {
             true => self.section,
             false => found.first().map_or(self.section, |(s, _)| *s),
         };
-        let extensions = !searching && section == Section::Extensions;
         let mut nav = Vec::new();
         for (label, sections) in NAV {
             let mut items = Vec::new();
@@ -1746,12 +1761,11 @@ impl Render for SettingsView {
             }
             nav.push(
                 v_flex()
-                    .gap(px(2.))
                     .child(
                         div()
                             .px(px(8.))
-                            .pt(px(14.))
-                            .pb(px(4.))
+                            .pt(px(10.))
+                            .pb(px(2.))
                             .text_size(fonts::ui(cx, 12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(faint)
@@ -1777,11 +1791,6 @@ impl Render for SettingsView {
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenFile))),
                 )
         });
-        // Extensions fills the area with its own list and page: the banner goes on top of it.
-        let (banner, extensions_banner) = match extensions {
-            true => (None, banner),
-            false => (banner, None),
-        };
         let lead = match searching {
             true => format!(
                 "Showing matches for \u{201c}{}\u{201d} across all pages.",
@@ -1856,8 +1865,21 @@ impl Render for SettingsView {
                 .children(results),
         );
         let focused = self.search.focus_handle(cx).contains_focused(window, cx);
+        let nav_toggle = |id: &'static str, label: &'static str, cx: &mut Context<Self>| {
+            Button::new(id)
+                .ghost()
+                .w(px(30.))
+                .h(px(30.))
+                .flex_none()
+                .icon(Icon::new(Lucide::PanelLeft).size(px(16.)))
+                .tooltip(label)
+                .accessibility_label(label)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.nav_hidden = !this.nav_hidden;
+                    cx.notify();
+                }))
+        };
         let search = campo::field(h_flex(), focused, cx)
-            .rounded_full()
             .flex_1()
             .pl_2()
             .pr_1()
@@ -1871,10 +1893,15 @@ impl Render for SettingsView {
             .child(Input::new(&self.search).appearance(false).flex_1());
         let toolbar = h_flex()
             .flex_none()
-            .h(px(sidebar::TOP_ROW))
-            .px_3()
+            .h(px(56.))
+            .pr_3()
+            .pl(px(if self.nav_hidden { 88. } else { 12. }))
             .gap_3()
             .items_center()
+            .children(
+                self.nav_hidden
+                    .then(|| nav_toggle("settings-nav-show", "Show Sidebar", cx)),
+            )
             .child(
                 pill_button(
                     Button::new("settings-close")
@@ -1886,30 +1913,14 @@ impl Render for SettingsView {
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
             )
             .child(
-                v_flex()
+                div()
+                    .id("settings-title")
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .id("settings-title")
-                            .text_size(fonts::ui(cx, 15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title)
-                            .test_support(),
-                    )
-                    .child(
-                        div()
-                            .overflow_hidden()
-                            .text_size(fonts::ui(cx, 11.))
-                            .text_color(muted)
-                            .child(format!("Settings {}", self.context())),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(fonts::ui(cx, 12.))
-                    .text_color(muted)
-                    .child("Esc closes settings"),
+                    .text_size(fonts::ui(cx, 15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title)
+                    .test_support(),
             );
         // The traffic lights sit over the nav's top row, as over the rail.
         let nav_top = match window.is_fullscreen() {
@@ -1932,24 +1943,27 @@ impl Render for SettingsView {
             }))
             .size_full()
             .debug_selector(|| "settings-modal".into())
-            .child(
+            .children((!self.nav_hidden).then(|| {
                 // The nav is the sessions panel's place: glass, as tall as the window.
                 div()
                     .flex_none()
                     .h_full()
-                    .p_1()
+                    .p_2()
                     .pr_0()
                     .relative()
-                    .child(aurora::panel_shadow([4., 0., 4., 4.], cx))
+                    .child(aurora::panel_shadow([8., 0., 8., 8.], cx))
                     .child(
-                        aurora::card(false, cx)
-                            .bg(aurora::glass(cx))
+                        aurora::glass_edge(aurora::card(false, cx).bg(aurora::glass(cx)), cx)
                             .w(px(NAV_WIDTH))
                             .h_full()
                             .child(
                                 v_flex()
                                     .size_full()
-                                    .child(nav_top.flex_none().child(search))
+                                    .child(
+                                        nav_top.flex_none().gap(px(8.)).child(search).child(
+                                            nav_toggle("settings-nav-hide", "Hide Sidebar", cx),
+                                        ),
+                                    )
                                     .child(
                                         v_flex()
                                             .id("settings-nav")
@@ -1961,29 +1975,21 @@ impl Render for SettingsView {
                                             .children(nav),
                                     ),
                             ),
-                    ),
-            )
+                    )
+            }))
             .child(
-                div().flex_1().min_w_0().h_full().p_1().child(
-                    aurora::card(false, cx).size_full().child(
-                        v_flex().size_full().child(toolbar).child(match extensions {
-                            true => v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .min_h_0()
-                                .children(extensions_banner.map(|b| div().px_4().pb_3().child(b)))
-                                .children(self.data.extensions.clone())
-                                .into_any_element(),
-                            false => v_flex()
+                div().flex_1().min_w_0().h_full().p_2().child(
+                    div().size_full().child(
+                        v_flex().size_full().child(toolbar).child(
+                            v_flex()
                                 .id("settings-content")
                                 .flex_1()
                                 .min_h_0()
                                 .overflow_y_scroll()
                                 .bg(campo::recessed(cx))
                                 .child(body)
-                                .test_support()
-                                .into_any_element(),
-                        }),
+                                .test_support(),
+                        ),
                     ),
                 ),
             )
@@ -2027,7 +2033,6 @@ mod tests {
             settings: Settings::default(),
             error: error.map(Into::into),
             notice: None,
-            context: String::new(),
             agents: Vec::new(),
             project_default: None,
             extensions: None,
@@ -2387,30 +2392,6 @@ mod tests {
         assert!(cx.debug_bounds("sidebar").is_some());
     }
 
-    #[gpui_kit::test]
-    fn title_names_the_agent_and_the_project(cx: &mut TestAppContext) {
-        let (workspace, cx, _dir) = fake_ws(cx, "");
-        workspace.update_in(cx, |w, window, cx| {
-            w.open_settings(Section::Ai, None, window, cx)
-        });
-        let project = workspace.read_with(cx, |w, _| w.project.clone());
-        let name = crate::workspace::folder_name(&project);
-        let shown = view(&workspace, cx).read_with(cx, |v, _| v.context().to_string());
-        assert_eq!(shown, format!("(fake · {name})"));
-    }
-
-    #[gpui_kit::test]
-    fn title_without_an_agent_is_the_project(cx: &mut TestAppContext) {
-        let (workspace, cx, _dir) = settings_ws(cx);
-        workspace.update_in(cx, |w, window, cx| {
-            w.open_settings(Section::Ai, None, window, cx)
-        });
-        let project = workspace.read_with(cx, |w, _| w.project.clone());
-        let name = crate::workspace::folder_name(&project);
-        let shown = view(&workspace, cx).read_with(cx, |v, _| v.context().to_string());
-        assert_eq!(shown, format!("({name})"));
-    }
-
     #[test]
     fn nav_groups_match_the_spec() {
         use Section::*;
@@ -2423,7 +2404,7 @@ mod tests {
                 "Claude",
                 &[Plugins, Mcp, Skills, Instructions, Agents, Hooks],
             ),
-            ("Other agents", &[Codex, Copilot, Antigravity]),
+            ("Other Agents", &[Codex, Copilot, Antigravity]),
         ];
         assert_eq!(super::NAV, want);
     }
@@ -2876,7 +2857,9 @@ mod tests {
         let (_ws, cx, dir) = edit_font(cx, None, 1, "18");
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
-        wait_until(cx, "the size applied", |cx| ui_size(cx) == (18., px(18.)));
+        wait_until(cx, "the size applied", |cx| {
+            ui_size(cx) == (18., px(18. * crate::appearance::REM_SCALE))
+        });
         assert_eq!(settings_file(&dir), "[interface]\nfont_size = 18.0\n");
     }
 

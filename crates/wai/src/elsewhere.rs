@@ -282,7 +282,7 @@ mod tests {
         let home = tmp.path().join("home");
         workspace.update(cx, |w, _| w.claude_home = home);
         load_history(&workspace, n, cx);
-        click("tab-history", cx);
+        click("seg-history", cx);
         (workspace, cx, tmp)
     }
 
@@ -339,7 +339,7 @@ mod tests {
         click(("open-close", 0usize), cx);
         wait_until(cx, "it closed", |cx| ids(&workspace, cx).is_empty());
         fresh(&tmp.path().join("home"), "session-1");
-        click("tab-history", cx);
+        click("seg-history", cx);
         click(("history", 1usize), cx);
         wait_until(cx, "the session", |cx| {
             assert!(!asking(cx), "it asked");

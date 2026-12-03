@@ -2,24 +2,25 @@
 //! the global actions. On macOS it is the title bar of the main panel; the rail holds the traffic
 //! lights.
 
-use gpui_kit::base::Selectable as _;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Icon, IconName, Sizable as _, TitleBar, h_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_ext::Bar;
-use wai_ext::panel::clamp;
 
 use crate::agents_view::status_label;
 use crate::app::{OpenPalette, ToggleAgents, ToggleSidebar, ToggleTerminal};
 use crate::appearance::fonts;
 use crate::aurora;
 use crate::bars::{TOP_ITEMS, drawn, ext_item, hide_entries, hide_menu};
+use crate::campo;
 use crate::chat::TurnState;
 use crate::chat::elapsed;
-use crate::sidebar::{TOP_ROW, draft_title, session_title};
+use crate::sidebar::{draft_title, session_title};
 use crate::workspace::{Pane, Workspace, folder_name};
 
 /// The title of the focused pane: its session's, a draft's, else the project's.
@@ -31,13 +32,69 @@ fn pane_title(pane: Option<&Pane>, project: &std::path::Path, cx: &App) -> Strin
     }
 }
 
+/// The toolbar's height: the main panel's 4 px inset above it and the cards' 4 px below make it
+/// the mockup's 56 px `--toolbar-h`.
+pub(crate) const TOOLBAR_H: f32 = 48.;
+
+/// A glass capsule for toolbar buttons (the mockup's `.capsule`): 38 px, fully rounded.
+fn capsule(cx: &App) -> Div {
+    h_flex()
+        .flex_none()
+        .h(px(38.))
+        .px(px(2.))
+        .rounded_full()
+        .bg(campo::glass(cx))
+        .border_1()
+        .border_color(aurora::borda(cx))
+        .shadow_sm()
+}
+
+/// An icon button of a capsule (`.tb-btn`): 34 px, round, 16 px glyph; `pressed` is the accent.
+fn tb_button(
+    id: &'static str,
+    icon: Lucide,
+    label: impl Into<SharedString>,
+    pressed: bool,
+    cx: &App,
+) -> impl StatefulInteractiveElement + IntoElement {
+    let label: SharedString = label.into();
+    let (ring, hover) = (cx.theme().ring, cx.theme().list_hover);
+    let color = match pressed {
+        true => aurora::ceu(cx),
+        false => aurora::tinta_2(cx),
+    };
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(34.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(transparent_black())
+        .cursor_pointer()
+        .text_color(color)
+        .hover(move |el| el.bg(hover))
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .tab_index(0)
+        .focus_visible(move |el| el.border_color(ring))
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        .child(Icon::new(icon).with_size(px(16.)))
+        .test_support()
+}
+
 impl Workspace {
     pub(crate) fn render_top_bar(&self, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
         let needs_you = (self.visible_sessions())
             .filter(|session| *session.read(cx).status() == TurnState::NeedsYou)
             .count();
         let pane = self.panes.get(self.focused_pane);
-        let title = pane_title(pane, &self.project, cx);
+        let title = match self.extensions_open {
+            true => "Extensions".to_string(),
+            false => pane_title(pane, &self.project, cx),
+        };
         let session = pane.and_then(Pane::session).map(|s| s.read(cx));
         let branch = session
             .and_then(|s| s.head.as_ref())
@@ -49,6 +106,13 @@ impl Workspace {
                 Some(at) => format!("{said} {}", elapsed(at.elapsed().as_secs())),
                 None => said.to_string(),
             })
+        });
+        // What the pane header used to float over the transcript: the context and the cost.
+        let usage = session.and_then(|s| s.model.usage.as_ref()).map(|u| {
+            (
+                crate::chat::usage_label(u),
+                u.cost_usd.map(crate::chat::cost_label),
+            )
         });
         let working = matches!(session.map(|s| s.status()), Some(TurnState::Working));
         let accent = aurora::ceu(cx);
@@ -81,9 +145,12 @@ impl Workspace {
             .gap(px(6.))
             .child(Icon::new(IconName::Folder).with_size(px(12.)))
             .child(div().min_w_0().truncate().child(folder_name(&self.project)));
-        let capsule = aurora::pill(cx)
-            .h(px(38.))
+        let status_capsule = capsule(cx)
             .px(px(14.))
+            .gap(px(6.))
+            .text_size(fonts::ui(cx, 12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(aurora::tinta_2(cx))
             .debug_selector(|| "topbar-status".into())
             .min_w_0()
             .overflow_hidden()
@@ -96,7 +163,21 @@ impl Workspace {
                     .child(Icon::new(IconName::ChevronRight).with_size(px(10.)))
                     .child(div().max_w(px(160.)).truncate().child(b))
             }))
-            .children(status);
+            .children(status)
+            .children(usage.map(|(context, cost)| {
+                h_flex()
+                    .flex_none()
+                    .gap(px(6.))
+                    .text_color(aurora::nevoa(cx))
+                    .child(div().id("session-usage").child(context).test_support())
+                    .children(cost.map(|cost| {
+                        div()
+                            .id("session-cost")
+                            .aria_label(cost.clone())
+                            .child(cost)
+                            .test_support()
+                    }))
+            }));
         // Clipped: in a very narrow window the title gives way, not the actions.
         let left = h_flex()
             .flex_1()
@@ -107,6 +188,9 @@ impl Workspace {
             .when(self.sidebar_hidden, |el| el.child(self.sidebar_button(cx)))
             .child(
                 div()
+                    .id("topbar-title")
+                    .aria_label(title.clone())
+                    .test_support()
                     .min_w_0()
                     .truncate()
                     .text_size(fonts::ui(cx, 15.))
@@ -115,46 +199,55 @@ impl Workspace {
                     .child(title),
             );
 
-        let palette = Button::new("topbar-palette")
-            .ghost()
-            .small()
-            .icon(IconName::Search)
-            .tooltip("Search and run commands…")
-            .accessibility_label("Search and run commands…")
+        let palette = tb_button(
+            "topbar-palette",
+            Lucide::Search,
+            "Search and run commands…",
+            false,
+            cx,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.open_palette(&OpenPalette, window, cx)));
+        let terminal = tb_button(
+            "topbar-terminal",
+            Lucide::Terminal,
+            "Toggle terminal",
+            self.terminal_visible,
+            cx,
+        )
+        .on_click(
+            cx.listener(|this, _, window, cx| this.toggle_terminal(&ToggleTerminal, window, cx)),
+        );
+        // Only while Agents is on the right: shows or hides its panel; the tooltip says how many
+        // need the user.
+        let agents = self.agents_right.then(|| {
+            let label = match needs_you {
+                0 => "Toggle agents".to_string(),
+                1 => "Toggle agents · 1 needs you".to_string(),
+                n => format!("Toggle agents · {n} need you"),
+            };
+            tb_button(
+                "topbar-agents",
+                Lucide::PanelRight,
+                label,
+                !self.agents_collapsed,
+                cx,
+            )
             .on_click(
-                cx.listener(|this, _, window, cx| this.open_palette(&OpenPalette, window, cx)),
-            );
-        let terminal =
-            Button::new("topbar-terminal")
-                .ghost()
-                .small()
-                .icon(IconName::SquareTerminal)
-                .tooltip("Toggle terminal")
-                .accessibility_label("Toggle terminal")
-                .selected(self.terminal_visible)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.toggle_terminal(&ToggleTerminal, window, cx)
-                }));
-        // Only while Agents is on the right: shows or hides its panel, with how many need the user.
-        let agents =
-            self.agents_right.then(|| {
-                let label = match needs_you {
-                    0 => "Toggle agents".to_string(),
-                    1 => "Toggle agents · 1 needs you".to_string(),
-                    n => format!("Toggle agents · {n} need you"),
-                };
-                Button::new("topbar-agents")
-                    .ghost()
-                    .small()
-                    .icon(IconName::PanelRight)
-                    .when(needs_you > 0, |el| el.label(needs_you.to_string()))
-                    .tooltip(label.clone())
-                    .accessibility_label(label)
-                    .selected(!self.agents_collapsed)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_agents(&ToggleAgents, window, cx)
-                    }))
-            });
+                cx.listener(|this, _, window, cx| this.toggle_agents(&ToggleAgents, window, cx)),
+            )
+        });
+        // The extensions' items first, in a capsule of their own; then one capsule for the
+        // terminal, the palette and the inspector.
+        let own_items = [
+            self.shown("wai.terminal")
+                .then(|| terminal.into_any_element()),
+            self.shown("wai.palette")
+                .then(|| palette.into_any_element()),
+            agents
+                .filter(|_| self.shown("wai.agents-toggle"))
+                .map(|agents| agents.into_any_element()),
+        ];
+        let own_items: Vec<_> = own_items.into_iter().flatten().collect();
         let right = h_flex()
             .debug_selector(|| "topbar-actions".into())
             // The title bar moves the window on a press anywhere in it, then a 1 px move, and
@@ -164,12 +257,17 @@ impl Workspace {
             .w_0()
             .min_w(px(160.))
             .justify_end()
-            .gap_1()
-            .children(ext_items)
-            .children(self.templates_menu(cx))
-            .children(self.shown("wai.palette").then_some(palette))
-            .children(self.shown("wai.terminal").then_some(terminal))
-            .children(agents.filter(|_| self.shown("wai.agents-toggle")));
+            .gap(px(8.))
+            .children((!ext_items.is_empty()).then(|| {
+                capsule(cx)
+                    .debug_selector(|| "topbar-items".into())
+                    .children(ext_items)
+            }))
+            .children((!own_items.is_empty()).then(|| {
+                capsule(cx)
+                    .debug_selector(|| "topbar-capsule".into())
+                    .children(own_items)
+            }));
         let mut own = vec![
             ("wai.status", "Agent status"),
             ("wai.palette", "Command palette"),
@@ -191,10 +289,11 @@ impl Workspace {
             .flex_1()
             .h_full()
             .gap_3()
-            .pr_2()
+            .pl(px(10.))
+            .pr_1()
             .items_center()
             .child(left)
-            .child(div().min_w_0().child(capsule))
+            .child(div().min_w_0().child(status_capsule))
             .child(right)
             .test_support()
             .context_menu(move |menu, _, _| hide_menu(menu, &entries, &hidden, workspace.clone()));
@@ -203,11 +302,15 @@ impl Workspace {
             TitleBar::new()
                 .bg(transparent_black())
                 .pl_0()
-                .h(px(TOP_ROW))
+                .h(px(TOOLBAR_H))
                 .child(bar)
                 .into_any_element()
         } else {
-            h_flex().h(px(TOP_ROW)).pl_3().child(bar).into_any_element()
+            h_flex()
+                .h(px(TOOLBAR_H))
+                .pl_3()
+                .child(bar)
+                .into_any_element()
         }
     }
 
@@ -222,41 +325,5 @@ impl Workspace {
             .on_click(
                 cx.listener(|this, _, window, cx| this.toggle_sidebar(&ToggleSidebar, window, cx)),
             )
-    }
-
-    /// "New from template", while there are templates (an extension's too).
-    fn templates_menu(&self, cx: &Context<Workspace>) -> Option<impl IntoElement + use<>> {
-        let templates = self.all_templates(cx);
-        if templates.is_empty() {
-            return None;
-        }
-        // One line each.
-        let names: Vec<_> = (templates.iter())
-            .map(|t| clamp(&t.name, crate::palette::TITLE_CHARS))
-            .collect();
-        let workspace = cx.entity().downgrade();
-        let menu = Button::new("sidebar-templates")
-            .ghost()
-            .small()
-            .icon(IconName::FileText)
-            .tooltip("New from template")
-            .accessibility_label("New from template")
-            .dropdown_menu(move |menu, _, _| {
-                names.iter().enumerate().fold(menu, |menu, (ix, name)| {
-                    let workspace = workspace.clone();
-                    menu.item(
-                        PopupMenuItem::new(name.clone()).on_click(move |_, window, cx| {
-                            workspace
-                                .update(cx, |w, cx| w.start_template(ix, window, cx))
-                                .ok();
-                        }),
-                    )
-                })
-            });
-        Some(
-            div()
-                .debug_selector(|| "sidebar-templates".into())
-                .child(menu),
-        )
     }
 }

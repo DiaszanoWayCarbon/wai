@@ -9,6 +9,7 @@ use wai_terminal::{
 
 use crate::app::{CopySelection, Paste};
 use crate::appearance::fonts;
+use crate::aurora;
 
 /// Emitted when the shell's title changes.
 pub struct TerminalChanged;
@@ -276,6 +277,11 @@ pub(crate) fn color(Rgb(r, g, b): Rgb) -> Hsla {
     rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)).into()
 }
 
+/// The terminal's ground: the recessed fill (C's `paper-4`) in either theme.
+pub(crate) fn ground(cx: &App) -> Hsla {
+    aurora::noite(cx).blend(aurora::vidro(cx))
+}
+
 impl EventEmitter<TerminalChanged> for TerminalView {}
 
 impl Render for TerminalView {
@@ -288,7 +294,7 @@ impl Render for TerminalView {
         let cell_width = text_system
             .advance(text_system.resolve_font(&font), font_size, 'm')
             .map_or(px(8.), |advance| advance.width);
-        let (fg, bg) = (color(DEFAULT_FG), color(DEFAULT_BG));
+        let (fg, bg) = (aurora::tinta_2(cx), ground(cx));
 
         let rows = self.snapshot.rows.iter().map(|row| {
             let mut text = String::new();
@@ -311,7 +317,11 @@ impl Render for TerminalView {
                             },
                             ..font.clone()
                         },
-                        color: color(run.fg),
+                        color: if run.fg == DEFAULT_FG {
+                            fg
+                        } else {
+                            color(run.fg)
+                        },
                         background_color: (run.bg != DEFAULT_BG).then(|| color(run.bg)),
                         underline: run.underline.then(|| UnderlineStyle {
                             thickness: px(1.),

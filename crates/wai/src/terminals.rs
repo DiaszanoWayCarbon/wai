@@ -3,10 +3,10 @@ use gpui_kit::*;
 
 use crate::app::{CloseTerminal, NewTerminal, NextTerminal, PrevTerminal, ToggleTerminal};
 use crate::appearance::fonts;
+use crate::aurora;
 use crate::campo;
-use crate::terminal_view::{TerminalChanged, TerminalView, color};
+use crate::terminal_view::{TerminalChanged, TerminalView};
 use crate::workspace::Workspace;
-use wai_terminal::DEFAULT_FG;
 
 pub(crate) const MAX_TERMINALS: usize = 8;
 
@@ -58,8 +58,8 @@ impl Workspace {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        // The card is navy in both themes, so the strip uses the terminal's own colours.
-        let fg = color(DEFAULT_FG);
+        let fg = aurora::tinta_2(cx);
+        let selected = aurora::noite_2(cx);
         let tabs = self.terminals.iter().enumerate().map(|(ix, tab)| {
             let label = tab_label(tab.number, tab.view.read(cx).title());
             let active = ix == self.active_terminal;
@@ -89,7 +89,7 @@ impl Workspace {
                     cx.listener(move |this, _, window, cx| this.select_terminal(ix, window, cx)),
                 );
             if active {
-                chip = chip.bg(fg.alpha(0.14));
+                chip = chip.bg(selected).border_1().border_color(aurora::borda(cx));
             }
             // Registers the id so tests can find and click it (a Button does it itself).
             chip.test_support()

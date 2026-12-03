@@ -37,10 +37,66 @@ pub struct DiffView {
     /// The file and the line its first change is on.
     at: (PathBuf, u32),
     label: SharedString,
-    lines: Vec<SharedString>,
+    rows: Vec<DiffRow>,
     truncated: bool,
     added: usize,
     removed: usize,
+}
+
+/// A row of the shown diff: the hunk headers become gaps, each line gets its number.
+enum DiffRow {
+    /// Lines of the file are skipped here.
+    Gap,
+    Line {
+        /// The old line number of a removal, else the new one.
+        number: usize,
+        sign: char,
+        text: SharedString,
+    },
+}
+
+/// `@@ -a,b +c,d @@` as `(a, c)`.
+fn hunk_start(header: &str) -> Option<(usize, usize)> {
+    let mut parts = header.split_whitespace().skip(1);
+    let start = |part: Option<&str>, sign: char| {
+        let n = part?.strip_prefix(sign)?;
+        n.split(',').next()?.parse().ok()
+    };
+    Some((start(parts.next(), '-')?, start(parts.next(), '+')?))
+}
+
+fn diff_rows(lines: &[SharedString]) -> Vec<DiffRow> {
+    let (mut old, mut new) = (1, 1);
+    let mut rows = Vec::new();
+    for line in lines {
+        if let Some((o, n)) = line.starts_with("@@").then(|| hunk_start(line)).flatten() {
+            (old, new) = (o.max(1), n.max(1));
+            if !rows.is_empty() {
+                rows.push(DiffRow::Gap);
+            }
+            continue;
+        }
+        let mut chars = line.chars();
+        let sign = chars.next().unwrap_or(' ');
+        let text: SharedString = chars.as_str().to_string().into();
+        let number = match sign {
+            '-' => {
+                old += 1;
+                old - 1
+            }
+            '+' => {
+                new += 1;
+                new - 1
+            }
+            _ => {
+                old += 1;
+                new += 1;
+                new - 1
+            }
+        };
+        rows.push(DiffRow::Line { number, sign, text });
+    }
+    rows
 }
 
 impl DiffView {
@@ -71,7 +127,7 @@ impl DiffView {
             removed,
             at: (diff.path.clone(), line),
             label: wai_settings::shown(diff.path.strip_prefix(cwd).unwrap_or(&diff.path)).into(),
-            lines,
+            rows: diff_rows(&lines),
             truncated,
         }
     }
@@ -86,18 +142,45 @@ impl DiffView {
         cx: &App,
     ) -> impl IntoElement + use<> {
         let (added, removed) = (aurora::ok(cx), aurora::erro(cx));
-        let lines = self.lines.iter().map(|line| {
-            let row = div()
-                .px_2()
-                .whitespace_nowrap()
-                .text_color(aurora::tinta(cx));
-            match line.as_bytes().first() {
-                Some(b'+') => row.bg(added.alpha(0.16)),
-                Some(b'-') => row.bg(removed.alpha(0.14)),
-                Some(b'@') => row.text_color(aurora::nevoa(cx)),
-                _ => row,
+        let rows = self.rows.iter().map(|row| match row {
+            DiffRow::Gap => div()
+                .h(px(20.))
+                .pl(px(44.))
+                .text_color(aurora::nevoa(cx))
+                .child("⋯"),
+            DiffRow::Line { number, sign, text } => {
+                let (tint, ink) = match sign {
+                    '+' => (Some(added.alpha(0.16)), added),
+                    '-' => (Some(removed.alpha(0.14)), removed),
+                    _ => (None, aurora::tinta_2(cx)),
+                };
+                let sign_ink = if tint.is_some() {
+                    ink
+                } else {
+                    aurora::nevoa(cx)
+                };
+                h_flex()
+                    .h(px(20.))
+                    .whitespace_nowrap()
+                    .when_some(tint, |el, tint| el.bg(tint))
+                    .child(
+                        div()
+                            .w(px(44.))
+                            .flex_none()
+                            .pr_2()
+                            .text_right()
+                            .text_color(aurora::nevoa(cx))
+                            .child(number.to_string()),
+                    )
+                    .child(
+                        div()
+                            .w(px(18.))
+                            .flex_none()
+                            .text_color(sign_ink)
+                            .child(sign.to_string()),
+                    )
+                    .child(div().text_color(ink).child(text.clone()))
             }
-            .child(line.clone())
         });
         let link = |id: &'static str| {
             let (on_open, at) = (on_open.clone(), self.at.clone());
@@ -133,9 +216,9 @@ impl DiffView {
         });
         let file = h_flex()
             .gap_2()
-            .px_2()
-            .py(px(6.))
-            .bg(aurora::vidro(cx))
+            .pl_3()
+            .pr_1()
+            .py_1()
             .border_b_1()
             .border_color(aurora::borda(cx))
             .text_size(fonts::chat_code(cx, 12.))
@@ -158,17 +241,15 @@ impl DiffView {
         v_flex()
             .id(id)
             .rounded(px(10.))
-            .border_1()
-            .border_color(aurora::borda(cx))
-            .bg(campo::recessed(cx))
+            .bg(crate::terminal_view::ground(cx))
             .overflow_hidden()
             .child(file)
             .child(
                 v_flex()
-                    .py_1()
+                    .pb_1()
                     .font_family(fonts::chat_code_family(cx))
                     .text_size(fonts::chat_code(cx, 12.))
-                    .children(lines),
+                    .children(rows),
             )
             .when(self.truncated, |el| {
                 el.child(
@@ -193,79 +274,78 @@ fn button_id(kind: ChoiceKind) -> &'static str {
     }
 }
 
-/// The sheet the permission and question cards share: opaque `noite`, hairline, radius 16,
-/// a lifted shadow, a `brasa` tile and the `title`.
-pub(super) fn frame(title: impl Into<SharedString>, cx: &App) -> Div {
+/// The sheet the permission and question cards share (`.sheet`): `noite_2`, radius 16, the
+/// sheet shadow, a 32 px `brasa` tile with `icon`, the `title` and an optional `subtitle`.
+pub(super) fn frame(
+    title: impl Into<SharedString>,
+    subtitle: Option<SharedString>,
+    icon: Icon,
+    cx: &App,
+) -> Div {
     let tile = div()
         .flex_none()
-        .size(px(28.))
+        .size(px(32.))
         .rounded(px(8.))
         .flex()
         .items_center()
         .justify_center()
         .bg(aurora::brasa(cx))
         .text_color(aurora::on_boreal(cx))
-        .child(Icon::new(IconName::Bell).size(px(16.)));
-    let heading = h_flex().gap_3().child(tile).child(
-        div()
+        .child(icon.size(px(18.)));
+    let heading = h_flex().gap_3().items_start().child(tile).child(
+        v_flex()
             .min_w_0()
-            .text_size(fonts::chat(cx, 14.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(aurora::tinta(cx))
-            .child(title.into()),
+            .gap(px(2.))
+            .child(
+                div()
+                    .text_size(fonts::chat(cx, 13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(aurora::tinta(cx))
+                    .child(title.into()),
+            )
+            .children(subtitle.map(|text| {
+                div()
+                    .text_size(fonts::chat(cx, 13.))
+                    .text_color(aurora::tinta_2(cx))
+                    .child(text)
+            })),
     );
+    let ink = aurora::tinta(cx);
     v_flex()
         .gap_3()
         .p_4()
         .rounded(px(16.))
-        .border_1()
-        .border_color(aurora::borda_forte(cx))
-        .bg(aurora::noite(cx))
+        .bg(aurora::noite_2(cx))
         .shadow(vec![
-            BoxShadow::new(px(0.), px(8.), aurora::shadow(cx).alpha(0.18))
-                .blur_radius(px(12.))
-                .spread_radius(px(-6.)),
+            BoxShadow::new(px(0.), px(0.), ink.alpha(0.14)).spread_radius(px(0.5)),
+            BoxShadow::new(px(0.), px(12.), aurora::shadow(cx).alpha(0.3)).blur_radius(px(40.)),
         ])
         .child(heading)
 }
 
-/// An action: a capsule. Allow Once is the one blue primary; Reject is grey with a red label.
-/// `key` is the number that answers it from the prompt box.
-fn action(choice: &PermissionChoice, key: Option<usize>, primary: bool, cx: &App) -> Button {
-    let reject = matches!(
-        choice.kind,
-        ChoiceKind::RejectOnce | ChoiceKind::RejectAlways
-    );
+/// An action: a capsule, grey; Allow Once is the one blue default. The label is the agent's.
+fn action(choice: &PermissionChoice, primary: bool, cx: &App) -> Button {
     // The name is a child, not the label: it is the accessible name only when given as one.
     let button = Button::new(button_id(choice.kind)).accessibility_label(choice.name.clone());
-    let button = match (primary, reject) {
-        (true, _) => campo::primary(button, cx),
-        (false, true) => campo::danger(button, cx),
-        (false, false) => campo::button(button, cx),
+    let button = match primary {
+        true => campo::primary(button, cx),
+        false => campo::button(button, cx),
     };
-    let hint = key.map(|n| {
-        div()
-            .text_size(fonts::ui(cx, 11.))
-            .opacity(0.7)
-            .child((n + 1).to_string())
-    });
-    button.rounded_full().child(
-        h_flex()
-            .gap(px(6.))
-            .child(choice.name.clone())
-            .children(hint),
-    )
+    button.rounded_full().child(choice.name.clone())
 }
 
-/// A waiting request: title, one file's diff preview (the `pager` flips between files) and
-/// the actions, numbered when `numbered` (the keys 1 to 4 answer them).
+/// A waiting request: title, one file's diff preview (the `pager` flips between files) and the
+/// actions. A request with diffs reads "{agent} wants to edit N files" over the agent's own
+/// title; the keys 1 to 4 answer the options in order when `keys` (the top card).
+#[allow(clippy::too_many_arguments)]
 pub fn card(
+    agent: &str,
     request: &PermissionRequest,
     diffs: &[DiffView],
     pager: Pager,
     on_choose: OnChoose,
     on_open: &OnOpen,
-    numbered: bool,
+    keys: bool,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let allow = (request.options.iter()).position(|c| c.kind == ChoiceKind::AllowOnce);
@@ -273,38 +353,59 @@ pub fn card(
     let button = |n: usize, c: &PermissionChoice| {
         let on_choose = on_choose.clone();
         let choice = c.clone();
-        action(c, numbered.then_some(n), allow == Some(n), cx)
+        action(c, allow == Some(n), cx)
             .on_click(move |_, window, cx| on_choose(&choice, window, cx))
     };
-    let of = |kind| {
-        request
-            .options
-            .iter()
-            .enumerate()
-            .filter(move |(_, c)| c.kind == kind)
+    // Reject Always on the left; the rest on the right as Reject, Allow Always, Allow Once.
+    let rank = |kind| match kind {
+        ChoiceKind::RejectOnce => 0,
+        ChoiceKind::AllowAlways => 1,
+        ChoiceKind::AllowOnce => 2,
+        ChoiceKind::RejectAlways => 3,
     };
-    let is_reject_always = |c: &PermissionChoice| c.kind == ChoiceKind::RejectAlways;
-    // Reject Always on the left, the rest on the right, the primary last.
-    let left = of(ChoiceKind::RejectAlways).map(|(n, c)| button(n, c));
-    let right = request
-        .options
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| !is_reject_always(c))
+    let left = (request.options.iter().enumerate())
+        .filter(|(_, c)| c.kind == ChoiceKind::RejectAlways)
         .map(|(n, c)| button(n, c));
+    let mut rest: Vec<_> = (request.options.iter().enumerate())
+        .filter(|(_, c)| c.kind != ChoiceKind::RejectAlways)
+        .collect();
+    rest.sort_by_key(|(_, c)| rank(c.kind));
+    let right = rest.into_iter().map(|(n, c)| button(n, c));
+    let hint = div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .px_1()
+        .text_size(fonts::chat(cx, 12.))
+        .text_color(aurora::nevoa(cx))
+        .child(match keys {
+            true => "Return allows once, Esc rejects, 1-4 answer",
+            false => "",
+        });
     let actions = h_flex()
         .gap_2()
         .child(h_flex().gap_2().children(left))
-        .child(div().flex_1())
+        .child(hint)
         .child(h_flex().gap_2().children(right));
-    let hint = numbered.then(|| {
-        div()
-            .text_size(fonts::chat(cx, 12.))
-            .text_color(aurora::nevoa(cx))
-            .child("Return allows once, Esc rejects, or press a number")
-    });
     let total = diffs.len();
-    frame(request.title.clone(), cx)
+    let (title, subtitle) = match total {
+        0 => (request.title.clone(), None),
+        n => {
+            let files = if n == 1 { "file" } else { "files" };
+            (
+                format!(
+                    "{} wants to edit {n} {files}",
+                    wai_settings::agent_label(agent)
+                ),
+                Some(request.title.clone().into()),
+            )
+        }
+    };
+    let icon = match total {
+        0 => Icon::new(IconName::Bell),
+        _ => Icon::new(gpui_kit::assets::IconName::FilePen),
+    };
+    frame(title, subtitle, icon, cx)
         .id(("waiting-permission", request.id))
         .children(diffs.get(page).map(|diff| {
             let pager = (total > 1).then_some(Pager {
@@ -315,7 +416,6 @@ pub fn card(
             diff.render(("diff", page).into(), on_open, pager, cx)
         }))
         .child(actions)
-        .children(hint)
 }
 
 /// A closed card in the list: its title, then the answer.

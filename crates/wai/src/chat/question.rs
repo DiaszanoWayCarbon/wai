@@ -8,7 +8,9 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Map, Value};
@@ -153,7 +155,9 @@ pub fn card(
 ) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let id = request.id;
-    let card = super::permission::frame(request.message.clone(), cx).id(("waiting-question", id));
+    let card =
+        super::permission::frame(request.message.clone(), None, Icon::new(IconName::Bell), cx)
+            .id(("waiting-question", id));
     let form = forms
         .entry(id)
         .or_insert_with(|| QuestionForm::new(&request.fields, window, cx));

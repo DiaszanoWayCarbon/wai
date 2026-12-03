@@ -98,7 +98,7 @@ mod tests {
         cx.update(|cx| {
             assert_eq!(ui(cx, 13.), px(16.5));
             assert_eq!(ui(cx, 12.), px(15.));
-            assert_eq!(cx.theme().font_size, px(20.));
+            assert_eq!(cx.theme().font_size, px(20. * crate::appearance::REM_SCALE));
         });
     }
 
@@ -107,9 +107,9 @@ mod tests {
         let mut settings = Settings::default();
         settings.interface.font_size = Some(20.);
         applied(cx, &settings);
-        cx.update(|cx| assert_eq!(cx.theme().font_size, px(20.)));
+        cx.update(|cx| assert_eq!(cx.theme().font_size, px(20. * crate::appearance::REM_SCALE)));
         applied(cx, &Settings::default());
-        cx.update(|cx| assert_eq!(cx.theme().font_size, px(16.)));
+        cx.update(|cx| assert_eq!(cx.theme().font_size, px(16. * crate::appearance::REM_SCALE)));
     }
 
     #[gpui_kit::test]

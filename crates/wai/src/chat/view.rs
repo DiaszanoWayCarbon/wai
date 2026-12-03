@@ -164,6 +164,8 @@ impl SelectItem for Choice {
 
 /// One conversation with an agent: the message list, the header and the prompt box.
 pub struct ChatSession {
+    /// The workspace shows more than one pane: the session draws its in-flow header.
+    pub(crate) in_split: bool,
     pub agent: String,
     pub id: String,
     /// When the agent last gave or loaded `id`: of two sessions with one id, the higher holds it.
@@ -273,7 +275,10 @@ impl ChatSession {
         let input = cx.new(|cx| {
             let mut input = TextareaState::new(window, cx)
                 .auto_grow(1, 8)
-                .placeholder(format!("Message {}…", wai_settings::agent_label(&agent)));
+                .placeholder(format!(
+                    "Steer {}, or type / for commands and @ for files",
+                    wai_settings::agent_label(&agent)
+                ));
             input.set_submit_on_enter(true, cx);
             input
         });
@@ -299,6 +304,7 @@ impl ChatSession {
             ];
         let mentions = cx.new(|_| Mentions::new(input.clone()));
         let mut this = Self {
+            in_split: false,
             model: ChatModel::default(),
             agent,
             bound: if started.id.is_empty() {
@@ -4183,7 +4189,10 @@ mod tests {
             let input = window.within("prompt-box").find("input-state");
             input.placeholder().map(str::to_owned)
         });
-        assert_eq!(placeholder.as_deref(), Some("Message fake…"));
+        assert_eq!(
+            placeholder.as_deref(),
+            Some("Steer fake, or type / for commands and @ for files")
+        );
         leave(&workspace, cx);
     }
 

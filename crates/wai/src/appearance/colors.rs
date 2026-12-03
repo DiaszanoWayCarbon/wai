@@ -27,6 +27,7 @@ pub(crate) const KEYS: &[&str] = &[
     "card_fill",
     "glass",
     "shadow",
+    "rim",
     "control.recessed",
     "control.glass",
     "control.glass_hover",
@@ -71,6 +72,8 @@ pub(crate) struct Palette {
     pub glass: Hsla,
     /// The ink of a panel's drop shadow.
     pub shadow: Hsla,
+    /// The lit top edge of a glass panel (`--color-rim`).
+    pub rim: Hsla,
     pub control_recessed: Hsla,
     pub control_glass: Hsla,
     pub control_glass_hover: Hsla,
@@ -133,6 +136,7 @@ impl Palette {
             card_fill: get("card_fill", c.background.opacity(0.84)),
             glass: get("glass", c.background),
             shadow: get("shadow", black.alpha(0.3)),
+            rim: get("rim", c.foreground.opacity(0.12)),
             control_recessed: get("control.recessed", black.alpha(0.2)),
             control_glass: get("control.glass", c.foreground.opacity(0.045)),
             control_glass_hover: get("control.glass_hover", c.foreground.opacity(0.09)),

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex};
+use gpui_kit::component::{Icon, Sizable as _, Size, WindowExt as _, h_flex};
 use gpui_kit::*;
 use wai_ext::panel::clamp;
 use wai_ext::{CommandSpec, ExtId};
@@ -14,10 +14,10 @@ use wai_settings::agent_label;
 
 use crate::app::{NewSession, OpenFolder, OpenPalette, ToggleSidebar, ToggleTerminal};
 use crate::appearance::fonts;
+use crate::aurora;
 use crate::settings_view::Section;
 use crate::sidebar::SidebarTab;
 use crate::workspace::Workspace;
-use crate::{aurora, campo};
 
 /// The groups with the rows whose label holds `query` (lowercase); a group with none goes.
 fn filter(groups: &[Group], query: &str) -> Vec<Group> {
@@ -123,14 +123,14 @@ impl Workspace {
     /// The palette's groups in order; empty ones are left out.
     pub(crate) fn palette(&self, cx: &App) -> Vec<Group> {
         let move_agents = match self.agents_right {
-            true => "Move Agents to the sidebar",
-            false => "Move Agents to the right",
+            true => "Move Agents to the Sidebar",
+            false => "Move Agents to the Right",
         };
         let wai = vec![
-            ("New session".into(), Entry::NewSession),
-            ("Toggle terminal".into(), Entry::ToggleTerminal),
-            ("Toggle sidebar".into(), Entry::ToggleSidebar),
-            ("Open folder…".into(), Entry::OpenFolder),
+            ("New Session".into(), Entry::NewSession),
+            ("Toggle Terminal".into(), Entry::ToggleTerminal),
+            ("Toggle Sidebar".into(), Entry::ToggleSidebar),
+            ("Open Folder…".into(), Entry::OpenFolder),
             ("Search".into(), Entry::Tab(SidebarTab::Search)),
             ("History".into(), Entry::Tab(SidebarTab::History)),
             ("Files".into(), Entry::Tab(SidebarTab::Files)),
@@ -138,7 +138,7 @@ impl Workspace {
             (move_agents.into(), Entry::MoveAgents),
             ("Extensions".into(), Entry::Extensions),
             ("Settings".into(), Entry::Settings),
-            ("Copy diagnostics".into(), Entry::CopyDiagnostics),
+            ("Copy Diagnostics".into(), Entry::CopyDiagnostics),
         ];
         let templates = (self.all_templates(cx).into_iter().enumerate())
             .map(|(ix, t)| (clamp(&t.name, TITLE_CHARS).into(), Entry::Template(ix)));
@@ -148,7 +148,7 @@ impl Workspace {
         });
         let agents = (self.registry.read(cx).names().into_iter()).map(|a| {
             let label = clamp(
-                &format!("New session with {}", agent_label(&a)),
+                &format!("New Session with {}", agent_label(&a)),
                 TITLE_CHARS,
             )
             .into();
@@ -204,12 +204,13 @@ impl Workspace {
                                 .w_full()
                                 .gap_2()
                                 .items_center()
-                                .child(Icon::new(icon).with_size(px(14.)).text_color(faint))
+                                .text_size(fonts::ui(cx, 14.))
+                                .child(Icon::new(icon).with_size(px(16.)).text_color(faint))
                                 .child(div().flex_1().min_w_0().truncate().child(text.clone()))
                                 .children(keys.map(|keys| {
                                     div()
                                         .flex_none()
-                                        .text_size(fonts::ui(cx, 12.))
+                                        .text_size(fonts::ui(cx, 11.))
                                         .text_color(faint)
                                         .child(keys)
                                 }))
@@ -225,46 +226,44 @@ impl Workspace {
                 .bg(gpui_kit::transparent_black())
                 .header(move |_, _, cx| {
                     let faint = aurora::nevoa(cx);
-                    let field = campo::field(h_flex(), false, cx)
-                        .h(px(36.))
-                        .rounded_full()
-                        .pl_3()
-                        .pr_2()
-                        .gap_2()
+                    // `.p-input`: 60 px, a rule under it, a 22 px query, Esc at the right.
+                    h_flex()
+                        .h(px(60.))
+                        .px(px(24.))
+                        .gap_3()
                         .items_center()
+                        .border_b_1()
+                        .border_color(aurora::borda_forte(cx))
                         .child(
                             Icon::new(Lucide::Search)
-                                .with_size(px(15.))
+                                .with_size(px(22.))
                                 .text_color(faint),
                         )
-                        .child(Input::new(&input).appearance(false).flex_1())
+                        .child(
+                            Input::new(&input)
+                                .appearance(false)
+                                .with_size(Size::Size(px(22. / 0.875)))
+                                .flex_1(),
+                        )
                         .child(
                             div()
                                 .text_size(fonts::ui(cx, 12.))
                                 .text_color(faint)
                                 .child("Esc"),
-                        );
-                    div().px_3().pt_3().pb_2().child(field)
+                        )
                 })
                 .footer(|_, _, cx| {
-                    let hint = |keys: &'static str, what: &'static str| {
-                        h_flex()
-                            .gap_1()
-                            .items_center()
-                            .child(campo::keycap(keys, cx))
-                            .child(what)
-                    };
                     h_flex()
-                        .px_3()
+                        .px(px(24.))
                         .py_2()
                         .gap_4()
                         .border_t_1()
-                        .border_color(aurora::borda(cx))
+                        .border_color(aurora::borda_forte(cx))
                         .text_size(fonts::ui(cx, 12.))
                         .text_color(aurora::nevoa(cx))
-                        .child(hint("↑↓", "to move"))
-                        .child(hint("Return", "to run"))
-                        .child(hint("Esc", "to close"))
+                        .child("\u{2191}\u{2193} to move")
+                        .child("Return to run")
+                        .child("Esc to close")
                 })
                 .on_confirm(move |ix, window, cx| {
                     let entry = (groups.get(ix.section))
@@ -280,9 +279,9 @@ impl Workspace {
                 .close_button(false)
                 .w(px(680.))
                 .margin_top(px(72.))
-                .rounded(px(16.))
+                .rounded(px(22.))
                 .p_0()
-                .bg(aurora::glass(cx))
+                .bg(aurora::noite_2(cx))
                 .border_color(aurora::borda_forte(cx))
                 .child(command)
         });
@@ -330,7 +329,6 @@ mod tests {
     use wai_settings::{Settings, Template};
 
     use crate::ext_host::tests::{bodies, install, log_path, logged, workspace_at};
-    use crate::settings_view::Section;
     use crate::sidebar::SidebarTab;
     use crate::workspace::Workspace;
     use crate::workspace::tests::{fake_settings, open};
@@ -395,18 +393,18 @@ mod tests {
                 (
                     "wai".into(),
                     strings(&[
-                        "New session",
-                        "Toggle terminal",
-                        "Toggle sidebar",
-                        "Open folder…",
+                        "New Session",
+                        "Toggle Terminal",
+                        "Toggle Sidebar",
+                        "Open Folder…",
                         "Search",
                         "History",
                         "Files",
                         "Agents",
-                        "Move Agents to the right",
+                        "Move Agents to the Right",
                         "Extensions",
                         "Settings",
-                        "Copy diagnostics"
+                        "Copy Diagnostics"
                     ])
                 ),
                 ("Templates".into(), strings(&["Release notes", "Triage"])),
@@ -416,7 +414,7 @@ mod tests {
                 ),
                 (
                     "Agents".into(),
-                    strings(&["New session with fake", "New session with sample/echo"])
+                    strings(&["New Session with fake", "New Session with sample/echo"])
                 ),
             ]
         );
@@ -429,9 +427,8 @@ mod tests {
         cx.simulate_keystrokes("secondary-shift-p");
         cx.simulate_input("extensions");
         cx.simulate_keystrokes("enter");
-        workspace.read_with(cx, |w, cx| {
-            let section = w.settings_view().map(|v| v.read(cx).section());
-            assert_eq!(section, Some(Section::Extensions));
+        workspace.read_with(cx, |w, _| {
+            assert!(w.extensions_open && w.settings_view().is_none());
         });
         cx.simulate_keystrokes("escape");
         assert!(!dialog(cx));
@@ -445,7 +442,7 @@ mod tests {
             assert_eq!(w.sidebar_tab, SidebarTab::Files);
         });
         let (_, wai) = labels(&workspace, cx).remove(0);
-        assert!(wai.contains(&"Move Agents to the sidebar".to_string()));
+        assert!(wai.contains(&"Move Agents to the Sidebar".to_string()));
         run("move agents", cx);
         assert!(workspace.read_with(cx, |w, _| !w.agents_right));
         cx.simulate_keystrokes("secondary-shift-p");
@@ -457,7 +454,7 @@ mod tests {
     fn palette_lists_copy_diagnostics(cx: &mut TestAppContext) {
         let (workspace, cx) = open(cx, Settings::default());
         let (_, wai) = labels(&workspace, cx).remove(0);
-        assert!(wai.contains(&"Copy diagnostics".to_string()));
+        assert!(wai.contains(&"Copy Diagnostics".to_string()));
     }
 
     /// A built-in shows its name, not its id.
@@ -469,10 +466,10 @@ mod tests {
         assert_eq!(
             agents,
             &[
-                "New session with Antigravity",
-                "New session with Claude",
-                "New session with Codex",
-                "New session with Copilot"
+                "New Session with Antigravity",
+                "New Session with Claude",
+                "New Session with Codex",
+                "New Session with Copilot"
             ]
         );
     }
@@ -522,7 +519,7 @@ mod tests {
         assert!(workspace.read_with(cx, |w, _| w.sessions.is_empty()));
     }
 
-    /// "New session with X" opens a draft of X; nothing starts.
+    /// "New Session with X" opens a draft of X; nothing starts.
     #[gpui_kit::test]
     fn palette_new_session_with_opens_a_draft(cx: &mut TestAppContext) {
         let mut settings = fake_settings("");

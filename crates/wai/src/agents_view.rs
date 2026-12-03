@@ -4,6 +4,7 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_agent::{ConfigCategory, PlanEntry, SubagentState};
 
@@ -227,9 +228,7 @@ impl AgentsView {
             .w_full()
             .h_auto()
             .p_2()
-            .border_1()
-            .border_color(aurora::borda(cx))
-            .text_sm()
+            .text_size(fonts::ui(cx, 13.))
             .child(body)
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ShowSession(open.clone()))));
         // The card drags its session onto a pane, as an Open row does (a `Button` cannot drag).
@@ -292,7 +291,30 @@ impl Workspace {
                 .tooltip(tip)
                 .accessibility_label(tip)
         };
-        let title = panel_title("Agents", cx)
+        let session = (self.agents_right)
+            .then(|| self.panes.get(self.focused_pane).and_then(Pane::session))
+            .flatten();
+        let context = session.and_then(|s| context_section(s.read(cx), cx));
+        let changes = session.and_then(|s| changes_section(s.read(cx), cx));
+        // On the right it is an inspector section (13 px heading under a rule); in the sidebar,
+        // the panel's own title.
+        let heading = match self.agents_right {
+            true => h_flex()
+                .px_4()
+                .pt_4()
+                .pb_2()
+                .gap_1()
+                .items_center()
+                .when(context.is_some(), |el| {
+                    el.border_t_1().border_color(aurora::borda(cx))
+                })
+                .text_size(fonts::ui(cx, 13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(aurora::tinta(cx))
+                .child(div().flex_1().child("Agents")),
+            false => panel_title("Agents", cx),
+        };
+        let title = heading
             .flex_1()
             .child(
                 button("agents-move", icon, tip)
@@ -305,14 +327,9 @@ impl Workspace {
                     }),
                 )
             }));
-        let session = (self.agents_right)
-            .then(|| self.panes.get(self.focused_pane).and_then(Pane::session))
-            .flatten();
-        let context = session.and_then(|s| context_section(s.read(cx), cx));
-        let changes = session.and_then(|s| changes_section(s.read(cx), cx));
         let agents = v_flex()
             .size_full()
-            .child(h_flex().px_1().py_1().items_center().child(title))
+            .child(h_flex().items_center().child(title))
             .child(div().flex_1().min_h_0().child(self.agents.clone()));
         match (context, changes) {
             (None, None) => agents.into_any_element(),
@@ -382,7 +399,14 @@ fn context_section(s: &ChatSession, cx: &App) -> Option<Stateful<Div>> {
         .filter_map(|c| option_name(s, c))
         .collect::<Vec<_>>()
         .join(", ");
-    let mode = option_name(s, ConfigCategory::Mode).or_else(|| s.model.current_mode.clone());
+    let mode = option_name(s, ConfigCategory::Mode)
+        .or_else(|| s.model.current_mode.clone())
+        .map(|m| {
+            let mut chars = m.chars();
+            chars.next().map_or(String::new(), |c| {
+                c.to_uppercase().chain(chars).collect::<String>()
+            })
+        });
     if usage.is_none() && model.is_empty() && mode.is_none() {
         return None;
     }
@@ -746,7 +770,7 @@ mod tests {
             assert!(w.agents_right && !w.agents_collapsed);
             assert_eq!(w.sidebar_tab, SidebarTab::Sessions);
         });
-        assert!(!found("tab-agents", cx));
+        assert!(found("tab-agents", cx), "the item stays on the rail");
         assert!(found("tab-search", cx) && found("topbar-agents", cx));
         let panel = cx.debug_bounds("agents-panel").expect("panel drawn");
         let pane = cx.debug_bounds("pane-0").expect("pane drawn");
