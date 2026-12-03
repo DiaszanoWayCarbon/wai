@@ -23,8 +23,9 @@ extern "C-unwind" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject)
 }
 
 /// Makes gpui-fast's `GPUIApplication` conform to the NSApplication protocols Chromium checks. Call after the
-/// CEF framework is loaded (it defines the protocols) and before GPUI starts. Idempotent.
-pub fn install_app_protocol() -> Result<(), String> {
+/// CEF framework is loaded (it defines the protocols) and before CEF initializes; the running app
+/// picks the methods up. Idempotent.
+pub(crate) fn install_app_protocol() -> Result<(), String> {
     let class = AnyClass::get(c"GPUIApplication").ok_or("GPUIApplication is not registered")?;
     let mut protocols = Vec::new();
     // ponytail: CEF's header also declares CefAppProtocol, but libcef never checks it (the

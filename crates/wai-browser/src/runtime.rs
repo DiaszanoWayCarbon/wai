@@ -1,8 +1,10 @@
 use std::cell::RefCell;
 use std::net::TcpListener;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use cef::library_loader::LibraryLoader;
 use cef::*;
 
 /// Longest gap between two `do_message_loop_work` calls, whatever CEF scheduled.
@@ -14,10 +16,14 @@ pub struct Runtime {
     cache_dir: PathBuf,
     pump: async_channel::Receiver<i64>,
     driver: Option<gpui_kit::Task<()>>,
-    /// Open browsers; `BrowserView` adds them and removes them in `on_before_close`.
-    pub(crate) browsers: std::rc::Rc<RefCell<Vec<Browser>>>,
+    browsers: Browsers,
     _app: App,
 }
+
+/// Open browsers; `BrowserView` adds them and removes them in `on_before_close`. Empty once CEF
+/// has shut down.
+#[derive(Clone, Default)]
+pub struct Browsers(pub(crate) Rc<RefCell<Vec<Browser>>>);
 
 #[derive(Clone)]
 struct Pump {
@@ -60,9 +66,25 @@ wrap_app! {
     }
 }
 
-/// Initializes CEF. The framework must be loaded and `install_app_protocol` done; the helpers
-/// and the framework are found from the main bundle.
+/// Loads the framework from the bundle and initializes CEF, on GPUI's main thread.
 pub fn start() -> Result<Runtime, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let missing = || format!("Chromium framework not found next to {}", exe.display());
+    // LibraryLoader::new panics on a missing framework.
+    let framework = exe.parent().map(|dir| {
+        dir.join("../Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework")
+    });
+    if !framework.is_some_and(|f| f.exists()) {
+        return Err(missing());
+    }
+    let loader = LibraryLoader::new(&exe, false);
+    if !loader.load() {
+        return Err(missing());
+    }
+    // Never unloaded: a view may drop its `Browser` after shutdown, and that release runs
+    // framework code.
+    std::mem::forget(loader);
+    crate::mac_app::install_app_protocol()?;
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let (tx, pump) = async_channel::unbounded();
     let mut app = WaiApp::new(Pump { tx });
@@ -92,12 +114,16 @@ pub fn start() -> Result<Runtime, String> {
         cache_dir,
         pump,
         driver: None,
-        browsers: Default::default(),
+        browsers: Browsers::default(),
         _app: app,
     })
 }
 
 impl Runtime {
+    pub fn browsers(&self) -> Browsers {
+        self.browsers.clone()
+    }
+
     /// Runs CEF's work on GPUI's main thread when CEF asks for it, and at least every `MAX_WAIT`.
     pub fn drive(&mut self, cx: &mut gpui_kit::App) {
         let pump = self.pump.clone();
@@ -136,18 +162,20 @@ impl Runtime {
     /// Closes every browser, lets CEF finish closing them (at most 2 s) and shuts CEF down.
     pub fn shutdown(mut self) {
         self.driver = None;
-        let open: Vec<Browser> = self.browsers.borrow().clone();
+        let open: Vec<Browser> = self.browsers.0.borrow().clone();
         for browser in open {
             if let Some(host) = browser.host() {
                 host.close_browser(1);
             }
         }
         let deadline = Instant::now() + Duration::from_secs(2);
-        while !self.browsers.borrow().is_empty() && Instant::now() < deadline {
+        while !self.browsers.0.borrow().is_empty() && Instant::now() < deadline {
             do_message_loop_work();
             std::thread::sleep(Duration::from_millis(10));
         }
         cef::shutdown();
+        // A view dropped from now on must not call into CEF.
+        self.browsers.0.borrow_mut().clear();
         let _ = std::fs::remove_dir_all(&self.cache_dir);
     }
 }
@@ -170,5 +198,12 @@ mod tests {
         let port = free_port();
         assert!(port >= 1024);
         TcpListener::bind(("127.0.0.1", port)).unwrap();
+    }
+
+    #[test]
+    fn start_without_framework_is_an_error() {
+        // The test binary has no framework beside it.
+        let err = start().err().expect("no framework");
+        assert!(err.contains("framework not found"), "{err}");
     }
 }

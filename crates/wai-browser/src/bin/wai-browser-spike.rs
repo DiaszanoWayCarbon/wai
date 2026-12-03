@@ -1,5 +1,6 @@
-//! S0 spike: one CEF page inside a GPUI window. Run it from its bundle (`scripts/cef-dev.sh bundle`).
+//! Spike: CEF pages inside GPUI windows. Run it from its bundle (`scripts/cef-dev.sh bundle`).
 //! `wai-browser-spike [url]`; stderr shows the debug port, first paint and paints per second.
+//! `SPIKE_VIEWS=2` opens two windows, each with its own page and cookies.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -7,26 +8,19 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
-use wai_browser::{BrowserView, PAINTS};
+use wai_browser::{BrowserView, PAINTS, Runtime};
 
 actions!(spike, [Quit]);
 
 fn main() {
     let launched = Instant::now();
-    let loader = cef::library_loader::LibraryLoader::new(&std::env::current_exe().unwrap(), false);
-    assert!(loader.load(), "CEF framework not found in the bundle");
-    wai_browser::install_app_protocol().expect("GPUIApplication speaks CEF");
     let url = std::env::args()
         .skip(1)
         .find(|a| !a.starts_with('-'))
         .unwrap_or_else(|| "https://example.com".into());
 
     gpui_kit::application().run(move |cx| {
-        let mut runtime = wai_browser::start().expect("CEF starts");
-        eprintln!("debug_port={}", runtime.debug_port);
-        runtime.drive(cx);
-        let runtime = Rc::new(RefCell::new(Some(runtime)));
-
+        let runtime: Rc<RefCell<Option<Runtime>>> = Rc::default();
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_window_closed(|cx, _| cx.quit()).detach();
@@ -39,25 +33,51 @@ fn main() {
         })
         .detach();
 
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(1200.), px(800.)),
-                cx,
-            ))),
-            ..Default::default()
-        };
-        let _window = gpui_kit::open_window(options, cx, |window, cx| {
-            let view =
-                cx.new(|cx| BrowserView::new(runtime.borrow().as_ref().unwrap(), &url, window, cx));
-            window.focus(&view.read(cx).focus_handle(), cx);
-            view
+        // Windows first, CEF a moment later, as wai starts it on first use.
+        let views: usize = std::env::var("SPIKE_VIEWS")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(1);
+        let windows: Vec<(AnyWindowHandle, Entity<Slot>)> = (0..views)
+            .map(|i| {
+                let origin = point(px(40. + 60. * i as f32), px(40. + 60. * i as f32));
+                let options = WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        origin,
+                        size(px(1200.), px(800.)),
+                    ))),
+                    ..Default::default()
+                };
+                gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Slot(None)))
+                    .expect("window opens")
+            })
+            .collect();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            cx.update(|cx| {
+                let mut started = wai_browser::start().expect("CEF starts");
+                eprintln!("debug_port={}", started.debug_port);
+                started.drive(cx);
+                let browsers = started.browsers();
+                runtime.borrow_mut().replace(started);
+                for (window, slot) in &windows {
+                    let _ = window.update(cx, |_, window, cx| {
+                        let view =
+                            cx.new(|cx| BrowserView::new(browsers.clone(), &url, window, cx));
+                        window.focus(&view.read(cx).focus_handle(), cx);
+                        slot.update(cx, |slot, cx| {
+                            slot.0 = Some(view);
+                            cx.notify();
+                        });
+                    });
+                }
+                #[cfg(feature = "shot")]
+                if let Ok(steps) = std::env::var("SPIKE_STEPS") {
+                    drive::run(windows[0].0, steps, cx);
+                }
+            });
         })
-        .expect("window opens");
-        #[cfg(feature = "shot")]
-        if let Ok(steps) = std::env::var("SPIKE_STEPS") {
-            drive::run(_window.0, steps, cx);
-        }
+        .detach();
 
         cx.spawn(async move |cx| {
             let mut first = true;
@@ -78,7 +98,15 @@ fn main() {
         })
         .detach();
     });
-    drop(loader);
+}
+
+/// The window's page, once CEF has started.
+struct Slot(Option<Entity<BrowserView>>);
+
+impl Render for Slot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().children(self.0.clone())
+    }
 }
 
 /// `SPIKE_STEPS="wait:1500;shot:/tmp/a.png;click:120,40;type:hi;key:enter;scroll:0,-400;resize:800,600;key:cmd-q"`:

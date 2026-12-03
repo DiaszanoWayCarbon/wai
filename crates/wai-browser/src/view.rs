@@ -4,18 +4,30 @@ use std::sync::Arc;
 
 use cef::*;
 use gpui_kit::{
-    App, Bounds, Context, CursorStyle, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels,
-    Point, Render, RenderImage, ScrollEvent, Size, Styled, StyledImage, Window, canvas, div, img,
-    point, px, size,
+    App, Bounds, Context, CursorStyle, EventEmitter, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    ParentElement, Pixels, Point, Render, RenderImage, ScrollEvent, Size, Styled, StyledImage,
+    Window, canvas, div, img, point, px, size,
 };
 use image::{Frame as ImageFrame, RgbaImage};
 
 use crate::keys::{Edit, edit_command, key_events, modifier_flags};
-use crate::runtime::Runtime;
+use crate::runtime::Browsers;
 
 /// Frames painted by every view since launch (the spike prints the rate).
 pub static PAINTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// What the page did, for the address bar and its buttons.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BrowserEvent {
+    /// The main frame's URL changed.
+    Address(String),
+    Nav {
+        loading: bool,
+        back: bool,
+        forward: bool,
+    },
+}
 
 /// What CEF's callbacks (on the main thread, inside `do_message_loop_work`) share with the view.
 struct Shared {
@@ -29,8 +41,17 @@ struct Shared {
     /// An open `<select>` popup: where CEF put it (logical px) and its last frame.
     popup_rect: RefCell<Option<Rect>>,
     popup_frame: RefCell<Option<Arc<RenderImage>>>,
-    /// Coalesced "a frame arrived": capacity 1, extra sends are dropped.
-    painted: async_channel::Sender<()>,
+    /// Emitted by the view's task: callbacks run outside any entity update.
+    events: RefCell<Vec<BrowserEvent>>,
+    /// Coalesced "repaint or emit": capacity 1, extra sends are dropped.
+    wake: async_channel::Sender<()>,
+}
+
+impl Shared {
+    fn push(&self, event: BrowserEvent) {
+        self.events.borrow_mut().push(event);
+        let _ = self.wake.try_send(());
+    }
 }
 
 wrap_render_handler! {
@@ -39,10 +60,7 @@ wrap_render_handler! {
     impl RenderHandler {
         fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
             if let Some(rect) = rect {
-                let size = self.shared.bounds.get().size;
-                // CEF wants a non-empty rect, even before the first layout.
-                rect.width = (f32::from(size.width) as i32).max(1);
-                rect.height = (f32::from(size.height) as i32).max(1);
+                (rect.width, rect.height) = view_size(self.shared.bounds.get().size);
             }
         }
 
@@ -78,7 +96,7 @@ wrap_render_handler! {
                 self.shared.stale.borrow_mut().push(old);
             }
             PAINTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let _ = self.shared.painted.try_send(());
+            let _ = self.shared.wake.try_send(());
         }
 
         fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
@@ -87,7 +105,7 @@ wrap_render_handler! {
                 if let Some(old) = self.shared.popup_frame.replace(None) {
                     self.shared.stale.borrow_mut().push(old);
                 }
-                let _ = self.shared.painted.try_send(());
+                let _ = self.shared.wake.try_send(());
             }
         }
 
@@ -109,10 +127,51 @@ wrap_display_handler! {
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> ::std::os::raw::c_int {
             self.shared.cursor.set(cursor_style(type_));
-            let _ = self.shared.painted.try_send(());
+            let _ = self.shared.wake.try_send(());
             1
         }
+
+        fn on_address_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            url: Option<&CefString>,
+        ) {
+            if frame.is_some_and(|f| f.is_main() == 1) {
+                self.shared.push(BrowserEvent::Address(url.map(|u| u.to_string()).unwrap_or_default()));
+            }
+        }
     }
+}
+
+wrap_load_handler! {
+    struct Load { shared: Rc<Shared> }
+
+    impl LoadHandler {
+        fn on_loading_state_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            is_loading: ::std::os::raw::c_int,
+            can_go_back: ::std::os::raw::c_int,
+            can_go_forward: ::std::os::raw::c_int,
+        ) {
+            self.shared.push(BrowserEvent::Nav {
+                loading: is_loading != 0,
+                back: can_go_back != 0,
+                forward: can_go_forward != 0,
+            });
+        }
+    }
+}
+
+/// The page's size in logical px. Before its first layout (a hidden pane, an occluded window)
+/// a page is a desktop window's size, so an agent can use it; CEF never gets an empty rect.
+fn view_size(laid_out: Size<Pixels>) -> (i32, i32) {
+    if laid_out.width <= px(0.) || laid_out.height <= px(0.) {
+        return (1280, 800);
+    }
+    let side = |p: Pixels| (f32::from(p) as i32).max(1);
+    (side(laid_out.width), side(laid_out.height))
 }
 
 /// The GPUI cursor nearest to CEF's; the ones GPUI lacks are the arrow.
@@ -217,9 +276,18 @@ wrap_life_span_handler! {
 }
 
 wrap_client! {
-    struct ViewClient { paint: RenderHandler, life: LifeSpanHandler, display: DisplayHandler }
+    struct ViewClient {
+        paint: RenderHandler,
+        life: LifeSpanHandler,
+        display: DisplayHandler,
+        load: LoadHandler,
+    }
 
     impl Client {
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(self.load.clone())
+        }
+
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(self.display.clone())
         }
@@ -237,14 +305,15 @@ wrap_client! {
 /// A CEF browser rendered off screen into a GPUI element.
 pub struct BrowserView {
     browser: Browser,
+    browsers: Browsers,
     shared: Rc<Shared>,
     focus: FocusHandle,
     _repaint: gpui_kit::Task<()>,
 }
 
 impl BrowserView {
-    pub fn new(runtime: &Runtime, url: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (painted, on_paint) = async_channel::bounded(1);
+    pub fn new(browsers: Browsers, url: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (wake, woken) = async_channel::bounded(1);
         let shared = Rc::new(Shared {
             bounds: Cell::new(Bounds::default()),
             scale: Cell::new(window.scale_factor()),
@@ -253,12 +322,14 @@ impl BrowserView {
             cursor: Cell::new(CursorStyle::Arrow),
             popup_rect: RefCell::new(None),
             popup_frame: RefCell::new(None),
-            painted,
+            events: RefCell::new(Vec::new()),
+            wake,
         });
         let mut client = ViewClient::new(
             Paint::new(shared.clone()),
-            Life::new(runtime.browsers.clone()),
+            Life::new(browsers.0.clone()),
             Display::new(shared.clone()),
+            Load::new(shared.clone()),
         );
         let window_info = WindowInfo {
             windowless_rendering_enabled: 1,
@@ -280,16 +351,24 @@ impl BrowserView {
             context.as_mut(),
         )
         .expect("CEF did not create the browser");
-        runtime.browsers.borrow_mut().push(browser.clone());
+        browsers.0.borrow_mut().push(browser.clone());
+        let events = shared.clone();
         let _repaint = cx.spawn(async move |this, cx| {
-            while on_paint.recv().await.is_ok() {
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+            while woken.recv().await.is_ok() {
+                let emitted = this.update(cx, |_, cx| {
+                    for event in events.events.take() {
+                        cx.emit(event);
+                    }
+                    cx.notify();
+                });
+                if emitted.is_err() {
                     break;
                 }
             }
         });
         Self {
             browser,
+            browsers,
             shared,
             focus: cx.focus_handle(),
             _repaint,
@@ -298,6 +377,34 @@ impl BrowserView {
 
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
+    }
+
+    pub fn load_url(&self, url: &str) {
+        if let Some(main) = self.browser.main_frame() {
+            main.load_url(Some(&url.into()));
+        }
+    }
+
+    pub fn go_back(&self) {
+        self.browser.go_back();
+    }
+
+    pub fn go_forward(&self) {
+        self.browser.go_forward();
+    }
+
+    pub fn reload(&self) {
+        self.browser.reload();
+    }
+
+    /// Still open: not closed by CEF, and CEF not shut down.
+    fn is_open(&self) -> bool {
+        let id = self.browser.identifier();
+        self.browsers
+            .0
+            .borrow()
+            .iter()
+            .any(|b| b.identifier() == id)
     }
 
     fn host(&self) -> Option<BrowserHost> {
@@ -437,6 +544,19 @@ impl Render for BrowserView {
     }
 }
 
+impl EventEmitter<BrowserEvent> for BrowserView {}
+
+impl Drop for BrowserView {
+    fn drop(&mut self) {
+        // `on_before_close` drops it from the list; after shutdown the list is empty.
+        if self.is_open()
+            && let Some(host) = self.host()
+        {
+            host.close_browser(1);
+        }
+    }
+}
+
 impl BrowserView {
     fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         let (Some(host), Some(b)) = (self.host(), button(ev.button)) else {
@@ -475,6 +595,13 @@ mod tests {
             CursorStyle::OperationNotAllowed
         );
         assert_eq!(cursor_style(CursorType::WAIT), CursorStyle::Arrow);
+    }
+
+    #[test]
+    fn unlaid_view_has_a_desktop_size() {
+        assert_eq!(view_size(Size::default()), (1280, 800));
+        assert_eq!(view_size(size(px(640.5), px(480.))), (640, 480));
+        assert_eq!(view_size(size(px(0.4), px(300.))), (1, 300));
     }
 
     #[test]

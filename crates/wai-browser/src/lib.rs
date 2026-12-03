@@ -8,8 +8,6 @@ mod runtime;
 mod view;
 
 #[cfg(all(target_os = "macos", feature = "cef"))]
-pub use mac_app::install_app_protocol;
+pub use runtime::{Browsers, Runtime, start};
 #[cfg(all(target_os = "macos", feature = "cef"))]
-pub use runtime::{Runtime, start};
-#[cfg(all(target_os = "macos", feature = "cef"))]
-pub use view::{BrowserView, PAINTS};
+pub use view::{BrowserEvent, BrowserView, PAINTS};
