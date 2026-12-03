@@ -2,7 +2,8 @@ id = "wai-rotinas"
 name = "Rotinas"
 version = "0.1.0"
 description = "Runs your own scripts on a schedule from rotinas.toml and tells you when their output changes"
-permissions = ["process", "notify", "panels"]
+api = "1.3"
+permissions = ["process", "notify", "panels", "bar"]
 
 [process]
 command = "bin/wai-rotinas"
@@ -10,3 +11,8 @@ command = "bin/wai-rotinas"
 [[contributes.panels]]
 id = "rotinas"
 title = "Routines"
+
+[[contributes.items]]
+id = "today"
+bar = "bottom"
+title = "Routines today"

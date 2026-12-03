@@ -93,7 +93,28 @@ func (s *server) load() {
 func (s *server) render() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.write(node{"jsonrpc": "2.0", "method": "item/update", "params": s.item(time.Now())})
 	s.write(node{"jsonrpc": "2.0", "method": "panel/render", "params": node{"panel": panelID, "tree": s.tree()}})
+}
+
+// item is the status bar's count of routines that ran today; nothing without routines.
+func (s *server) item(now time.Time) node {
+	item := node{"item": "today"}
+	if len(s.routines) == 0 {
+		return item
+	}
+	y, m, d := now.Date()
+	n := 0
+	for _, r := range s.routines {
+		if at := s.state[r.Name].LastRun.In(now.Location()); !at.IsZero() {
+			if ry, rm, rd := at.Date(); ry == y && rm == m && rd == d {
+				n++
+			}
+		}
+	}
+	item["text"] = fmt.Sprintf("%d of %d routines today", n, len(s.routines))
+	item["icon"] = "timer"
+	return item
 }
 
 func (s *server) tree() node {

@@ -211,11 +211,16 @@ fn first_party_manifests_validate() {
         "pinned: {package}"
     );
 
-    // wai-rotinas: its own process, a panel and notifications.
+    // wai-rotinas: its own process, a panel, notifications and a bar item.
     let rotinas = read("wai-rotinas");
     assert_eq!(
         rotinas.permissions,
-        [Permission::Process, Permission::Notify, Permission::Panels]
+        [
+            Permission::Process,
+            Permission::Notify,
+            Permission::Panels,
+            Permission::Bar
+        ]
     );
     assert_eq!(rotinas.process.unwrap().command, "bin/wai-rotinas");
     assert_eq!(rotinas.contributes.panels[0].id, "rotinas");

@@ -503,6 +503,7 @@ type rpc struct {
 	send     func(string)
 	recv     func() map[string]any
 	last     map[string]any // the last tree
+	item     map[string]any // the last status bar item
 	notified []map[string]any
 }
 
@@ -569,6 +570,8 @@ func (r *rpc) read(t *testing.T) (render bool) {
 		}
 		r.last = p["tree"].(map[string]any)
 		return true
+	case "item/update":
+		r.item = m["params"].(map[string]any)
 	default:
 		t.Fatalf("unexpected %v", m)
 	}
@@ -612,6 +615,9 @@ func (r *rpc) action(t *testing.T, id string) {
 		m := r.recv()
 		if m["id"] == float64(7) && m["method"] == nil {
 			return
+		}
+		if m["method"] == "item/update" {
+			continue
 		}
 		if m["method"] != "notify" {
 			t.Fatalf("panel/action not answered: %v", m)
@@ -745,5 +751,20 @@ func TestSleptThroughSlotsRunOnce(t *testing.T) {
 		if got, nap := s.pick(now); got != nil || nap <= 0 {
 			t.Errorf("%s: picked again (nap %v)", r.Name, nap)
 		}
+	}
+}
+
+func TestItemCountsRoutinesRunToday(t *testing.T) {
+	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.Local)
+	s := &server{
+		routines: []Routine{{Name: "a"}, {Name: "b"}},
+		state:    map[string]record{"a": {LastRun: now.Add(-time.Hour)}, "b": {LastRun: now.Add(-48 * time.Hour)}},
+	}
+	if got := s.item(now)["text"]; got != "1 of 2 routines today" {
+		t.Fatalf("text: %v", got)
+	}
+	s.routines = nil
+	if _, ok := s.item(now)["text"]; ok {
+		t.Fatal("no routines, no item")
 	}
 }
