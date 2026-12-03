@@ -8488,6 +8488,8 @@ name = "wai-browser"
 version = "0.6.2"
 dependencies = [
  "cef",
+ "gpui-kit",
+ "objc2 0.6.5",
 ]
 
 [[package]]
