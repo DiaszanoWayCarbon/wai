@@ -6,7 +6,7 @@ publish.workspace = true
 
 [features]
 # Off by default: without it the crate is empty and nothing downloads CEF.
-cef = ["dep:cef", "dep:gpui-kit", "dep:objc2", "dep:async-channel", "dep:smol", "dep:image", "dep:serde_json"]
+cef = ["dep:cef", "dep:gpui-kit", "dep:objc2", "dep:async-channel", "dep:smol", "dep:image", "dep:serde_json", "dep:tungstenite"]
 # Spike only: `SPIKE_STEPS` drives the window and saves frames (`render_to_image`).
 shot = ["cef", "gpui-kit/test-support", "image/png"]
 
@@ -17,6 +17,7 @@ async-channel = { workspace = true, optional = true }
 smol = { workspace = true, optional = true }
 image = { version = "0.25.10", default-features = false, optional = true }
 serde_json = { workspace = true, optional = true }
+tungstenite = { version = "0.30.0", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6.5", optional = true }
