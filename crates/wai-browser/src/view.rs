@@ -43,6 +43,8 @@ struct Shared {
     popup_frame: Slot,
     /// Emitted by the view's task: callbacks run outside any entity update.
     events: RefCell<Vec<BrowserEvent>>,
+    /// The page's CDP target id, once CEF answered `Target.getTargetInfo`.
+    target: RefCell<Option<String>>,
     /// Coalesced "repaint or emit": capacity 1, extra sends are dropped.
     wake: async_channel::Sender<()>,
 }
@@ -298,6 +300,33 @@ wrap_life_span_handler! {
     }
 }
 
+/// `execute_dev_tools_method` id of the target probe.
+const TARGET_PROBE: i32 = 1;
+
+/// The page's own target id, from `Target.getTargetInfo` sent over in-process DevTools.
+fn target_of(result: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(result).ok()?;
+    Some(value["targetInfo"]["targetId"].as_str()?.to_string())
+}
+
+wrap_dev_tools_message_observer! {
+    struct TargetProbe { shared: Rc<Shared> }
+
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_method_result(
+            &self,
+            _browser: Option<&mut Browser>,
+            message_id: ::std::os::raw::c_int,
+            success: ::std::os::raw::c_int,
+            result: Option<&[u8]>,
+        ) {
+            if message_id == TARGET_PROBE && success == 1 {
+                *self.shared.target.borrow_mut() = result.and_then(target_of);
+            }
+        }
+    }
+}
+
 wrap_client! {
     struct ViewClient {
         paint: RenderHandler,
@@ -331,6 +360,7 @@ pub struct BrowserView {
     browsers: Browsers,
     shared: Rc<Shared>,
     focus: FocusHandle,
+    _probe: Option<Registration>,
     _repaint: gpui_kit::Task<()>,
 }
 
@@ -346,6 +376,7 @@ impl BrowserView {
             popup_rect: RefCell::new(None),
             popup_frame: Slot::default(),
             events: RefCell::new(Vec::new()),
+            target: RefCell::new(None),
             wake,
         });
         let mut client = ViewClient::new(
@@ -375,6 +406,9 @@ impl BrowserView {
         )
         .expect("CEF did not create the browser");
         browsers.0.borrow_mut().push(browser.clone());
+        let _probe = browser.host().and_then(|host| {
+            host.add_dev_tools_message_observer(Some(&mut TargetProbe::new(shared.clone())))
+        });
         let events = shared.clone();
         let _repaint = cx.spawn(async move |this, cx| {
             while woken.recv().await.is_ok() {
@@ -389,12 +423,30 @@ impl BrowserView {
                 }
             }
         });
-        Self {
+        let view = Self {
             browser,
             browsers,
             shared,
             focus: cx.focus_handle(),
+            _probe,
             _repaint,
+        };
+        view.probe_target();
+        view
+    }
+
+    /// The page's CDP target id; `None` until CEF answers (asked again on each call till then).
+    pub fn target_id(&self) -> Option<String> {
+        let known = self.shared.target.borrow().clone();
+        if known.is_none() {
+            self.probe_target();
+        }
+        known
+    }
+
+    fn probe_target(&self) {
+        if let Some(host) = self.host().filter(|_| self.is_open()) {
+            host.execute_dev_tools_method(TARGET_PROBE, Some(&"Target.getTargetInfo".into()), None);
         }
     }
 
@@ -594,6 +646,14 @@ impl BrowserView {
 mod tests {
     use super::*;
     use gpui_kit::{CursorStyle, bounds, point, size};
+
+    #[test]
+    fn target_id_from_result() {
+        let json = br#"{"targetInfo":{"targetId":"T1","type":"page"}}"#;
+        assert_eq!(target_of(json).as_deref(), Some("T1"));
+        assert_eq!(target_of(b"{}"), None);
+        assert_eq!(target_of(b"not json"), None);
+    }
 
     #[test]
     fn only_drawn_frames_wait_for_the_window() {
