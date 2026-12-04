@@ -112,7 +112,7 @@ Measured 2026-12-03 on this Mac (arm64, debug build, CEF 158.0.0). This session 
 Measured 2026-12-03 on this Mac (debug build, CEF 158.0.0), without Screen Recording or Accessibility permission, so nothing below was clicked in a visible window.
 
 **Passed**
-- `cargo test -p wai-browser --features cef --lib`: 8 passed. `cargo test -p wai`: 939 passed, including seven workspace tests for the browser pane:
+- `cargo test -p wai-browser --features cef --lib`: 9 passed. `cargo test -p wai`: 940 passed, including seven workspace tests for the browser pane:
   - it opens beside its session;
   - hiding keeps the page;
   - each session has its own page;

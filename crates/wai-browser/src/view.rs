@@ -34,17 +34,40 @@ struct Shared {
     /// Last laid-out bounds, logical px.
     bounds: Cell<Bounds<Pixels>>,
     scale: Cell<f32>,
-    frame: RefCell<Option<Arc<RenderImage>>>,
+    frame: Slot,
     /// Frames replaced before the window could drop them from its atlas.
     stale: RefCell<Vec<Arc<RenderImage>>>,
     cursor: Cell<CursorStyle>,
     /// An open `<select>` popup: where CEF put it (logical px) and its last frame.
     popup_rect: RefCell<Option<Rect>>,
-    popup_frame: RefCell<Option<Arc<RenderImage>>>,
+    popup_frame: Slot,
     /// Emitted by the view's task: callbacks run outside any entity update.
     events: RefCell<Vec<BrowserEvent>>,
     /// Coalesced "repaint or emit": capacity 1, extra sends are dropped.
     wake: async_channel::Sender<()>,
+}
+
+/// A frame CEF painted, and whether the window drew it (then it sits in the window's atlas).
+#[derive(Default)]
+struct Slot {
+    image: RefCell<Option<Arc<RenderImage>>>,
+    drawn: Cell<bool>,
+}
+
+impl Slot {
+    /// Replaces the frame; returns the old one only if the window drew it, for `drop_image`. An
+    /// undrawn one (a hidden page keeps painting) is just freed, so nothing piles up.
+    fn set(&self, image: Option<Arc<RenderImage>>) -> Option<Arc<RenderImage>> {
+        let old = self.image.replace(image);
+        old.filter(|_| self.drawn.replace(false))
+    }
+
+    /// The frame to draw now.
+    fn draw(&self) -> Option<Arc<RenderImage>> {
+        let image = self.image.borrow().clone();
+        self.drawn.set(image.is_some());
+        image
+    }
 }
 
 impl Shared {
@@ -92,7 +115,7 @@ wrap_render_handler! {
             } else {
                 &self.shared.frame
             };
-            if let Some(old) = slot.replace(Some(frame)) {
+            if let Some(old) = slot.set(Some(frame)) {
                 self.shared.stale.borrow_mut().push(old);
             }
             PAINTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -102,7 +125,7 @@ wrap_render_handler! {
         fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
             if show == 0 {
                 self.shared.popup_rect.replace(None);
-                if let Some(old) = self.shared.popup_frame.replace(None) {
+                if let Some(old) = self.shared.popup_frame.set(None) {
                     self.shared.stale.borrow_mut().push(old);
                 }
                 let _ = self.shared.wake.try_send(());
@@ -317,11 +340,11 @@ impl BrowserView {
         let shared = Rc::new(Shared {
             bounds: Cell::new(Bounds::default()),
             scale: Cell::new(window.scale_factor()),
-            frame: RefCell::new(None),
+            frame: Slot::default(),
             stale: RefCell::new(Vec::new()),
             cursor: Cell::new(CursorStyle::Arrow),
             popup_rect: RefCell::new(None),
-            popup_frame: RefCell::new(None),
+            popup_frame: Slot::default(),
             events: RefCell::new(Vec::new()),
             wake,
         });
@@ -450,9 +473,9 @@ impl Render for BrowserView {
             host.notify_screen_info_changed();
             host.was_resized();
         }
-        let frame = self.shared.frame.borrow().clone();
+        let frame = self.shared.frame.draw();
         let popup = (self.shared.popup_rect.borrow().as_ref())
-            .zip(self.shared.popup_frame.borrow().clone())
+            .zip(self.shared.popup_frame.draw())
             .map(|(rect, f)| (popup_bounds(rect, self.shared.bounds.get().size), f));
         let (shared, browser) = (self.shared.clone(), self.browser.clone());
         div()
@@ -571,6 +594,24 @@ impl BrowserView {
 mod tests {
     use super::*;
     use gpui_kit::{CursorStyle, bounds, point, size};
+
+    #[test]
+    fn only_drawn_frames_wait_for_the_window() {
+        let frame = || {
+            Some(Arc::new(RenderImage::new(vec![ImageFrame::new(
+                RgbaImage::new(1, 1),
+            )])))
+        };
+        let slot = Slot::default();
+        assert!(slot.set(frame()).is_none());
+        assert!(
+            slot.set(frame()).is_none(),
+            "a frame never drawn (hidden page) is just freed"
+        );
+        slot.draw();
+        assert!(slot.set(frame()).is_some(), "a drawn frame is in the atlas");
+        assert!(slot.set(None).is_none());
+    }
 
     #[test]
     fn cef_cursors_map_to_gpui() {

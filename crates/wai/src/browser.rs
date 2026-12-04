@@ -90,6 +90,7 @@ pub(crate) struct BrowserPane {
     address: Entity<InputState>,
     page: Page,
     /// The page is about:blank: focus goes to the address bar.
+    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
     blank: bool,
     /// Loading, can go back, can go forward.
     nav: (bool, bool, bool),
@@ -120,11 +121,9 @@ impl BrowserPane {
         let mut subscriptions = vec![cx.subscribe_in(
             &address,
             window,
-            |this, address, event: &InputEvent, _, cx| {
-                if let InputEvent::PressEnter { .. } = event
-                    && let Some(url) = normalize_url(&address.read(cx).value())
-                {
-                    this.navigate(Nav::Load(url), cx);
+            |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.submit(window, cx);
                 }
             },
         )];
@@ -176,6 +175,7 @@ impl BrowserPane {
     }
 
     /// The page moved: the bar follows, unless the user is typing in it.
+    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
     fn on_address(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.blank = url == "about:blank";
         if self.address.read(cx).focus_handle(cx).is_focused(window) {
@@ -184,6 +184,20 @@ impl BrowserPane {
         let shown = if self.blank { "" } else { url };
         self.address
             .update(cx, |s, cx| s.set_value(shown, window, cx));
+    }
+
+    /// Enter in the address bar: load what was typed and hand focus to the page, as browsers
+    /// do, so redirects show in the bar.
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(url) = normalize_url(&self.address.read(cx).value()) else {
+            return;
+        };
+        self.navigate(Nav::Load(url), cx);
+        match &self.page {
+            #[cfg(all(feature = "browser", target_os = "macos"))]
+            Page::Live(view) => window.focus(&view.read(cx).focus_handle(), cx),
+            _ => window.blur(cx),
+        }
     }
 
     fn navigate(&self, nav: Nav, cx: &App) {
@@ -341,6 +355,21 @@ mod tests {
             pane.update(cx, |p, cx| p.on_address("https://x.test/", window, cx));
         });
         assert_eq!(bar(&pane, cx), "https://x.test/");
+    }
+
+    #[gpui_kit::test]
+    fn enter_lets_the_bar_follow_redirects(cx: &mut TestAppContext) {
+        let (pane, cx) = pane_window(cx);
+        cx.update(|window, cx| {
+            pane.update(cx, |p, cx| {
+                p.focus(window, cx);
+                p.address
+                    .update(cx, |s, cx| s.set_value("x.test", window, cx));
+                p.submit(window, cx);
+                p.on_address("https://x.test/login", window, cx);
+            })
+        });
+        assert_eq!(bar(&pane, cx), "https://x.test/login");
     }
 
     #[cfg(not(all(feature = "browser", target_os = "macos")))]
