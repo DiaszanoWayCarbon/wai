@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 // S0: Playwright MCP drives the spike's CEF page over CDP.
-// Usage: node mcp-check.mjs <debug_port>   (the spike prints `debug_port=`)
+// Usage: node mcp-check.mjs <debug_port | ws://endpoint>
+//   (the spike prints `debug_port=`, and `proxy ws://…` with SPIKE_PROXY=1)
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
-const port = process.argv[2];
-if (!port) {
-  console.error("usage: mcp-check.mjs <debug_port>");
+const arg = process.argv[2];
+if (!arg) {
+  console.error("usage: mcp-check.mjs <debug_port | ws://endpoint>");
   process.exit(2);
 }
+const endpoint = /^\d+$/.test(arg) ? `http://127.0.0.1:${arg}` : arg;
 
 const mcp = spawn(
   "npx",
-  ["--prefix=/", "-y", "@playwright/mcp@0.0.84", "--cdp-endpoint", `http://127.0.0.1:${port}`],
+  ["--prefix=/", "-y", "@playwright/mcp@0.0.84", "--cdp-endpoint", endpoint],
   { stdio: ["pipe", "pipe", "inherit"] },
 );
 const pending = new Map();
@@ -73,6 +75,9 @@ const snapshot = await tool("browser_snapshot", {}, ["Example Domain", "example.
 const link = snapshot.match(/link "(More information[^"]*|Learn more)" \[ref=(\w+)\]/);
 if (!link) fail(`no "More information" / "Learn more" link in\n${snapshot}`);
 await tool("browser_click", { element: `${link[1]} link`, target: link[2] });
+const tabs = await tool("browser_tabs", { action: "list" });
+const listed = tabs.split("\n").filter((l) => /^- \d+:/.test(l.trim())).length;
+if (listed !== 1) fail(`expected one tab, got ${listed} in\n${tabs}`);
 
 mcp.removeAllListeners("exit");
 mcp.kill();

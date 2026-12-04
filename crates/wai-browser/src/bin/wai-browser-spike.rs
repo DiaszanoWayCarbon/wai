@@ -1,6 +1,7 @@
 //! Spike: CEF pages inside GPUI windows. Run it from its bundle (`scripts/cef-dev.sh bundle`).
 //! `wai-browser-spike [url]`; stderr shows the debug port, first paint and paints per second.
 //! `SPIKE_VIEWS=2` opens two windows, each with its own page and cookies.
+//! `SPIKE_PROXY=1` starts the agent proxy for the first page and prints its endpoint.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -8,7 +9,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
-use wai_browser::{BrowserView, PAINTS, Runtime};
+use wai_browser::{BrowserView, PAINTS, Proxy, ProxyEvent, Runtime, Upstream};
 
 actions!(spike, [Quit]);
 
@@ -71,6 +72,11 @@ fn main() {
                         });
                     });
                 }
+                if std::env::var("SPIKE_PROXY").is_ok() {
+                    let page = windows[0].1.read(cx).0.clone().expect("page opened");
+                    let debug_port = runtime.borrow().as_ref().expect("CEF started").debug_port;
+                    serve_proxy(page, debug_port, cx);
+                }
                 #[cfg(feature = "shot")]
                 if let Ok(steps) = std::env::var("SPIKE_STEPS") {
                     drive::run(windows[0].0, steps, cx);
@@ -98,6 +104,36 @@ fn main() {
         })
         .detach();
     });
+}
+
+/// The proxy answers token `spike` with `page`, once CEF has told its target id.
+fn serve_proxy(page: Entity<BrowserView>, debug_port: u16, cx: &mut App) {
+    let (proxy, events) = Proxy::start().expect("proxy starts");
+    eprintln!("proxy ws://127.0.0.1:{}/spike", proxy.port());
+    cx.spawn(async move |cx| {
+        let _proxy = proxy;
+        while let Ok(event) = events.recv().await {
+            let ProxyEvent::Connect { token, reply } = event else {
+                continue;
+            };
+            let mut target = None;
+            for _ in 0..200 {
+                target = cx.update(|cx| page.read(cx).target_id());
+                if target.is_some() {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+            }
+            let answer = match target {
+                Some(target) if token == "spike" => Ok(Upstream { debug_port, target }),
+                _ => Err(format!("no page for token {token}")),
+            };
+            let _ = reply.send(answer);
+        }
+    })
+    .detach();
 }
 
 /// The window's page, once CEF has started.
