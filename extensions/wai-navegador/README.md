@@ -1,5 +1,7 @@
 # wai-navegador
 
+> **Superseded on macOS.** wai's own browser gives each session its own Chromium in a pane beside it, driven by the session's agent. A wai built with it skips this extension's server. The extension still serves builds without it, such as Windows.
+
 Gives your agents a browser. This extension has no code: its manifest contributes [Playwright's MCP server](https://github.com/microsoft/playwright-mcp) to every session wai starts:
 
 ```toml
