@@ -1047,6 +1047,12 @@ pub(crate) mod tests {
         let (workspace, cx) = workspace_at(&config, fake_settings("--echo-mcp"), cx);
         let host = workspace.read_with(cx, |w, _| w.ext_host.clone());
         let servers = host.read_with(cx, |h, _| h.mcp_servers());
+        if crate::browser::BUILT {
+            return assert!(
+                servers.is_empty(),
+                "wai's own browser supersedes it: {servers:?}"
+            );
+        }
         let [server] = servers.as_slice() else {
             panic!("one MCP server: {servers:?}")
         };
@@ -1059,6 +1065,25 @@ pub(crate) mod tests {
         let session = start_now(&workspace, cx);
         let want = format!("mcp:playwright={}", npx.display());
         assert_eq!(turn(&session, "hi", cx), want);
+    }
+
+    /// The native browser's proxy runs: a new session's agent gets its `browser` server.
+    #[cfg(all(feature = "browser", target_os = "macos"))]
+    #[gpui_kit::test]
+    fn browser_server_reaches_new_session(cx: &mut TestAppContext) {
+        let Some(npx) = wai_settings::find_program(Path::new("npx")) else {
+            return eprintln!("SKIPPED: npx is not on PATH");
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let (workspace, cx) = workspace_at(&config, fake_settings("--echo-mcp"), cx);
+        let (proxy, _events) = wai_browser::Proxy::start().unwrap();
+        cx.update(|_, cx| cx.set_global(crate::browser::BrowserProxy(proxy)));
+        let session = start_now(&workspace, cx);
+        assert_eq!(
+            turn(&session, "hi", cx),
+            format!("mcp:browser={}", npx.display())
+        );
     }
 
     /// R51 `sessions/open`: `send: false` pre-fills like a template and answers the session; an
