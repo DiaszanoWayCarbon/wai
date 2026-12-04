@@ -10,7 +10,7 @@ mod runtime;
 mod view;
 
 #[cfg(all(target_os = "macos", feature = "cef"))]
-pub use proxy::{Proxy, ProxyEvent, Upstream};
+pub use proxy::{Pointer, Proxy, ProxyEvent, Upstream};
 #[cfg(all(target_os = "macos", feature = "cef"))]
 pub use runtime::{Browsers, Runtime, start};
 #[cfg(all(target_os = "macos", feature = "cef"))]

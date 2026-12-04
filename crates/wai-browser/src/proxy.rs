@@ -26,6 +26,27 @@ pub enum ProxyEvent {
     Closed {
         token: String,
     },
+    /// Where `token`'s agent put its mouse.
+    Pointer {
+        token: String,
+        pointer: Pointer,
+    },
+}
+
+/// The agent's mouse on its page, in CSS pixels from the page's top left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pointer {
+    Move {
+        x: f32,
+        y: f32,
+    },
+    /// The element under the agent's last press.
+    Ring {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    },
 }
 
 pub struct Proxy {
@@ -114,6 +135,7 @@ fn connection(
             Scope::new(upstream.target),
             &token,
             &held,
+            &events,
         );
         let _ = browser.close(None);
         let _ = browser.flush();
@@ -203,6 +225,7 @@ fn relay(
     mut scope: Scope,
     token: &str,
     held: &Mutex<HashSet<String>>,
+    events: &async_channel::Sender<ProxyEvent>,
 ) {
     if agent.get_ref().set_read_timeout(Some(POLL)).is_err() {
         return;
@@ -217,7 +240,9 @@ fn relay(
                         continue;
                     };
                     let sent = match scope.agent_sent(&value) {
-                        Ok(()) => browser.send(Message::text(text)),
+                        Ok(own) => (own.into_iter())
+                            .try_for_each(|own| send(browser, own))
+                            .and_then(|_| browser.send(Message::text(text))),
                         Err(reply) => send(agent, reply),
                     };
                     if sent.is_err() {
@@ -251,6 +276,10 @@ fn relay(
             Got::Closed => return,
             Got::Nothing => {}
         }
+        for pointer in scope.pointers.drain(..) {
+            let token = token.to_string();
+            let _ = events.send_blocking(ProxyEvent::Pointer { token, pointer });
+        }
     }
 }
 
@@ -262,6 +291,24 @@ const REFUSED: [&str; 5] = [
     "Target.createBrowserContext",
     "Target.disposeBrowserContext",
 ];
+
+/// What a press means to hit: the ring goes around it rather than around the text inside it.
+const CLICKABLE: &str = "a,button,input,select,textarea,label,summary,[role=button],[role=link],\
+[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=option]";
+
+/// `[left, top, width, height]` from the page.
+fn ring(value: &Value) -> Option<Pointer> {
+    let [x, y, width, height] = value.as_array()?.as_slice() else {
+        return None;
+    };
+    let n = |v: &Value| v.as_f64().map(|n| n as f32);
+    Some(Pointer::Ring {
+        x: n(x)?,
+        y: n(y)?,
+        width: n(width)?,
+        height: n(height)?,
+    })
+}
 
 /// The proxy's filter, pure JSON: what the agent may send and see.
 struct Scope {
@@ -275,6 +322,10 @@ struct Scope {
     pending: HashSet<u64>,
     /// Agent `Target.getTargets` calls whose replies get filtered.
     listing: HashSet<u64>,
+    /// The proxy's own element lookups under an agent press; their replies become rings.
+    rings: HashSet<u64>,
+    /// The agent's mouse, for wai to draw.
+    pointers: Vec<Pointer>,
     next_own_id: u64,
 }
 
@@ -286,13 +337,16 @@ impl Scope {
             sessions: HashSet::new(),
             pending: HashSet::new(),
             listing: HashSet::new(),
+            rings: HashSet::new(),
+            pointers: Vec::new(),
             // Far above the agent's own counter.
             next_own_id: 1 << 40,
         }
     }
 
-    /// `Err` carries the error reply for a command that must not reach the browser.
-    fn agent_sent(&mut self, msg: &Value) -> Result<(), Value> {
+    /// `Ok` carries the proxy's own commands to send first; `Err` the error reply for a command
+    /// that must not reach the browser.
+    fn agent_sent(&mut self, msg: &Value) -> Result<Vec<Value>, Value> {
         let method = msg["method"].as_str().unwrap_or_default();
         let session = msg["sessionId"].as_str();
         let target = msg["params"]["targetId"].as_str();
@@ -317,13 +371,52 @@ impl Scope {
         {
             self.listing.insert(id);
         }
-        Ok(())
+        Ok(self.agent_mouse(msg))
+    }
+
+    /// Notes where an agent's mouse event lands; a press also asks the page which element is
+    /// under it, before the press can change the page.
+    fn agent_mouse(&mut self, msg: &Value) -> Vec<Value> {
+        let params = &msg["params"];
+        let (Some(x), Some(y)) = (params["x"].as_f64(), params["y"].as_f64()) else {
+            return vec![];
+        };
+        if msg["method"] != "Input.dispatchMouseEvent" {
+            return vec![];
+        }
+        self.pointers.push(Pointer::Move {
+            x: x as f32,
+            y: y as f32,
+        });
+        let Some(session) = msg["sessionId"].as_str() else {
+            return vec![];
+        };
+        if params["type"] != "mousePressed" {
+            return vec![];
+        }
+        let id = self.own_id();
+        self.rings.insert(id);
+        let expression = format!(
+            "(() => {{ const e = document.elementFromPoint({x}, {y}); \
+             const t = e && (e.closest('{CLICKABLE}') || e); \
+             const r = t && t.getBoundingClientRect(); \
+             return r ? [r.left, r.top, r.width, r.height] : null; }})()"
+        );
+        vec![
+            json!({"id": id, "method": "Runtime.evaluate", "sessionId": session,
+            "params": {"expression": expression, "returnByValue": true}}),
+        ]
     }
 
     /// What reaches the agent, and the proxy's own commands for the browser.
     fn browser_sent(&mut self, mut msg: Value) -> (Option<Value>, Vec<Value>) {
         if let Some(id) = msg["id"].as_u64() {
             if self.pending.remove(&id) {
+                if self.rings.remove(&id)
+                    && let Some(ring) = ring(&msg["result"]["result"]["value"])
+                {
+                    self.pointers.push(ring);
+                }
                 return (None, vec![]);
             }
             if self.listing.remove(&id)
@@ -572,6 +665,79 @@ mod tests {
             s.agent_sent(&json!({"id": 11, "method": "Runtime.evaluate", "sessionId": "C1"}))
                 .is_err()
         );
+    }
+
+    /// A scope whose page is attached as session `S1`.
+    fn attached() -> Scope {
+        let mut s = scope();
+        s.browser_sent(json!({"method": "Target.attachedToTarget", "params": {
+            "sessionId": "S1", "targetInfo": {"targetId": "P", "type": "page"}, "waitingForDebugger": false,
+        }}));
+        s
+    }
+
+    #[test]
+    fn agent_press_rings_the_element_under_it() {
+        let mut s = attached();
+        let own = s
+            .agent_sent(
+                &json!({"id": 12, "method": "Input.dispatchMouseEvent", "sessionId": "S1",
+                "params": {"type": "mousePressed", "x": 10.5, "y": 20, "button": "left"}}),
+            )
+            .unwrap();
+        assert_eq!(s.pointers, [Pointer::Move { x: 10.5, y: 20. }]);
+        assert_eq!(own.len(), 1, "asked before the press reaches the page");
+        assert_eq!(own[0]["method"], "Runtime.evaluate");
+        assert_eq!(own[0]["sessionId"], "S1");
+        let expression = own[0]["params"]["expression"].as_str().unwrap();
+        assert!(
+            expression.contains("elementFromPoint(10.5, 20)"),
+            "{expression}"
+        );
+        let reply = json!({"id": own[0]["id"], "sessionId": "S1",
+            "result": {"result": {"type": "object", "value": [1, 2, 30, 40]}}});
+        assert_eq!(
+            s.browser_sent(reply),
+            (None, vec![]),
+            "the agent never sees it"
+        );
+        assert_eq!(
+            s.pointers[1],
+            Pointer::Ring {
+                x: 1.,
+                y: 2.,
+                width: 30.,
+                height: 40.
+            }
+        );
+    }
+
+    #[test]
+    fn agent_move_only_moves_the_mouse() {
+        let mut s = attached();
+        let own = s
+            .agent_sent(
+                &json!({"id": 13, "method": "Input.dispatchMouseEvent", "sessionId": "S1",
+                "params": {"type": "mouseMoved", "x": 5, "y": 6}}),
+            )
+            .unwrap();
+        assert!(own.is_empty());
+        assert_eq!(s.pointers, [Pointer::Move { x: 5., y: 6. }]);
+    }
+
+    #[test]
+    fn press_on_nothing_rings_nothing() {
+        let mut s = attached();
+        let own = s
+            .agent_sent(
+                &json!({"id": 14, "method": "Input.dispatchMouseEvent", "sessionId": "S1",
+                "params": {"type": "mousePressed", "x": 5, "y": 6}}),
+            )
+            .unwrap();
+        let reply = json!({"id": own[0]["id"], "sessionId": "S1",
+            "result": {"result": {"type": "object", "subtype": "null", "value": null}}});
+        assert_eq!(s.browser_sent(reply), (None, vec![]));
+        assert_eq!(s.pointers, [Pointer::Move { x: 5., y: 6. }]);
     }
 
     #[test]

@@ -12,6 +12,8 @@ use wai_agent::McpServer;
 
 use crate::aurora;
 use crate::chat::ChatSession;
+#[cfg(all(feature = "browser", target_os = "macos"))]
+use crate::{appearance::fonts, motion};
 
 /// Whether this build has the browser: ⌘⇧B is bound only then.
 pub(crate) const BUILT: bool = cfg!(all(feature = "browser", target_os = "macos"));
@@ -151,13 +153,18 @@ pub(crate) enum AgentState {
     Waiting,
 }
 
-/// The control strip's text and button, unless no agent is connected.
-fn strip(agent: &str, state: AgentState) -> Option<(String, String)> {
+/// The agent as the strip and its cursor name it: "claude" is "Claude".
+fn display_name(agent: &str) -> String {
     let mut chars = agent.chars();
-    let agent: String = match chars.next() {
+    match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => "The agent".into(),
-    };
+    }
+}
+
+/// The control strip's text and button, unless no agent is connected.
+fn strip(agent: &str, state: AgentState) -> Option<(String, String)> {
+    let agent = display_name(agent);
     match state {
         AgentState::Away => None,
         AgentState::Driving => Some((
@@ -171,10 +178,32 @@ fn strip(agent: &str, state: AgentState) -> Option<(String, String)> {
     }
 }
 
+/// What the agent's mouse did on its page, from the proxy.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+pub(crate) enum AgentMouse {
+    Move(Point<Pixels>),
+    /// The element under its last press.
+    Ring(Bounds<Pixels>),
+}
+
+/// The agent's mouse over its page: the mockup's cursor and click ring.
+#[derive(Default)]
+#[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+struct Mouse {
+    at: Option<Point<Pixels>>,
+    /// Where the glide to `at` starts.
+    from: Point<Pixels>,
+    /// Counts the moves: each one glides anew.
+    moves: u64,
+    ring: Option<Bounds<Pixels>>,
+}
+
 /// A session's page and its address bar.
 pub(crate) struct BrowserPane {
     pub session: WeakEntity<ChatSession>,
     pub(crate) agent: AgentState,
+    mouse: Mouse,
     address: Entity<InputState>,
     page: Page,
     /// The page's DevTools, docked under it.
@@ -222,6 +251,7 @@ impl BrowserPane {
         Self {
             session,
             agent: AgentState::Away,
+            mouse: Mouse::default(),
             address,
             page,
             #[cfg(all(feature = "browser", target_os = "macos"))]
@@ -272,6 +302,7 @@ impl BrowserPane {
     #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
     fn on_address(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.blank = url == "about:blank";
+        self.mouse.ring = None;
         if self.address.read(cx).focus_handle(cx).is_focused(window) {
             return;
         }
@@ -373,7 +404,34 @@ impl BrowserPane {
     pub(crate) fn agent_left(&mut self, cx: &mut Context<Self>) {
         self.hold(false, cx);
         self.agent = AgentState::Away;
+        self.mouse = Mouse::default();
         cx.notify();
+    }
+
+    /// The agent moved its mouse or pressed something.
+    pub(crate) fn agent_mouse(&mut self, event: AgentMouse, cx: &mut Context<Self>) {
+        let mouse = &mut self.mouse;
+        match event {
+            AgentMouse::Move(at) if mouse.at == Some(at) => return,
+            AgentMouse::Move(at) => {
+                mouse.from = mouse.at.unwrap_or(at);
+                mouse.at = Some(at);
+                mouse.moves += 1;
+                mouse.ring = None;
+            }
+            AgentMouse::Ring(ring) => mouse.ring = Some(ring),
+        }
+        cx.notify();
+    }
+
+    /// The agent's cursor and ring, drawn only while it drives.
+    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+    pub(crate) fn agent_marks(&self) -> Option<(Point<Pixels>, Option<Bounds<Pixels>>)> {
+        let at = self
+            .mouse
+            .at
+            .filter(|_| self.agent == AgentState::Driving)?;
+        Some((at, self.mouse.ring))
     }
 
     fn hold(&self, _held: bool, _cx: &App) {
@@ -427,9 +485,11 @@ impl Render for BrowserPane {
                 button("browser-devtools", Lucide::CodeXml, "DevTools", live)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_devtools(window, cx))),
             );
-        let agent = (self.session.upgrade()).map(|s| s.read(cx).agent.clone());
+        let agent = (self.session.upgrade())
+            .map(|s| s.read(cx).agent.clone())
+            .unwrap_or_default();
         let control =
-            strip(&agent.unwrap_or_default(), self.agent).map(|(text, label)| {
+            strip(&agent, self.agent).map(|(text, label)| {
                 let user = self.agent == AgentState::Waiting;
                 let (tone, text_color, icon) = match user {
                     true => (
@@ -470,7 +530,32 @@ impl Render for BrowserPane {
             });
         let page = match &self.page {
             #[cfg(all(feature = "browser", target_os = "macos"))]
-            Page::Live(view) => div().flex_1().min_h_0().w_full().child(view.clone()),
+            Page::Live(view) => {
+                let accent = aurora::boreal(cx);
+                let frame = div().absolute().inset_0().rounded(px(8.));
+                let frame = match self.agent == AgentState::Driving {
+                    true => frame.border_2().border_color(accent.opacity(0.55)),
+                    false => frame.border_1().border_color(cx.theme().border),
+                };
+                let marks = (self.agent_marks()).map(|(_, ring)| {
+                    agent_overlay(&self.mouse, ring, display_name(&agent), accent, cx)
+                });
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .mx(px(6.))
+                    .mb(px(6.))
+                    .rounded(px(8.))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .relative()
+                            .size_full()
+                            .child(view.clone())
+                            .children(marks.into_iter().flatten())
+                            .child(frame),
+                    )
+            }
             Page::Unavailable(why) => div()
                 .flex_1()
                 .flex()
@@ -503,12 +588,124 @@ impl Render for BrowserPane {
     }
 }
 
+/// How long the agent's cursor takes to reach a new spot.
+#[cfg(all(feature = "browser", target_os = "macos"))]
+const GLIDE: std::time::Duration = std::time::Duration::from_millis(320);
+
+/// The ring around what the agent pressed, and its named cursor gliding to `mouse.at`.
+#[cfg(all(feature = "browser", target_os = "macos"))]
+fn agent_overlay(
+    mouse: &Mouse,
+    ring: Option<Bounds<Pixels>>,
+    name: String,
+    accent: Hsla,
+    cx: &Context<BrowserPane>,
+) -> Vec<AnyElement> {
+    let ring = ring.map(|r| {
+        div()
+            .absolute()
+            .left(r.origin.x - px(4.))
+            .top(r.origin.y - px(4.))
+            .w(r.size.width + px(8.))
+            .h(r.size.height + px(8.))
+            .rounded(px(11.))
+            .border_2()
+            .border_color(accent)
+            .shadow(vec![BoxShadow {
+                color: accent.opacity(0.22),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(4.),
+                inset: false,
+            }])
+            .into_any_element()
+    });
+    let (from, to) = (mouse.from, mouse.at.unwrap_or_default());
+    // The arrow's tip sits 3px into its 18px box.
+    let place = move |el: Div, d: f32| {
+        el.left(from.x + (to.x - from.x) * d - px(3.))
+            .top(from.y + (to.y - from.y) * d - px(3.))
+    };
+    let cursor = h_flex()
+        .absolute()
+        .items_start()
+        .gap(px(2.))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |b, _, window, _| paint_arrow(b, accent, window),
+            )
+            .size(px(18.))
+            .flex_none(),
+        )
+        .child(
+            div()
+                .mt(px(12.))
+                .px(px(6.))
+                .py(px(1.))
+                .rounded(px(6.))
+                .bg(accent)
+                .text_color(white())
+                .text_size(fonts::ui(cx, 10.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .whitespace_nowrap()
+                .child(name),
+        );
+    let cursor = match motion::reduced() || from == to {
+        true => place(cursor, 1.).into_any_element(),
+        false => place(cursor, 0.)
+            .with_animation(
+                ElementId::NamedInteger(
+                    format!("agent-mouse-{}", cx.entity_id()).into(),
+                    mouse.moves,
+                ),
+                Animation::new(GLIDE).with_easing(ease_out_quint()),
+                place,
+            )
+            .into_any_element(),
+    };
+    ring.into_iter().chain([cursor]).collect()
+}
+
+/// Lucide's mouse-pointer-2 filling `bounds`: accent inside, a white edge, as in the mockup.
+#[cfg(all(feature = "browser", target_os = "macos"))]
+fn paint_arrow(bounds: Bounds<Pixels>, accent: Hsla, window: &mut Window) {
+    const OUTLINE: [(f32, f32); 8] = [
+        (4.04, 4.69),
+        (4.69, 4.04),
+        (20.69, 10.54),
+        (20.63, 11.48),
+        (14.5, 13.06),
+        (13.06, 14.5),
+        (11.48, 20.63),
+        (10.54, 20.69),
+    ];
+    let scale = bounds.size.width / 24.;
+    let at = |(x, y): (f32, f32)| bounds.origin + point(scale * x, scale * y);
+    for (mut path, color) in [
+        (PathBuilder::fill(), accent),
+        (PathBuilder::stroke(px(1.1)), white()),
+    ] {
+        path.move_to(at(OUTLINE[0]));
+        for p in &OUTLINE[1..] {
+            path.line_to(at(*p));
+        }
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, WeakEntity};
+    use gpui_kit::{
+        AppContext as _, Bounds, Entity, TestAppContext, VisualTestContext, WeakEntity, point, px,
+        size,
+    };
     use wai_settings::Settings;
 
-    use super::{AgentState, BrowserPane, devtools_url, normalize_url, strip};
+    use super::{AgentMouse, AgentState, BrowserPane, devtools_url, normalize_url, strip};
     use crate::app;
 
     #[test]
@@ -636,6 +833,51 @@ mod tests {
             })
         });
         assert_eq!(bar(&pane, cx), "https://x.test/login");
+    }
+
+    #[gpui_kit::test]
+    fn agent_mouse_follows_the_agent(cx: &mut TestAppContext) {
+        let (pane, cx) = pane_window(cx);
+        let marks = |cx: &mut VisualTestContext| pane.read_with(cx, |p, _| p.agent_marks());
+        let at = point(px(10.), px(20.));
+        let ring = Bounds::new(point(px(1.), px(2.)), size(px(30.), px(40.)));
+        pane.update(cx, |p, cx| {
+            p.agent = AgentState::Driving;
+            p.agent_mouse(AgentMouse::Move(at), cx);
+        });
+        assert_eq!(marks(cx), Some((at, None)));
+        pane.update(cx, |p, cx| p.agent_mouse(AgentMouse::Ring(ring), cx));
+        assert_eq!(marks(cx), Some((at, Some(ring))));
+        // The release repeats the press's spot.
+        pane.update(cx, |p, cx| p.agent_mouse(AgentMouse::Move(at), cx));
+        assert_eq!(marks(cx), Some((at, Some(ring))));
+        let away = point(px(50.), px(60.));
+        pane.update(cx, |p, cx| p.agent_mouse(AgentMouse::Move(away), cx));
+        assert_eq!(marks(cx), Some((away, None)), "moving away drops the ring");
+        pane.update(cx, |p, _| p.agent = AgentState::Waiting);
+        assert_eq!(marks(cx), None, "hidden while the user has control");
+    }
+
+    #[gpui_kit::test]
+    fn agent_mouse_goes_with_the_page_and_the_agent(cx: &mut TestAppContext) {
+        let (pane, cx) = pane_window(cx);
+        let at = point(px(10.), px(20.));
+        let ring = Bounds::new(point(px(1.), px(2.)), size(px(30.), px(40.)));
+        cx.update(|window, cx| {
+            pane.update(cx, |p, cx| {
+                p.agent = AgentState::Driving;
+                p.agent_mouse(AgentMouse::Move(at), cx);
+                p.agent_mouse(AgentMouse::Ring(ring), cx);
+                p.on_address("https://x.test/next", window, cx);
+            })
+        });
+        let marks = pane.read_with(cx, |p, _| p.agent_marks());
+        assert_eq!(marks, Some((at, None)), "a new page drops the ring");
+        pane.update(cx, |p, cx| {
+            p.agent_left(cx);
+            p.agent = AgentState::Driving;
+        });
+        assert_eq!(pane.read_with(cx, |p, _| p.agent_marks()), None);
     }
 
     #[cfg(not(all(feature = "browser", target_os = "macos")))]

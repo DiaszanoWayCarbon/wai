@@ -34,7 +34,7 @@ use crate::app::{
     ToggleDevTools, ToggleTerminal,
 };
 use crate::appearance::{self, fonts};
-use crate::browser::{AgentState, BrowserPane};
+use crate::browser::{AgentMouse, AgentState, BrowserPane};
 use crate::chat::{
     ChatEvent, ChatSession, DraftView, ExtMentions, PromptSlot, PromptSlots, PromptTyping,
     TurnState, signed_out,
@@ -2612,13 +2612,22 @@ impl Workspace {
     /// `token`'s agent disconnected from its page.
     #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
     pub(crate) fn agent_left(&mut self, token: &str, cx: &mut Context<Self>) {
-        let session = self
-            .sessions
-            .iter()
-            .find(|s| s.read(cx).browser_token == token);
-        if let Some(browser) = session.and_then(|s| self.browsers.get(&s.entity_id())) {
+        if let Some(browser) = self.browser_of_token(token, cx) {
             browser.update(cx, |b, cx| b.agent_left(cx));
         }
+    }
+
+    /// `token`'s agent moved its mouse on its page.
+    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+    pub(crate) fn agent_mouse(&mut self, token: &str, event: AgentMouse, cx: &mut Context<Self>) {
+        if let Some(browser) = self.browser_of_token(token, cx) {
+            browser.update(cx, |b, cx| b.agent_mouse(event, cx));
+        }
+    }
+
+    fn browser_of_token(&self, token: &str, cx: &App) -> Option<Entity<BrowserPane>> {
+        let session = (self.sessions.iter()).find(|s| s.read(cx).browser_token == token)?;
+        self.browsers.get(&session.entity_id()).cloned()
     }
 
     /// Starts the agents' browser proxy (`browser` builds) and answers its connections.
@@ -2651,10 +2660,25 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use wai_browser::{ProxyEvent, Upstream};
+        use wai_browser::{Pointer, ProxyEvent, Upstream};
         let (token, reply) = match event {
             ProxyEvent::Connect { token, reply } => (token, reply),
             ProxyEvent::Closed { token } => return self.agent_left(&token, cx),
+            ProxyEvent::Pointer { token, pointer } => {
+                let event = match pointer {
+                    Pointer::Move { x, y } => AgentMouse::Move(point(px(x), px(y))),
+                    Pointer::Ring {
+                        x,
+                        y,
+                        width,
+                        height,
+                    } => AgentMouse::Ring(Bounds::new(
+                        point(px(x), px(y)),
+                        size(px(width), px(height)),
+                    )),
+                };
+                return self.agent_mouse(&token, event, cx);
+            }
         };
         // CEF may still be starting, and the page tells its target id a moment later.
         cx.spawn_in(window, async move |this, cx| {
@@ -8544,6 +8568,27 @@ pub(crate) mod tests {
             assert_eq!(browser.read_with(cx, |b, _| b.agent), AgentState::Waiting);
             workspace.update(cx, |w, cx| w.agent_left(&token, cx));
             assert_eq!(browser.read_with(cx, |b, _| b.agent), AgentState::Away);
+        }
+
+        #[gpui_kit::test]
+        fn agent_mouse_reaches_its_own_page(cx: &mut TestAppContext) {
+            use crate::browser::AgentMouse;
+            let (workspace, cx) = with_sessions(1, cx);
+            let token =
+                pane_session(&workspace, 0, cx).read_with(cx, |s, _| s.browser_token.clone());
+            toggle_browser(&workspace, cx);
+            let browser = browser_in(&workspace, 1, cx);
+            browser.update(cx, |b, _| b.agent = AgentState::Driving);
+            let at = gpui_kit::point(gpui_kit::px(3.), gpui_kit::px(4.));
+            workspace.update(cx, |w, cx| {
+                w.agent_mouse("someone else", AgentMouse::Move(at), cx)
+            });
+            assert_eq!(browser.read_with(cx, |b, _| b.agent_marks()), None);
+            workspace.update(cx, |w, cx| w.agent_mouse(&token, AgentMouse::Move(at), cx));
+            assert_eq!(
+                browser.read_with(cx, |b, _| b.agent_marks()),
+                Some((at, None))
+            );
         }
 
         #[gpui_kit::test]
