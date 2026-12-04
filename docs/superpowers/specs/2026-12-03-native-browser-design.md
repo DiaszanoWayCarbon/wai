@@ -161,3 +161,4 @@ Measured 2026-12-03 on this Mac (CEF 158.0.0). As in S1, nothing was clicked in 
 - Signing: the repository has no Apple identity, so the app and its helpers ship unsigned, as before.
 - Claude's own browser tool calls were not exercised: its permission card needs a person. The endpoint it was given was driven by the same Playwright MCP version.
 - Still from S0/S1: IME, drag and drop, and accelerated paint.
+- The raw debug port is still open on 127.0.0.1, and each token is in its MCP server's argv (`ps`). The proxy keeps agents off each other's pages by accident, not against an agent that sets out to cross: any agent with a shell already runs as you. Closing it means `--remote-debugging-pipe` or the proxy in front of the port.

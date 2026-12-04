@@ -2542,9 +2542,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> usize {
-        let browser = (self.browsers.entry(session.entity_id()))
-            .or_insert_with(|| cx.new(|cx| BrowserPane::new(session.downgrade(), window, cx)))
-            .clone();
+        let browser = self.browser_of(session, window, cx);
         let (len, focused) = (self.panes.len(), self.focused_pane);
         let empty = (self.panes.iter().enumerate())
             .position(|(ix, p)| ix != beside && matches!(p, Pane::Empty(_)));
@@ -2564,8 +2562,20 @@ impl Workspace {
         ix
     }
 
-    /// The proxy asks for `token`'s page: its session's browser, made and shown beside it if
-    /// needed, gives CEF's debug port and the page's target id once CEF knows them.
+    /// `session`'s browser, made on first use (the page lives while it is hidden).
+    fn browser_of(
+        &mut self,
+        session: &Entity<ChatSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<BrowserPane> {
+        (self.browsers.entry(session.entity_id()))
+            .or_insert_with(|| cx.new(|cx| BrowserPane::new(session.downgrade(), window, cx)))
+            .clone()
+    }
+
+    /// The proxy asks for `token`'s page: its session's browser, made if needed and shown beside
+    /// the session when the session is in a pane (a session in no pane takes none), gives CEF's debug port and the page's target id once CEF knows them.
     #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
     pub(crate) fn resolve_browser(
         &mut self,
@@ -2578,10 +2588,10 @@ impl Workspace {
             .cloned()
             .ok_or_else(|| "No session has this token".to_string())?;
         if self.browser_pane_of(&session).is_none() {
-            let beside = (self.panes.iter())
-                .position(|p| p.session() == Some(&session))
-                .unwrap_or(self.focused_pane);
-            self.show_browser(&session, beside, window, cx);
+            match (self.panes.iter()).position(|p| p.session() == Some(&session)) {
+                Some(beside) => _ = self.show_browser(&session, beside, window, cx),
+                None => _ = self.browser_of(&session, window, cx),
+            }
         }
         let browser = self.browsers[&session.entity_id()].clone();
         if let Some(why) = browser.read(cx).unavailable() {
@@ -8475,6 +8485,41 @@ pub(crate) mod tests {
         workspace.read_with(cx, |w, _| {
             assert!(matches!(w.panes[..], [Pane::Session(_), Pane::Browser(_)]));
             assert_eq!(w.focused_pane, 0);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn background_agent_keeps_its_page_hidden(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_sessions(super::MAX_PANES + 1, cx);
+        let (hidden, before) = workspace.read_with(cx, |w, _| {
+            let hidden = (w.sessions.iter())
+                .find(|s| w.panes.iter().all(|p| p.session() != Some(s)))
+                .cloned()
+                .expect("one session in no pane");
+            (
+                hidden,
+                w.panes
+                    .iter()
+                    .map(|p| p.session().map(|s| s.entity_id()))
+                    .collect::<Vec<_>>(),
+            )
+        });
+        let token = hidden.read_with(cx, |s, _| s.browser_token.clone());
+        let found = cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.resolve_browser(&token, window, cx))
+        });
+        assert!(found.is_err());
+        workspace.read_with(cx, |w, _| {
+            let after = w
+                .panes
+                .iter()
+                .map(|p| p.session().map(|s| s.entity_id()))
+                .collect::<Vec<_>>();
+            assert_eq!(after, before, "no pane is taken over");
+            assert!(
+                w.browsers.contains_key(&hidden.entity_id()),
+                "the page is made"
+            );
         });
     }
 
