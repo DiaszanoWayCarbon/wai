@@ -147,3 +147,14 @@ sha256 = "07ade435493d91d793e0e7b6beb85705e3c615f9598be96fbe6162dc1ca87abc"
 [extensions.packages.windows-x64]
 url = "https://github.com/Guilbritto/wai/releases/download/wai-escritorio-v0.2.0/wai-escritorio-0.2.0-windows-x64.tar.gz"
 sha256 = "62ed188d47f7fae2e757be8d79490a25d1a4555c55da629790d53011665f574c"
+
+[[extensions]]
+id = "wai-1password"
+name = "1Password"
+version = "0.1.0"
+description = "Gives agents your 1Password Environments through the desktop app's MCP server; agents see secret names, never values"
+repository = "https://github.com/Guilbritto/wai"
+
+[extensions.packages.any]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.1.0/wai-1password-0.1.0-any.tar.gz"
+sha256 = "ce25546ed059f5762b938a4c2abdcdc9d2a6e3985561cd6b688ba7266c372391"
