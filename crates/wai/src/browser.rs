@@ -8,10 +8,56 @@ use gpui_kit::*;
 #[cfg(all(feature = "browser", target_os = "macos"))]
 use wai_browser::{BrowserEvent, BrowserView, Browsers};
 
+use wai_agent::McpServer;
+
 use crate::chat::ChatSession;
 
 /// Whether this build has the browser: ⌘⇧B is bound only then.
 pub(crate) const BUILT: bool = cfg!(all(feature = "browser", target_os = "macos"));
+
+/// A session's proxy token: 32 hex characters.
+pub(crate) fn token() -> String {
+    use std::hash::{BuildHasher as _, RandomState};
+    let state = RandomState::new();
+    format!("{:016x}{:016x}", state.hash_one(0u8), state.hash_one(1u8))
+}
+
+/// The Playwright MCP server that drives a session's page through the proxy.
+#[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+pub(crate) fn server(port: u16, token: &str) -> McpServer {
+    let fixed = [
+        "--prefix=/",
+        "-y",
+        "@playwright/mcp@0.0.84",
+        "--cdp-endpoint",
+    ];
+    let endpoint = format!("ws://127.0.0.1:{port}/{token}");
+    McpServer {
+        name: "browser".into(),
+        command: "npx".into(),
+        args: fixed
+            .map(String::from)
+            .into_iter()
+            .chain([endpoint])
+            .collect(),
+        env: Vec::new(),
+    }
+}
+
+/// The agents' proxy, once `Workspace::serve_browser` started it.
+#[cfg(all(feature = "browser", target_os = "macos"))]
+pub(crate) struct BrowserProxy(pub wai_browser::Proxy);
+
+#[cfg(all(feature = "browser", target_os = "macos"))]
+impl Global for BrowserProxy {}
+
+/// Adds the session's browser server, when the proxy runs.
+pub(crate) fn with_browser(_mcp: &mut Vec<McpServer>, _token: &str, _cx: &App) {
+    #[cfg(all(feature = "browser", target_os = "macos"))]
+    if let Some(proxy) = _cx.try_global::<BrowserProxy>() {
+        _mcp.push(server(proxy.0.port(), _token));
+    }
+}
 
 /// What the address bar loads: a scheme added when it has none, `http` for local hosts. No search
 /// engine: Chromium's error page answers a bad host.
@@ -225,6 +271,17 @@ impl BrowserPane {
         window.focus(&target, cx);
     }
 
+    /// CEF's debug port and the page's target id, once CEF told it.
+    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+    pub(crate) fn upstream(&self, _cx: &App) -> Option<(u16, String)> {
+        #[cfg(all(feature = "browser", target_os = "macos"))]
+        if let Page::Live(view) = &self.page {
+            let runtime = _cx.try_global::<BrowserRuntime>()?.0.as_ref().ok()?;
+            return view.read(_cx).target_id().map(|t| (runtime.debug_port, t));
+        }
+        None
+    }
+
     pub(crate) fn unavailable(&self) -> Option<&SharedString> {
         match &self.page {
             Page::Unavailable(why) => Some(why),
@@ -285,6 +342,24 @@ mod tests {
 
     use super::{BrowserPane, normalize_url};
     use crate::app;
+
+    #[test]
+    fn browser_server_args() {
+        let server = super::server(4100, "abc");
+        assert_eq!(server.name, "browser");
+        assert_eq!(server.command, std::path::PathBuf::from("npx"));
+        assert_eq!(
+            server.args,
+            [
+                "--prefix=/",
+                "-y",
+                "@playwright/mcp@0.0.84",
+                "--cdp-endpoint",
+                "ws://127.0.0.1:4100/abc"
+            ]
+        );
+        assert!(server.env.is_empty());
+    }
 
     #[test]
     fn addresses_get_a_scheme() {

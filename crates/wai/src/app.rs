@@ -213,6 +213,8 @@ pub fn run(
                     w.watch_settings(window, cx);
                     // Before `restore`: a saved session may be an extension agent's.
                     w.start_extensions(cx);
+                    // Before `restore`: restored sessions get their browser server.
+                    w.serve_browser(window, cx);
                     // The user folder's and the extensions' themes need the real folders.
                     w.reapply_appearance(window, cx);
                     w.restore(window, cx);

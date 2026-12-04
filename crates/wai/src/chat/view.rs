@@ -166,6 +166,8 @@ impl SelectItem for Choice {
 pub struct ChatSession {
     /// The workspace shows more than one pane: the session draws its in-flow header.
     pub(crate) in_split: bool,
+    /// Its agent's key to the browser proxy (`crate::browser::token`).
+    pub(crate) browser_token: String,
     pub agent: String,
     pub id: String,
     /// When the agent last gave or loaded `id`: of two sessions with one id, the higher holds it.
@@ -305,6 +307,7 @@ impl ChatSession {
         let mentions = cx.new(|_| Mentions::new(input.clone()));
         let mut this = Self {
             in_split: false,
+            browser_token: crate::browser::token(),
             model: ChatModel::default(),
             agent,
             bound: if started.id.is_empty() {
@@ -1156,9 +1159,10 @@ impl ChatSession {
         let started = self
             .registry
             .update(cx, |r, cx| Some((r.handle(&agent, cx)?, r.mcp_servers())));
-        let Ok(Some((handle, mcp))) = started else {
+        let Ok(Some((handle, mut mcp))) = started else {
             return;
         };
+        crate::browser::with_browser(&mut mcp, &self.browser_token, cx);
         self.handle = handle.clone();
         self.bound = next_binding();
         cx.emit(ChatEvent::Bound);

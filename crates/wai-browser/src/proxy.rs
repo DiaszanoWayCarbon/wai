@@ -81,6 +81,8 @@ fn connection(
 ) {
     let mut token = String::new();
     let mut upstream = None;
+    // tungstenite's callback type fixes the error's size.
+    #[allow(clippy::result_large_err)]
     let callback = |req: &Request, res: Response| -> Result<Response, ErrorResponse> {
         token = req.uri().path().trim_start_matches('/').to_string();
         let (reply, answer) = mpsc::channel();
@@ -214,7 +216,7 @@ fn relay(
                     let Ok(value) = serde_json::from_str::<Value>(&text) else {
                         continue;
                     };
-                    let sent = match scope.from_agent(&value) {
+                    let sent = match scope.agent_sent(&value) {
                         Ok(()) => browser.send(Message::text(text)),
                         Err(reply) => send(agent, reply),
                     };
@@ -234,7 +236,7 @@ fn relay(
                 let Ok(value) = serde_json::from_str::<Value>(&text) else {
                     continue;
                 };
-                let (to_agent, to_browser) = scope.from_browser(value);
+                let (to_agent, to_browser) = scope.browser_sent(value);
                 for own in to_browser {
                     if send(browser, own).is_err() {
                         return;
@@ -290,7 +292,7 @@ impl Scope {
     }
 
     /// `Err` carries the error reply for a command that must not reach the browser.
-    fn from_agent(&mut self, msg: &Value) -> Result<(), Value> {
+    fn agent_sent(&mut self, msg: &Value) -> Result<(), Value> {
         let method = msg["method"].as_str().unwrap_or_default();
         let session = msg["sessionId"].as_str();
         let target = msg["params"]["targetId"].as_str();
@@ -319,7 +321,7 @@ impl Scope {
     }
 
     /// What reaches the agent, and the proxy's own commands for the browser.
-    fn from_browser(&mut self, mut msg: Value) -> (Option<Value>, Vec<Value>) {
+    fn browser_sent(&mut self, mut msg: Value) -> (Option<Value>, Vec<Value>) {
         if let Some(id) = msg["id"].as_u64() {
             if self.pending.remove(&id) {
                 return (None, vec![]);
@@ -456,7 +458,7 @@ mod tests {
     #[test]
     fn refuses_browser_close() {
         let err = scope()
-            .from_agent(&json!({"id": 3, "method": "Browser.close"}))
+            .agent_sent(&json!({"id": 3, "method": "Browser.close"}))
             .unwrap_err();
         assert_eq!(err["id"], 3);
         assert!(err["error"]["message"].is_string());
@@ -468,13 +470,13 @@ mod tests {
         ] {
             assert!(
                 scope()
-                    .from_agent(&json!({"id": 1, "method": method}))
+                    .agent_sent(&json!({"id": 1, "method": method}))
                     .is_err()
             );
         }
         assert!(
             scope()
-                .from_agent(&json!({"id": 1, "method": "Browser.getVersion"}))
+                .agent_sent(&json!({"id": 1, "method": "Browser.getVersion"}))
                 .is_ok()
         );
     }
@@ -483,15 +485,15 @@ mod tests {
     fn refuses_other_session_ids() {
         let mut s = scope();
         let err = s
-            .from_agent(&json!({"id": 4, "method": "Runtime.evaluate", "sessionId": "B"}))
+            .agent_sent(&json!({"id": 4, "method": "Runtime.evaluate", "sessionId": "B"}))
             .unwrap_err();
         assert_eq!(err["sessionId"], "B");
         assert!(
-            s.from_agent(&json!({"id": 5, "method": "Target.attachToTarget", "params": {"targetId": "OTHER", "flatten": true}}))
+            s.agent_sent(&json!({"id": 5, "method": "Target.attachToTarget", "params": {"targetId": "OTHER", "flatten": true}}))
                 .is_err()
         );
         assert!(
-            s.from_agent(&json!({"id": 6, "method": "Target.attachToTarget", "params": {"targetId": "P", "flatten": true}}))
+            s.agent_sent(&json!({"id": 6, "method": "Target.attachToTarget", "params": {"targetId": "P", "flatten": true}}))
                 .is_ok()
         );
     }
@@ -499,9 +501,9 @@ mod tests {
     #[test]
     fn get_targets_shows_only_the_page() {
         let mut s = scope();
-        s.from_agent(&json!({"id": 7, "method": "Target.getTargets"}))
+        s.agent_sent(&json!({"id": 7, "method": "Target.getTargets"}))
             .unwrap();
-        let (to_agent, to_browser) = s.from_browser(json!({"id": 7, "result": {"targetInfos": [
+        let (to_agent, to_browser) = s.browser_sent(json!({"id": 7, "result": {"targetInfos": [
             {"targetId": "P", "type": "page"},
             {"targetId": "OTHER", "type": "page"},
             {"targetId": "SW", "type": "service_worker"},
@@ -517,11 +519,11 @@ mod tests {
         let event = json!({"method": "Target.attachedToTarget", "params": {
             "sessionId": "S1", "targetInfo": {"targetId": "P", "type": "page"}, "waitingForDebugger": false,
         }});
-        let (to_agent, to_browser) = s.from_browser(event.clone());
+        let (to_agent, to_browser) = s.browser_sent(event.clone());
         assert_eq!(to_agent, Some(event));
         assert!(to_browser.is_empty());
         assert!(
-            s.from_agent(&json!({"id": 8, "method": "Runtime.evaluate", "sessionId": "S1"}))
+            s.agent_sent(&json!({"id": 8, "method": "Runtime.evaluate", "sessionId": "S1"}))
                 .is_ok()
         );
     }
@@ -529,7 +531,7 @@ mod tests {
     #[test]
     fn hidden_paused_target_is_resumed_and_detached() {
         let mut s = scope();
-        let (to_agent, to_browser) = s.from_browser(json!({"method": "Target.attachedToTarget", "params": {
+        let (to_agent, to_browser) = s.browser_sent(json!({"method": "Target.attachedToTarget", "params": {
             "sessionId": "H", "targetInfo": {"targetId": "OTHER", "type": "page"}, "waitingForDebugger": true,
         }}));
         assert_eq!(to_agent, None);
@@ -540,10 +542,10 @@ mod tests {
         assert_eq!(to_browser[1]["params"]["sessionId"], "H");
         for own in &to_browser {
             let reply = json!({"id": own["id"], "result": {}, "sessionId": own["sessionId"]});
-            assert_eq!(s.from_browser(reply), (None, vec![]));
+            assert_eq!(s.browser_sent(reply), (None, vec![]));
         }
         assert!(
-            s.from_agent(&json!({"id": 9, "method": "Runtime.evaluate", "sessionId": "H"}))
+            s.agent_sent(&json!({"id": 9, "method": "Runtime.evaluate", "sessionId": "H"}))
                 .is_err()
         );
     }
@@ -551,23 +553,23 @@ mod tests {
     #[test]
     fn child_of_the_page_is_kept() {
         let mut s = scope();
-        s.from_browser(json!({"method": "Target.attachedToTarget", "params": {
+        s.browser_sent(json!({"method": "Target.attachedToTarget", "params": {
             "sessionId": "S1", "targetInfo": {"targetId": "P", "type": "page"}, "waitingForDebugger": false,
         }}));
         let child = json!({"method": "Target.attachedToTarget", "sessionId": "S1", "params": {
             "sessionId": "C1", "targetInfo": {"targetId": "F1", "type": "iframe"}, "waitingForDebugger": true,
         }});
-        assert_eq!(s.from_browser(child.clone()), (Some(child), vec![]));
+        assert_eq!(s.browser_sent(child.clone()), (Some(child), vec![]));
         assert!(
-            s.from_agent(
+            s.agent_sent(
                 &json!({"id": 10, "method": "Runtime.runIfWaitingForDebugger", "sessionId": "C1"})
             )
             .is_ok()
         );
         let detached = json!({"method": "Target.detachedFromTarget", "sessionId": "S1", "params": {"sessionId": "C1"}});
-        assert_eq!(s.from_browser(detached.clone()), (Some(detached), vec![]));
+        assert_eq!(s.browser_sent(detached.clone()), (Some(detached), vec![]));
         assert!(
-            s.from_agent(&json!({"id": 11, "method": "Runtime.evaluate", "sessionId": "C1"}))
+            s.agent_sent(&json!({"id": 11, "method": "Runtime.evaluate", "sessionId": "C1"}))
                 .is_err()
         );
     }
@@ -582,9 +584,9 @@ mod tests {
             json!({"method": "Target.detachedFromTarget", "params": {"sessionId": "H"}}),
             json!({"method": "Page.loadEventFired", "sessionId": "H", "params": {}}),
         ] {
-            assert_eq!(s.from_browser(event), (None, vec![]));
+            assert_eq!(s.browser_sent(event), (None, vec![]));
         }
         let mine = json!({"method": "Target.targetInfoChanged", "params": {"targetInfo": {"targetId": "P"}}});
-        assert_eq!(s.from_browser(mine.clone()), (Some(mine), vec![]));
+        assert_eq!(s.browser_sent(mine.clone()), (Some(mine), vec![]));
     }
 }

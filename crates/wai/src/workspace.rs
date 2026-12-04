@@ -1916,7 +1916,9 @@ impl Workspace {
         let Some(handle) = self.registry.update(cx, |r, cx| r.handle(&agent, cx)) else {
             return;
         };
-        let mcp = self.registry.read(cx).mcp_servers();
+        let mut mcp = self.registry.read(cx).mcp_servers();
+        let token = crate::browser::token();
+        crate::browser::with_browser(&mut mcp, &token, cx);
         let title = title.map(|t| format!("{t} (fork)"));
         let long = self.long_context.contains(&id);
         cx.spawn_in(window, async move |this, cx| {
@@ -1931,7 +1933,10 @@ impl Workspace {
                     else {
                         return;
                     };
-                    session.update(cx, |s, _| s.model.title = title);
+                    session.update(cx, |s, _| {
+                        s.model.title = title;
+                        s.browser_token = token;
+                    });
                     this.show(session.clone(), true, window, cx);
                     session.update(cx, |s, cx| s.load(false, window, cx));
                 }
@@ -2389,6 +2394,8 @@ impl Workspace {
         if let Some(ext) = &ext {
             mcp.extend(self.ext_host.read(cx).own_mcp_servers(ext));
         }
+        let token = crate::browser::token();
+        crate::browser::with_browser(&mut mcp, &token, cx);
         let ticket = self.next_ticket;
         self.next_ticket += 1;
         if let Some(ix) = ix {
@@ -2418,7 +2425,7 @@ impl Workspace {
                         this.registry.update(cx, |r, cx| r.mark_ready(&agent, cx));
                         let id = started.id.clone();
                         let session = cx.new(|cx| {
-                            ChatSession::new(
+                            let mut s = ChatSession::new(
                                 agent.clone(),
                                 started,
                                 cwd,
@@ -2426,7 +2433,9 @@ impl Workspace {
                                 registry,
                                 window,
                                 cx,
-                            )
+                            );
+                            s.browser_token = token;
+                            s
                         });
                         // Routed and followed before a sent prompt changes its state.
                         this.land(session.clone(), early, None, window, cx);
@@ -2503,25 +2512,125 @@ impl Workspace {
         if let Some(ix) = self.browser_pane_of(&session) {
             return self.close_pane(ix, window, cx);
         }
+        let ix = self.show_browser(&session, focused, window, cx);
+        self.focus_pane(ix, window, cx);
+    }
+
+    /// Puts `session`'s browser (made on first use) in a pane beside pane `beside`: an empty one,
+    /// a new one to the right, or at `MAX_PANES` the next that is neither the focused pane nor
+    /// the editor's. Returns its pane.
+    fn show_browser(
+        &mut self,
+        session: &Entity<ChatSession>,
+        beside: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> usize {
         let browser = (self.browsers.entry(session.entity_id()))
             .or_insert_with(|| cx.new(|cx| BrowserPane::new(session.downgrade(), window, cx)))
             .clone();
-        let len = self.panes.len();
+        let (len, focused) = (self.panes.len(), self.focused_pane);
         let empty = (self.panes.iter().enumerate())
-            .position(|(ix, p)| ix != focused && matches!(p, Pane::Empty(_)));
+            .position(|(ix, p)| ix != beside && matches!(p, Pane::Empty(_)));
         let ix = empty.unwrap_or_else(|| {
             if len < MAX_PANES {
                 self.panes.push(Pane::Empty(None));
                 len
             } else {
                 (1..len)
-                    .map(|step| (focused + step) % len)
-                    .find(|&ix| !matches!(self.panes[ix], Pane::Editor(_)))
-                    .unwrap_or((focused + 1) % len)
+                    .map(|step| (beside + step) % len)
+                    .find(|&ix| ix != focused && !matches!(self.panes[ix], Pane::Editor(_)))
+                    .unwrap_or((beside + 1) % len)
             }
         });
         self.panes[ix] = Pane::Browser(browser);
-        self.focus_pane(ix, window, cx);
+        cx.notify();
+        ix
+    }
+
+    /// The proxy asks for `token`'s page: its session's browser, made and shown beside it if
+    /// needed, gives CEF's debug port and the page's target id once CEF knows them.
+    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+    pub(crate) fn resolve_browser(
+        &mut self,
+        token: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<(u16, String)>, String> {
+        let session = (self.sessions.iter())
+            .find(|s| s.read(cx).browser_token == token)
+            .cloned()
+            .ok_or_else(|| "No session has this token".to_string())?;
+        if self.browser_pane_of(&session).is_none() {
+            let beside = (self.panes.iter())
+                .position(|p| p.session() == Some(&session))
+                .unwrap_or(self.focused_pane);
+            self.show_browser(&session, beside, window, cx);
+        }
+        let browser = self.browsers[&session.entity_id()].read(cx);
+        match browser.unavailable() {
+            Some(why) => Err(why.to_string()),
+            None => Ok(browser.upstream(cx)),
+        }
+    }
+
+    /// Starts the agents' browser proxy (`browser` builds) and answers its connections.
+    pub fn serve_browser(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        #[cfg(all(feature = "browser", target_os = "macos"))]
+        {
+            let (window, cx) = (_window, _cx);
+            let (proxy, events) = match wai_browser::Proxy::start() {
+                Ok(started) => started,
+                Err(e) => return eprintln!("wai: the browser proxy cannot start: {e}"),
+            };
+            cx.set_global(crate::browser::BrowserProxy(proxy));
+            cx.spawn_in(window, async move |this, cx| {
+                while let Ok(event) = events.recv().await {
+                    let routed =
+                        this.update_in(cx, |this, window, cx| this.on_proxy(event, window, cx));
+                    if routed.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+    }
+
+    #[cfg(all(feature = "browser", target_os = "macos"))]
+    fn on_proxy(
+        &mut self,
+        event: wai_browser::ProxyEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use wai_browser::{ProxyEvent, Upstream};
+        let ProxyEvent::Connect { token, reply } = event else {
+            return;
+        };
+        // CEF may still be starting, and the page tells its target id a moment later.
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..200 {
+                let found = this.update_in(cx, |this, window, cx| {
+                    this.resolve_browser(&token, window, cx)
+                });
+                let answer = match found {
+                    Ok(Ok(None)) => None,
+                    Ok(Ok(Some((debug_port, target)))) => Some(Ok(Upstream { debug_port, target })),
+                    Ok(Err(why)) => Some(Err(why)),
+                    Err(_) => return,
+                };
+                if let Some(answer) = answer {
+                    let _ = reply.send(answer);
+                    return;
+                }
+                (cx.background_executor())
+                    .timer(std::time::Duration::from_millis(50))
+                    .await;
+            }
+            let _ = reply.send(Err("The page did not start".into()));
+        })
+        .detach();
     }
 
     /// The pane showing `session`'s browser.
@@ -8287,6 +8396,46 @@ pub(crate) mod tests {
                 .filter(|p| matches!(p, Pane::Browser(_)))
                 .count()
         })
+    }
+
+    #[gpui_kit::test]
+    fn session_tokens_differ(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_sessions(2, cx);
+        let tokens: Vec<String> = workspace.read_with(cx, |w, cx| {
+            (w.sessions.iter())
+                .map(|s| s.read(cx).browser_token.clone())
+                .collect()
+        });
+        assert_eq!(tokens.len(), 2);
+        assert_eq!(tokens[0].len(), 32);
+        assert_ne!(tokens[0], tokens[1]);
+    }
+
+    #[gpui_kit::test]
+    fn resolve_unknown_token_is_an_error(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_sessions(1, cx);
+        let found = cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.resolve_browser("nope", window, cx))
+        });
+        assert!(found.is_err());
+        assert_eq!(browser_panes(&workspace, cx), 0);
+    }
+
+    /// An agent may connect before the pane was ever opened: its page opens beside the session,
+    /// and focus stays where it was.
+    #[gpui_kit::test]
+    fn agent_before_the_pane_opens_it(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_sessions(1, cx);
+        let token = pane_session(&workspace, 0, cx).read_with(cx, |s, _| s.browser_token.clone());
+        let found = cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.resolve_browser(&token, window, cx))
+        });
+        // No CEF in tests: the page is unavailable, and the pane says why.
+        assert!(found.is_err());
+        workspace.read_with(cx, |w, _| {
+            assert!(matches!(w.panes[..], [Pane::Session(_), Pane::Browser(_)]));
+            assert_eq!(w.focused_pane, 0);
+        });
     }
 
     #[gpui_kit::test]

@@ -470,7 +470,10 @@ impl ExtHost {
 
     /// What every session gets; `own_sessions` servers go only through `own_mcp_servers`.
     pub fn mcp_servers(&self) -> Vec<McpServer> {
-        let servers = self.trusted().flat_map(|i| {
+        // wai's own browser supersedes wai-navegador's.
+        let superseded =
+            |i: &&Installed| crate::browser::BUILT && i.manifest.id.as_str() == "wai-navegador";
+        let servers = self.trusted().filter(|i| !superseded(i)).flat_map(|i| {
             (i.manifest.contributes.mcp_servers.iter())
                 .filter(|m| !m.own_sessions)
                 .map(move |m| mcp_server(i, m))

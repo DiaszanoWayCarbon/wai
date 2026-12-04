@@ -145,7 +145,7 @@ impl Workspace {
             }
             _ => None,
         };
-        let mcp = self.registry.read(cx).mcp_servers();
+        let mut mcp = self.registry.read(cx).mcp_servers();
         let registry = self.registry.downgrade();
         let chat = cx.new(|cx| {
             let (agent, folder, handle) = (agent.clone(), folder.clone(), handle.clone());
@@ -159,6 +159,7 @@ impl Workspace {
                 cx,
             )
         });
+        crate::browser::with_browser(&mut mcp, &chat.read(cx).browser_token, cx);
         let weak = draft.downgrade();
         cx.subscribe_in(&chat, window, move |this, _, event, window, cx| {
             let Some(draft) = weak.upgrade() else {
