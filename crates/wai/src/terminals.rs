@@ -1,5 +1,7 @@
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
+use wai_agent::SessionSummary;
 
 use crate::app::{CloseTerminal, NewTerminal, NextTerminal, PrevTerminal, ToggleTerminal};
 use crate::appearance::fonts;
@@ -14,6 +16,8 @@ pub(crate) const MAX_TERMINALS: usize = 8;
 pub(crate) struct TerminalTab {
     pub(crate) view: Entity<TerminalView>,
     pub(crate) number: u32,
+    /// The Claude Code conversation wai resumed in it: "Continue in chat" takes it back.
+    pub(crate) claude: Option<SessionSummary>,
     _changed: Subscription,
 }
 
@@ -117,6 +121,7 @@ impl Workspace {
                             ),
                     )
                     .child(div().flex_1())
+                    .children(self.chat_button(fg, cx))
                     .child(
                         div()
                             .flex_none()
@@ -227,6 +232,7 @@ impl Workspace {
         self.terminals.push(TerminalTab {
             view: view.clone(),
             number: self.next_terminal,
+            claude: None,
             _changed: changed,
         });
         self.next_terminal += 1;
@@ -303,8 +309,90 @@ impl Workspace {
         cx.notify();
     }
 
+    /// "Continue in chat", while the active tab holds a conversation wai resumed there.
+    fn chat_button(&self, fg: Hsla, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let ix = self.active_terminal;
+        self.terminals.get(ix)?.claude.as_ref()?;
+        let button = h_flex()
+            .id("terminal-to-chat")
+            .role(Role::Button)
+            .aria_label("Continue in chat")
+            .flex_none()
+            .h(px(24.))
+            .px_2()
+            .gap_1()
+            .rounded_full()
+            .cursor_pointer()
+            .text_size(fonts::ui(cx, 12.))
+            .text_color(fg.alpha(0.8))
+            .hover(|el| el.text_color(fg).bg(fg.alpha(0.1)))
+            .child(Icon::new(Lucide::MessagesSquare).with_size(px(12.)))
+            .child("Continue in chat")
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.continue_in_chat(ix, window, cx)),
+            );
+        Some(button.test_support())
+    }
+
+    /// Opens a tab that runs `claude --resume` on `summary`'s conversation (Enter included); its
+    /// strip offers "Continue in chat".
+    pub(crate) fn resume_in_terminal(
+        &mut self,
+        summary: SessionSummary,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(terminal) = self.open_terminal(window, cx) else {
+            return;
+        };
+        let command = crate::workspace::resume_command(&summary.cwd, &summary.id);
+        terminal.update(cx, |t, cx| t.type_text(&format!("{command}\r"), cx));
+        if let Some(tab) = self.terminals.last_mut() {
+            tab.claude = Some(summary);
+        }
+    }
+
+    /// Closes tab `ix`, which ends its Claude Code (the shell's hangup reaches it), and opens
+    /// its conversation in a chat once no `claude` process names it: two writers fork it.
+    // ponytail: no question when Claude is mid-turn in the terminal (the pty can't tell idle
+    // from working); read its title spinner if a lost turn ever bites.
+    pub(crate) fn continue_in_chat(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(summary) = self.terminals.get(ix).and_then(|t| t.claude.clone()) else {
+            return;
+        };
+        self.remove_terminal(ix, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let id = summary.id.clone();
+            // Up to 3 s; a Claude that outlives it is left to the chat's own load.
+            for _ in 0..30 {
+                let id = id.clone();
+                let alive = cx
+                    .background_spawn(async move {
+                        crate::elsewhere::named_by(&crate::elsewhere::processes(), &id)
+                    })
+                    .await;
+                if !alive {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(100))
+                    .await;
+            }
+            this.update_in(cx, |w, window, cx| {
+                w.resume_now(&summary, false, window, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Shows a fresh terminal and types `text` at its prompt without Enter: the user reads it and
-    /// presses Enter (an extension's suggested Claude Code plugin, a session's resume command).
+    /// presses Enter (an extension's suggested Claude Code plugin).
     pub(crate) fn type_in_terminal(
         &mut self,
         text: &str,

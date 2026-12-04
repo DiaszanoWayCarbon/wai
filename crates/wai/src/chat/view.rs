@@ -68,6 +68,8 @@ pub enum ChatEvent {
     },
     /// R87: the header's ×, to take the pane showing this session off the screen.
     Hide,
+    /// The prompt bar's terminal button: end this session and resume it in Claude Code there.
+    ContinueInTerminal,
     /// A prompt that starts with a mention: the extension takes `text`.
     Mention {
         ext: wai_ext::ExtId,

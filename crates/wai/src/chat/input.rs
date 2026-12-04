@@ -318,6 +318,17 @@ pub(super) fn attach_button() -> Button {
         .rounded_full()
 }
 
+/// "Continue in terminal"; the caller sets its click.
+pub(super) fn terminal_button() -> Button {
+    Button::new("to-terminal")
+        .ghost()
+        .icon(gpui_kit::assets::IconName::SquareTerminal)
+        .tooltip("Continue in terminal")
+        .accessibility_label("Continue in terminal")
+        .size(px(32.))
+        .rounded_full()
+}
+
 /// What the paperclip opens: the system's file picker, files and folders, several at once.
 pub(super) fn pick_paths(cx: &mut App) -> impl Future<Output = Option<Vec<PathBuf>>> + use<> {
     let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -678,6 +689,14 @@ impl ChatSession {
         });
         let attach = attach_button()
             .on_click(cx.listener(|this, _, window, cx| this.pick_files(window, cx)));
+        // Once the conversation has a transcript on disk for `claude --resume` to open.
+        let to_terminal = (self.agent == "claude"
+            && !self.is_starting()
+            && !self.model.items.is_empty())
+        .then(|| {
+            terminal_button()
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ContinueInTerminal)))
+        });
         let this = cx.entity().downgrade();
         let textarea = Textarea::new(&self.input)
             .appearance(false)
@@ -687,7 +706,7 @@ impl ChatSession {
                 this.update(cx, paste).unwrap_or(false)
             });
         let strip = self.render_strip(cx);
-        let bar = self.render_bar(attach, stop, send, window, cx);
+        let bar = self.render_bar(attach, to_terminal, stop, send, window, cx);
         let content = v_flex()
             .gap_2()
             // A taller prompt panel: the text takes the height, the bar stays at the bottom.
@@ -818,6 +837,7 @@ impl ChatSession {
     fn render_bar(
         &self,
         attach: Button,
+        to_terminal: Option<Button>,
         stop: Option<Button>,
         send: Button,
         window: &Window,
@@ -884,6 +904,7 @@ impl ChatSession {
             .gap_2()
             .items_center()
             .child(attach)
+            .children(to_terminal)
             .children(mode)
             .child(div().flex_1())
             .children(context)

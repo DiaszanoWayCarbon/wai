@@ -57,7 +57,7 @@ pub(crate) fn named_by(ps: &str, id: &str) -> bool {
     })
 }
 
-fn processes() -> String {
+pub(crate) fn processes() -> String {
     if cfg!(windows) {
         return String::new();
     }
