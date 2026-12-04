@@ -597,6 +597,7 @@ indexes = ["https://example.com/wai-index.toml"]
 
 First-party extensions live in `extensions/`. Each has its own README:
 - `wai-navegador`: a browser for agents through Playwright's MCP server;
+- `wai-1password`: your 1Password Environments for agents, through the 1Password app's MCP server (names, never values);
 - `wai-rotinas`: scheduled scripts;
 - `wai-remoto`: phone access, design only.
 

@@ -299,6 +299,20 @@ fn first_party_manifests_validate() {
     assert!(office.permissions.contains(&Permission::Bar));
     assert_eq!(office.contributes.panels.len(), 2);
     assert_eq!(office.contributes.items.len(), 1);
+
+    // wai-1password: manifest-only; the 1Password desktop app's MCP server, a bare name on PATH.
+    let op = read("wai-1password");
+    assert!(op.process.is_none());
+    assert_eq!(op.requires.commands, ["1password-mcp"]);
+    assert_eq!(op.requires.apps, ["1Password"]);
+    assert_eq!(op.permissions, [Permission::Process]);
+    let [mcp] = op.contributes.mcp_servers.as_slice() else {
+        panic!("one MCP server: {op:?}")
+    };
+    assert_eq!(
+        (mcp.name.as_str(), mcp.command.as_str(), mcp.args.len()),
+        ("1password", "1password-mcp", 0)
+    );
 }
 
 #[test]

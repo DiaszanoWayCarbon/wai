@@ -1,0 +1,16 @@
+id = "wai-1password"
+name = "1Password"
+version = "0.1.0"
+description = "Gives agents your 1Password Environments through the desktop app's MCP server; agents see secret names, never values"
+permissions = ["process"]
+api = "1.19"
+
+# wai shows Found (path) or Missing under Requirements on the extension's page. The app links
+# `1password-mcp` into /usr/local/bin when you turn on Settings > Developer > Integrate with MCP clients.
+[requires]
+commands = ["1password-mcp"]
+apps = ["1Password"]
+
+[[contributes.mcp_servers]]
+name = "1password"
+command = "1password-mcp"
