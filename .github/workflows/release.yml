@@ -163,8 +163,8 @@ jobs:
     needs: version
     if: needs.version.outputs.version != ''
     runs-on: windows-latest
-    # Cold release build of ~900 crates (no cache) on the slowest runner.
-    timeout-minutes: 90
+    # Cold release build of ~900 crates (no cache) and CEF's C++ wrapper on the slowest runner.
+    timeout-minutes: 120
     env:
       SIGN: ${{ secrets.WINDOWS_CERTIFICATE != '' && secrets.WINDOWS_CERTIFICATE_PASSWORD != '' }}
       V: ${{ needs.version.outputs.version }}
@@ -177,8 +177,28 @@ jobs:
         run: perl -0pi -e 's/^version = "[^"]*"/version = "'"$V"'"/m' Cargo.toml && perl -ne '$f = 1 if /^version = "\Q$ENV{V}\E"\r?$/; END { exit !$f }' Cargo.toml
       - run: rustup toolchain install
       - run: cargo install cargo-packager --version 0.11.8 --locked
+      # The embedded Chromium, as on macOS. CEF_PATH as a Windows path; Ninja builds CEF's C++
+      # wrapper.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/cef
+          key: cef-158.0.0
+      - name: Fetch CEF
+        shell: bash
+        run: |
+          p=$(cygpath -m "$HOME/.local/share/cef")
+          ninja --version || choco install ninja -y
+          echo "CEF_PATH=$p" >> "$GITHUB_ENV"
+          CEF_PATH="$p" crates/wai-browser/scripts/cef-dev.sh fetch
       # Built before the certificate is in the store; the packager's own build is then a no-op.
-      - run: cargo build --release -p wai
+      # The Chromium runtime and helper go to target/release/cef.
+      - shell: bash
+        run: cargo build --release -p wai && crates/wai-browser/scripts/cef-dev.sh release
+      # The installer puts them beside wai.exe, where CEF looks. A top-level packager key, so it
+      # goes right under the table header, not appended like the windows table below.
+      - name: Ship the Chromium runtime
+        shell: bash
+        run: perl -0pi -e 's/^(\[package\.metadata\.packager\]\r?\n)/$1resources = [{ src = "..\/..\/target\/release\/cef", target = "" }]\n/m' crates/wai/Cargo.toml && grep -q '^resources = ' crates/wai/Cargo.toml
       # The packager signs wai.exe, the uninstaller and the installer with signtool by thumbprint.
       - name: Import signing certificate
         if: env.SIGN == 'true'

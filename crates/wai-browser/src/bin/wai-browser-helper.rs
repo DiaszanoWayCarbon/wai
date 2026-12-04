@@ -1,3 +1,6 @@
+// Chromium starts one per renderer, GPU and utility process: no console window for each.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 use cef::{args::Args, *};
 
 fn main() {

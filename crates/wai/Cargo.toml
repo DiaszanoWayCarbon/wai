@@ -58,7 +58,10 @@ dirs.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 # Already in the tree (wai-ext): the login shell's own session, killed as a group (shell_path.rs).
 rustix = { version = "1", features = ["fs", "process", "stdio"] }
-# The embedded Chromium (feature `browser`). macOS only: elsewhere the feature turns nothing on.
+
+# The embedded Chromium (feature `browser`). macOS and Windows: elsewhere the feature turns
+# nothing on.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 wai-browser = { path = "../wai-browser", features = ["cef"], optional = true }
 
 [dev-dependencies]
@@ -75,7 +78,8 @@ demo = []
 # WAI_SHOT=docs/screens/fase-1-shell.png cargo run -p wai --features screenshot -- <folder>
 # With WAI_SHOT_PROMPT too, the capture waits for that turn's permission card (fase-1-chat.png).
 screenshot = ["demo", "gpui-kit/test-support"]
-# The embedded Chromium (macOS; run from a bundle: crates/wai-browser/scripts/cef-dev.sh bundle wai).
+# The embedded Chromium (macOS: run from a bundle, crates/wai-browser/scripts/cef-dev.sh bundle wai;
+# Windows: libcef.dll and wai-browser-helper.exe beside wai.exe, cef-dev.sh release).
 # Building it needs the CEF distribution at $CEF_PATH (cef-dev.sh fetch); without CEF_PATH the
 # build downloads it into target/.
 browser = ["dep:wai-browser"]

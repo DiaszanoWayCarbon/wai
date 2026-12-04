@@ -4,7 +4,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use cef::library_loader::LibraryLoader;
 use cef::*;
 
 /// Longest gap between two `do_message_loop_work` calls, whatever CEF scheduled.
@@ -54,7 +53,9 @@ wrap_app! {
             _process_type: Option<&CefStringUtf16>,
             command_line: Option<&mut CommandLine>,
         ) {
-            if let Some(command_line) = command_line {
+            if let Some(command_line) = command_line
+                && cfg!(target_os = "macos")
+            {
                 // No Keychain prompt for Chromium's cookie encryption key.
                 command_line.append_switch(Some(&"use-mock-keychain".into()));
             }
@@ -66,9 +67,10 @@ wrap_app! {
     }
 }
 
-/// Loads the framework from the bundle and initializes CEF, on GPUI's main thread.
-pub fn start() -> Result<Runtime, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+/// Loads the framework from the bundle and makes the app speak Chromium's NSApplication protocols.
+#[cfg(target_os = "macos")]
+fn load(exe: &std::path::Path) -> Result<Option<PathBuf>, String> {
+    use cef::library_loader::LibraryLoader;
     let missing = || format!("Chromium framework not found next to {}", exe.display());
     // LibraryLoader::new panics on a missing framework.
     let framework = exe.parent().map(|dir| {
@@ -77,7 +79,7 @@ pub fn start() -> Result<Runtime, String> {
     if !framework.is_some_and(|f| f.exists()) {
         return Err(missing());
     }
-    let loader = LibraryLoader::new(&exe, false);
+    let loader = LibraryLoader::new(exe, false);
     if !loader.load() {
         return Err(missing());
     }
@@ -85,6 +87,30 @@ pub fn start() -> Result<Runtime, String> {
     // framework code.
     std::mem::forget(loader);
     crate::mac_app::install_app_protocol()?;
+    // CEF finds the helper apps beside the framework by name.
+    Ok(None)
+}
+
+/// Checks that libcef.dll and the helper sit beside the exe: wai delay-loads libcef.dll
+/// (crates/wai/build.rs), so its first call loads it from there. Returns the helper's path.
+#[cfg(target_os = "windows")]
+fn load(exe: &std::path::Path) -> Result<Option<PathBuf>, String> {
+    let dir = exe.parent().ok_or("wai has no folder")?;
+    for file in ["libcef.dll", "wai-browser-helper.exe"] {
+        if !dir.join(file).exists() {
+            return Err(format!(
+                "Chromium framework not found next to {} ({file})",
+                exe.display()
+            ));
+        }
+    }
+    Ok(Some(dir.join("wai-browser-helper.exe")))
+}
+
+/// Loads CEF and initializes it, on GPUI's main thread.
+pub fn start() -> Result<Runtime, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let helper = load(&exe)?;
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let (tx, pump) = async_channel::unbounded();
     let mut app = WaiApp::new(Pump { tx });
@@ -94,7 +120,12 @@ pub fn start() -> Result<Runtime, String> {
     let settings = Settings {
         windowless_rendering_enabled: 1,
         external_message_pump: 1,
-        no_sandbox: 0,
+        // ponytail: renderers run unsandboxed on Windows; its sandbox needs CEF's bootstrap.exe
+        // hosting wai's code in a DLL. Add that when the page grows past dev servers and docs.
+        no_sandbox: cfg!(target_os = "windows").into(),
+        browser_subprocess_path: helper
+            .map(|h| h.to_string_lossy().as_ref().into())
+            .unwrap_or_default(),
         remote_debugging_port: debug_port.into(),
         root_cache_path: cache_dir.to_string_lossy().as_ref().into(),
         ..Default::default()

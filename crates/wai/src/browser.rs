@@ -1,22 +1,23 @@
-//! A session's own Chromium page, in a pane beside it (`browser` feature, macOS).
+//! A session's own Chromium page, in a pane beside it (`cfg(browser)`: the `browser` feature on
+//! macOS or Windows, crates/wai/build.rs).
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
-#[cfg(all(feature = "browser", target_os = "macos"))]
+#[cfg(browser)]
 use wai_browser::{BrowserEvent, BrowserView, Browsers};
 
 use wai_agent::McpServer;
 
 use crate::aurora;
 use crate::chat::ChatSession;
-#[cfg(all(feature = "browser", target_os = "macos"))]
+#[cfg(browser)]
 use crate::{appearance::fonts, motion};
 
 /// Whether this build has the browser: ⌘⇧B is bound only then.
-pub(crate) const BUILT: bool = cfg!(all(feature = "browser", target_os = "macos"));
+pub(crate) const BUILT: bool = cfg!(browser);
 
 /// A session's proxy token: 32 hex characters.
 pub(crate) fn token() -> String {
@@ -26,7 +27,7 @@ pub(crate) fn token() -> String {
 }
 
 /// The Playwright MCP server that drives a session's page through the proxy.
-#[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(not(browser), allow(dead_code))]
 pub(crate) fn server(port: u16, token: &str) -> McpServer {
     let fixed = [
         "--prefix=/",
@@ -48,15 +49,15 @@ pub(crate) fn server(port: u16, token: &str) -> McpServer {
 }
 
 /// The agents' proxy, once `Workspace::serve_browser` started it.
-#[cfg(all(feature = "browser", target_os = "macos"))]
+#[cfg(browser)]
 pub(crate) struct BrowserProxy(pub wai_browser::Proxy);
 
-#[cfg(all(feature = "browser", target_os = "macos"))]
+#[cfg(browser)]
 impl Global for BrowserProxy {}
 
 /// Adds the session's browser server, when the proxy runs.
 pub(crate) fn with_browser(_mcp: &mut Vec<McpServer>, _token: &str, _cx: &App) {
-    #[cfg(all(feature = "browser", target_os = "macos"))]
+    #[cfg(browser)]
     if let Some(proxy) = _cx.try_global::<BrowserProxy>() {
         _mcp.push(server(proxy.0.port(), _token));
     }
@@ -95,13 +96,13 @@ pub(crate) fn normalize_url(input: &str) -> Option<String> {
 }
 
 /// CEF, started on the first page; an error is kept too, so CEF never initializes twice.
-#[cfg(all(feature = "browser", target_os = "macos"))]
+#[cfg(browser)]
 struct BrowserRuntime(Result<wai_browser::Runtime, SharedString>);
 
-#[cfg(all(feature = "browser", target_os = "macos"))]
+#[cfg(browser)]
 impl Global for BrowserRuntime {}
 
-#[cfg(all(feature = "browser", target_os = "macos"))]
+#[cfg(browser)]
 fn browsers(cx: &mut App) -> Result<Browsers, SharedString> {
     if !cx.has_global::<BrowserRuntime>() {
         let started = wai_browser::start().map(|mut runtime| {
@@ -121,7 +122,7 @@ fn browsers(cx: &mut App) -> Result<Browsers, SharedString> {
 
 /// Closes every page and shuts CEF down, from the quit hook. Nothing when CEF never started.
 pub(crate) fn shutdown(_cx: &mut App) {
-    #[cfg(all(feature = "browser", target_os = "macos"))]
+    #[cfg(browser)]
     {
         let cx = _cx;
         if cx.has_global::<BrowserRuntime>() {
@@ -135,7 +136,7 @@ pub(crate) fn shutdown(_cx: &mut App) {
 
 /// The DevTools frontend CEF serves for `target`. `devtools://` is refused: its origin is not
 /// allowed on the debug port.
-#[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(not(browser), allow(dead_code))]
 fn devtools_url(port: u16, target: &str) -> String {
     format!(
         "http://127.0.0.1:{port}/devtools/inspector.html?ws=127.0.0.1:{port}/devtools/page/{target}"
@@ -180,7 +181,7 @@ fn strip(agent: &str, state: AgentState) -> Option<(String, String)> {
 
 /// What the agent's mouse did on its page, from the proxy.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(not(browser), allow(dead_code))]
 pub(crate) enum AgentMouse {
     Move(Point<Pixels>),
     /// The element under its last press.
@@ -189,7 +190,7 @@ pub(crate) enum AgentMouse {
 
 /// The agent's mouse over its page: the mockup's cursor and click ring.
 #[derive(Default)]
-#[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(not(browser), allow(dead_code))]
 struct Mouse {
     at: Option<Point<Pixels>>,
     /// Where the glide to `at` starts.
@@ -207,10 +208,10 @@ pub(crate) struct BrowserPane {
     address: Entity<InputState>,
     page: Page,
     /// The page's DevTools, docked under it.
-    #[cfg(all(feature = "browser", target_os = "macos"))]
+    #[cfg(browser)]
     devtools: Option<Entity<BrowserView>>,
     /// The page is about:blank: focus goes to the address bar.
-    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(not(browser), allow(dead_code))]
     blank: bool,
     /// Loading, can go back, can go forward.
     nav: (bool, bool, bool),
@@ -218,12 +219,12 @@ pub(crate) struct BrowserPane {
 }
 
 enum Page {
-    #[cfg(all(feature = "browser", target_os = "macos"))]
+    #[cfg(browser)]
     Live(Entity<BrowserView>),
     Unavailable(SharedString),
 }
 
-#[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(not(browser), allow(dead_code))]
 enum Nav {
     Load(String),
     Back,
@@ -254,7 +255,7 @@ impl BrowserPane {
             mouse: Mouse::default(),
             address,
             page,
-            #[cfg(all(feature = "browser", target_os = "macos"))]
+            #[cfg(browser)]
             devtools: None,
             blank: true,
             nav: (false, false, false),
@@ -262,7 +263,7 @@ impl BrowserPane {
         }
     }
 
-    #[cfg(all(feature = "browser", target_os = "macos"))]
+    #[cfg(browser)]
     fn page(
         subscriptions: &mut Vec<Subscription>,
         window: &mut Window,
@@ -293,13 +294,13 @@ impl BrowserPane {
         Page::Live(view)
     }
 
-    #[cfg(not(all(feature = "browser", target_os = "macos")))]
+    #[cfg(not(browser))]
     fn page(_: &mut Vec<Subscription>, _: &mut Window, _: &mut Context<Self>) -> Page {
         Page::Unavailable("The browser is not in this build".into())
     }
 
     /// The page moved: the bar follows, unless the user is typing in it.
-    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(not(browser), allow(dead_code))]
     fn on_address(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.blank = url == "about:blank";
         self.mouse.ring = None;
@@ -319,14 +320,14 @@ impl BrowserPane {
         };
         self.navigate(Nav::Load(url), cx);
         match &self.page {
-            #[cfg(all(feature = "browser", target_os = "macos"))]
+            #[cfg(browser)]
             Page::Live(view) => window.focus(&view.read(cx).focus_handle(), cx),
             _ => window.blur(cx),
         }
     }
 
     fn navigate(&self, nav: Nav, cx: &App) {
-        #[cfg(all(feature = "browser", target_os = "macos"))]
+        #[cfg(browser)]
         if let Page::Live(view) = &self.page {
             let view = view.read(cx);
             match nav {
@@ -336,14 +337,14 @@ impl BrowserPane {
                 Nav::Reload => view.reload(),
             }
         }
-        #[cfg(not(all(feature = "browser", target_os = "macos")))]
+        #[cfg(not(browser))]
         let _ = (nav, cx);
     }
 
     /// The address bar on a blank or unavailable page, else the page.
     pub(crate) fn focus(&self, window: &mut Window, cx: &mut App) {
         let target = match &self.page {
-            #[cfg(all(feature = "browser", target_os = "macos"))]
+            #[cfg(browser)]
             Page::Live(view) if !self.blank => view.read(cx).focus_handle(),
             _ => self.address.read(cx).focus_handle(cx),
         };
@@ -351,9 +352,9 @@ impl BrowserPane {
     }
 
     /// CEF's debug port and the page's target id, once CEF told it.
-    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(not(browser), allow(dead_code))]
     pub(crate) fn upstream(&self, _cx: &App) -> Option<(u16, String)> {
-        #[cfg(all(feature = "browser", target_os = "macos"))]
+        #[cfg(browser)]
         if let Page::Live(view) = &self.page {
             let runtime = _cx.try_global::<BrowserRuntime>()?.0.as_ref().ok()?;
             return view.read(_cx).target_id().map(|t| (runtime.debug_port, t));
@@ -363,7 +364,7 @@ impl BrowserPane {
 
     /// ⌥⌘I: docks the page's DevTools under it and focuses them, or closes them.
     pub(crate) fn toggle_devtools(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
-        #[cfg(all(feature = "browser", target_os = "macos"))]
+        #[cfg(browser)]
         {
             let (window, cx) = (_window, _cx);
             if self.devtools.take().is_some() {
@@ -400,7 +401,7 @@ impl BrowserPane {
     }
 
     /// The agent disconnected: nothing waits, and the strip goes.
-    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(not(browser), allow(dead_code))]
     pub(crate) fn agent_left(&mut self, cx: &mut Context<Self>) {
         self.hold(false, cx);
         self.agent = AgentState::Away;
@@ -425,7 +426,7 @@ impl BrowserPane {
     }
 
     /// The agent's cursor and ring, drawn only while it drives.
-    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(not(browser), allow(dead_code))]
     pub(crate) fn agent_marks(&self) -> Option<(Point<Pixels>, Option<Bounds<Pixels>>)> {
         let at = self
             .mouse
@@ -435,7 +436,7 @@ impl BrowserPane {
     }
 
     fn hold(&self, _held: bool, _cx: &App) {
-        #[cfg(all(feature = "browser", target_os = "macos"))]
+        #[cfg(browser)]
         if let (Some(session), Some(proxy)) =
             (self.session.upgrade(), _cx.try_global::<BrowserProxy>())
         {
@@ -446,7 +447,7 @@ impl BrowserPane {
     pub(crate) fn unavailable(&self) -> Option<&SharedString> {
         match &self.page {
             Page::Unavailable(why) => Some(why),
-            #[cfg(all(feature = "browser", target_os = "macos"))]
+            #[cfg(browser)]
             Page::Live(_) => None,
         }
     }
@@ -529,7 +530,7 @@ impl Render for BrowserPane {
                     )
             });
         let page = match &self.page {
-            #[cfg(all(feature = "browser", target_os = "macos"))]
+            #[cfg(browser)]
             Page::Live(view) => {
                 let accent = aurora::boreal(cx);
                 let frame = div().absolute().inset_0().rounded(px(8.));
@@ -564,7 +565,7 @@ impl Render for BrowserPane {
                 .text_color(cx.theme().muted_foreground)
                 .child(why.clone()),
         };
-        #[cfg(all(feature = "browser", target_os = "macos"))]
+        #[cfg(browser)]
         let devtools = self.devtools.clone().map(|view| {
             div()
                 .flex_none()
@@ -577,7 +578,7 @@ impl Render for BrowserPane {
                 .border_color(cx.theme().border)
                 .child(view)
         });
-        #[cfg(not(all(feature = "browser", target_os = "macos")))]
+        #[cfg(not(browser))]
         let devtools: Option<Div> = None;
         v_flex()
             .size_full()
@@ -589,11 +590,11 @@ impl Render for BrowserPane {
 }
 
 /// How long the agent's cursor takes to reach a new spot.
-#[cfg(all(feature = "browser", target_os = "macos"))]
+#[cfg(browser)]
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(320);
 
 /// The ring around what the agent pressed, and its named cursor gliding to `mouse.at`.
-#[cfg(all(feature = "browser", target_os = "macos"))]
+#[cfg(browser)]
 fn agent_overlay(
     mouse: &Mouse,
     ring: Option<Bounds<Pixels>>,
@@ -668,7 +669,7 @@ fn agent_overlay(
 }
 
 /// Lucide's mouse-pointer-2 filling `bounds`: accent inside, a white edge, as in the mockup.
-#[cfg(all(feature = "browser", target_os = "macos"))]
+#[cfg(browser)]
 fn paint_arrow(bounds: Bounds<Pixels>, accent: Hsla, window: &mut Window) {
     const OUTLINE: [(f32, f32); 8] = [
         (4.04, 4.69),
@@ -880,7 +881,7 @@ mod tests {
         assert_eq!(pane.read_with(cx, |p, _| p.agent_marks()), None);
     }
 
-    #[cfg(not(all(feature = "browser", target_os = "macos")))]
+    #[cfg(not(browser))]
     #[gpui_kit::test]
     fn pane_without_cef_says_why(cx: &mut TestAppContext) {
         let (pane, cx) = pane_window(cx);
@@ -888,7 +889,7 @@ mod tests {
         assert_eq!(why.as_deref(), Some("The browser is not in this build"));
     }
 
-    #[cfg(all(feature = "browser", target_os = "macos"))]
+    #[cfg(browser)]
     #[test]
     fn runtime_without_framework_is_an_error() {
         // The test binary has no framework beside it.

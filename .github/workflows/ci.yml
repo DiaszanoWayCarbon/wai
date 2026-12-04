@@ -20,17 +20,24 @@ jobs:
       # The toolchain, its components and targets come from rust-toolchain.toml.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      # macOS builds the embedded Chromium (wai's default `browser` feature) against this.
+      # The embedded Chromium (wai's default `browser` feature) builds against this. The cache key
+      # is per OS: actions/cache does not share entries across operating systems.
       - uses: actions/cache@v4
-        if: runner.os == 'macOS'
         with:
           path: ~/.local/share/cef
           key: cef-158.0.0
+      # Windows: CEF_PATH as a Windows path, and Ninja, the generator cef-dll-sys builds CEF's C++
+      # wrapper with.
       - name: Fetch CEF
-        if: runner.os == 'macOS'
+        shell: bash
         run: |
-          echo "CEF_PATH=$HOME/.local/share/cef" >> "$GITHUB_ENV"
-          CEF_PATH="$HOME/.local/share/cef" crates/wai-browser/scripts/cef-dev.sh fetch
+          p="$HOME/.local/share/cef"
+          if [ "$RUNNER_OS" = Windows ]; then
+            p=$(cygpath -m "$p")
+            ninja --version || choco install ninja -y
+          fi
+          echo "CEF_PATH=$p" >> "$GITHUB_ENV"
+          CEF_PATH="$p" crates/wai-browser/scripts/cef-dev.sh fetch
       # The Go extensions' own tests.
       - uses: actions/setup-go@v5
         with:

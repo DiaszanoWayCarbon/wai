@@ -2600,7 +2600,7 @@ impl Workspace {
 
     /// The proxy asks for `token`'s page: its session's browser, made if needed and shown beside
     /// the session when the session is in a pane (a session in no pane takes none), gives CEF's debug port and the page's target id once CEF knows them.
-    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(not(browser), allow(dead_code))]
     pub(crate) fn resolve_browser(
         &mut self,
         token: &str,
@@ -2643,7 +2643,7 @@ impl Workspace {
     }
 
     /// `token`'s agent disconnected from its page.
-    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(not(browser), allow(dead_code))]
     pub(crate) fn agent_left(&mut self, token: &str, cx: &mut Context<Self>) {
         if let Some(browser) = self.browser_of_token(token, cx) {
             browser.update(cx, |b, cx| b.agent_left(cx));
@@ -2651,7 +2651,7 @@ impl Workspace {
     }
 
     /// `token`'s agent moved its mouse on its page.
-    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(not(browser), allow(dead_code))]
     pub(crate) fn agent_mouse(&mut self, token: &str, event: AgentMouse, cx: &mut Context<Self>) {
         if let Some(browser) = self.browser_of_token(token, cx) {
             browser.update(cx, |b, cx| b.agent_mouse(event, cx));
@@ -2665,7 +2665,7 @@ impl Workspace {
 
     /// Starts the agents' browser proxy (`browser` builds) and answers its connections.
     pub fn serve_browser(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
-        #[cfg(all(feature = "browser", target_os = "macos"))]
+        #[cfg(browser)]
         {
             let (window, cx) = (_window, _cx);
             let (proxy, events) = match wai_browser::Proxy::start() {
@@ -2686,7 +2686,7 @@ impl Workspace {
         }
     }
 
-    #[cfg(all(feature = "browser", target_os = "macos"))]
+    #[cfg(browser)]
     fn on_proxy(
         &mut self,
         event: wai_browser::ProxyEvent,
@@ -8585,9 +8585,9 @@ pub(crate) mod tests {
         );
     }
 
-    // The browser exists only on macOS (⌘⇧B is bound and the proxy runs only there). On the
-    // Windows runner these fake-agent-heavy tests starved the agent tests that ran after them.
-    #[cfg(target_os = "macos")]
+    // macOS only: on the Windows runner these fake-agent-heavy tests starved the agent tests that
+    // ran after them.
+    #[cfg(all(browser, target_os = "macos"))]
     mod browser {
         use super::*;
         use crate::browser::AgentState;

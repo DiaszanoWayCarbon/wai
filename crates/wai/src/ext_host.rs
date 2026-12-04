@@ -1068,7 +1068,7 @@ pub(crate) mod tests {
     }
 
     /// The native browser's proxy runs: a new session's agent gets its `browser` server.
-    #[cfg(all(feature = "browser", target_os = "macos"))]
+    #[cfg(browser)]
     #[gpui_kit::test]
     fn browser_server_reaches_new_session(cx: &mut TestAppContext) {
         let Some(npx) = wai_settings::find_program(Path::new("npx")) else {

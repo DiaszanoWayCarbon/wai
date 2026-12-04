@@ -1,12 +1,14 @@
 #!/bin/sh
-# Development helpers for the CEF spike (macOS arm64).
+# Development helpers for the embedded Chromium. `release` runs on macOS and on Windows (Git Bash);
+# the rest is macOS only.
 #   cef-dev.sh fetch   install the CEF distribution at $CEF_PATH (default ~/.local/share/cef)
 #   cef-dev.sh env     print the exports a CEF build needs
 #   cef-dev.sh bundle [spike|wai]
 #                      build target/debug/wai-browser-spike.app (default), or target/debug/wai.app
 #                      (wai with the `browser` feature), with the framework and helpers
 #   cef-dev.sh release write the framework and the release helpers to target/release/cef, where
-#                      `cargo packager --release` picks them up (crates/wai/Cargo.toml)
+#                      `cargo packager --release` picks them up (crates/wai/Cargo.toml). Windows: the
+#                      runtime files and wai-browser-helper.exe, for the installer to put beside wai.exe
 set -eu
 cd "$(dirname "$0")/../../.."
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -86,6 +88,15 @@ release() {
   CEF_PATH="$CEF_PATH" cargo build --release -p wai-browser --features cef --bin wai-browser-helper
   out="${CARGO_TARGET_DIR:-target}/release/cef"
   mkdir -p "$out"
+  case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*)
+      cp "$CEF_PATH"/*.dll "$CEF_PATH"/*.pak "$CEF_PATH"/*.dat "$CEF_PATH"/*.bin "$CEF_PATH"/vk_swiftshader_icd.json "$out/"
+      cp -r "$CEF_PATH/locales" "$out/"
+      cp "${CARGO_TARGET_DIR:-target}/release/wai-browser-helper.exe" "$out/"
+      echo "$out"
+      return
+      ;;
+  esac
   helpers "${CARGO_TARGET_DIR:-target}/release/wai-browser-helper" "$out" wai app.wai.ide.helper
   echo "$out"
 }
