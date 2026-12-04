@@ -3,13 +3,14 @@
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 #[cfg(all(feature = "browser", target_os = "macos"))]
 use wai_browser::{BrowserEvent, BrowserView, Browsers};
 
 use wai_agent::McpServer;
 
+use crate::aurora;
 use crate::chat::ChatSession;
 
 /// Whether this build has the browser: ⌘⇧B is bound only then.
@@ -130,9 +131,41 @@ pub(crate) fn shutdown(_cx: &mut App) {
     }
 }
 
+/// Who drives a session's page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum AgentState {
+    /// No agent is connected.
+    #[default]
+    Away,
+    Driving,
+    /// The user took control: the agent's commands wait.
+    Waiting,
+}
+
+/// The control strip's text and button, unless no agent is connected.
+fn strip(agent: &str, state: AgentState) -> Option<(String, String)> {
+    let mut chars = agent.chars();
+    let agent: String = match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => "The agent".into(),
+    };
+    match state {
+        AgentState::Away => None,
+        AgentState::Driving => Some((
+            format!("{agent} is controlling this page"),
+            "Take Control".into(),
+        )),
+        AgentState::Waiting => Some((
+            format!("You have control. {agent} is waiting"),
+            format!("Give Back to {agent}"),
+        )),
+    }
+}
+
 /// A session's page and its address bar.
 pub(crate) struct BrowserPane {
     pub session: WeakEntity<ChatSession>,
+    pub(crate) agent: AgentState,
     address: Entity<InputState>,
     page: Page,
     /// The page is about:blank: focus goes to the address bar.
@@ -176,6 +209,7 @@ impl BrowserPane {
         let page = Self::page(&mut subscriptions, window, cx);
         Self {
             session,
+            agent: AgentState::Away,
             address,
             page,
             blank: true,
@@ -282,6 +316,37 @@ impl BrowserPane {
         None
     }
 
+    /// Take Control (`true`) pauses the agent's commands at the proxy; Give Back resumes them.
+    fn take_control(&mut self, user: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.hold(user, cx);
+        self.agent = if user {
+            AgentState::Waiting
+        } else {
+            AgentState::Driving
+        };
+        if user {
+            self.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The agent disconnected: nothing waits, and the strip goes.
+    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+    pub(crate) fn agent_left(&mut self, cx: &mut Context<Self>) {
+        self.hold(false, cx);
+        self.agent = AgentState::Away;
+        cx.notify();
+    }
+
+    fn hold(&self, _held: bool, _cx: &App) {
+        #[cfg(all(feature = "browser", target_os = "macos"))]
+        if let (Some(session), Some(proxy)) =
+            (self.session.upgrade(), _cx.try_global::<BrowserProxy>())
+        {
+            proxy.0.hold(&session.read(_cx).browser_token, _held);
+        }
+    }
+
     pub(crate) fn unavailable(&self) -> Option<&SharedString> {
         match &self.page {
             Page::Unavailable(why) => Some(why),
@@ -320,6 +385,47 @@ impl Render for BrowserPane {
                     .on_click(cx.listener(|this, _, _, cx| this.navigate(Nav::Reload, cx))),
             )
             .child(Input::new(&self.address).small().flex_1());
+        let agent = (self.session.upgrade()).map(|s| s.read(cx).agent.clone());
+        let control =
+            strip(&agent.unwrap_or_default(), self.agent).map(|(text, label)| {
+                let user = self.agent == AgentState::Waiting;
+                let (tone, text_color, icon) = match user {
+                    true => (
+                        aurora::brasa(cx).opacity(0.18),
+                        aurora::brasa_text(cx),
+                        Lucide::Hand,
+                    ),
+                    false => (
+                        aurora::boreal(cx).opacity(0.12),
+                        aurora::boreal(cx),
+                        Lucide::Bot,
+                    ),
+                };
+                let button = Button::new("browser-control").xsmall().label(label);
+                h_flex()
+                    .flex_none()
+                    .gap(px(6.))
+                    .mx(px(6.))
+                    .mb(px(6.))
+                    .py(px(6.))
+                    .pl(px(10.))
+                    .pr(px(6.))
+                    .rounded(px(8.))
+                    .bg(tone)
+                    .text_color(text_color)
+                    .text_sm()
+                    .child(Icon::new(icon).size_3p5().flex_none())
+                    .child(div().flex_1().min_w_0().truncate().child(text))
+                    .child(
+                        match user {
+                            true => button.primary(),
+                            false => button.outline(),
+                        }
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| this.take_control(!user, window, cx),
+                        )),
+                    )
+            });
         let page = match &self.page {
             #[cfg(all(feature = "browser", target_os = "macos"))]
             Page::Live(view) => div().flex_1().min_h_0().w_full().child(view.clone()),
@@ -331,7 +437,11 @@ impl Render for BrowserPane {
                 .text_color(cx.theme().muted_foreground)
                 .child(why.clone()),
         };
-        v_flex().size_full().child(bar).child(page)
+        v_flex()
+            .size_full()
+            .child(bar)
+            .children(control)
+            .child(page)
     }
 }
 
@@ -340,8 +450,23 @@ mod tests {
     use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, WeakEntity};
     use wai_settings::Settings;
 
-    use super::{BrowserPane, normalize_url};
+    use super::{AgentState, BrowserPane, normalize_url, strip};
     use crate::app;
+
+    #[test]
+    fn strip_text_follows_state() {
+        assert_eq!(strip("claude", AgentState::Away), None);
+        let driving = strip("claude", AgentState::Driving).unwrap();
+        assert_eq!(driving.0, "Claude is controlling this page");
+        assert_eq!(driving.1, "Take Control");
+        let waiting = strip("codex", AgentState::Waiting).unwrap();
+        assert_eq!(waiting.0, "You have control. Codex is waiting");
+        assert_eq!(waiting.1, "Give Back to Codex");
+        assert_eq!(
+            strip("", AgentState::Driving).unwrap().0,
+            "The agent is controlling this page"
+        );
+    }
 
     #[test]
     fn browser_server_args() {

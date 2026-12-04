@@ -34,7 +34,7 @@ use crate::app::{
     ToggleTerminal,
 };
 use crate::appearance::{self, fonts};
-use crate::browser::BrowserPane;
+use crate::browser::{AgentState, BrowserPane};
 use crate::chat::{
     ChatEvent, ChatSession, DraftView, ExtMentions, PromptSlot, PromptSlots, PromptTyping,
     TurnState, signed_out,
@@ -2567,10 +2567,31 @@ impl Workspace {
                 .unwrap_or(self.focused_pane);
             self.show_browser(&session, beside, window, cx);
         }
-        let browser = self.browsers[&session.entity_id()].read(cx);
-        match browser.unavailable() {
-            Some(why) => Err(why.to_string()),
-            None => Ok(browser.upstream(cx)),
+        let browser = self.browsers[&session.entity_id()].clone();
+        if let Some(why) = browser.read(cx).unavailable() {
+            return Err(why.to_string());
+        }
+        let upstream = browser.read(cx).upstream(cx);
+        if upstream.is_some() {
+            browser.update(cx, |b, cx| {
+                if b.agent == AgentState::Away {
+                    b.agent = AgentState::Driving;
+                    cx.notify();
+                }
+            });
+        }
+        Ok(upstream)
+    }
+
+    /// `token`'s agent disconnected from its page.
+    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+    pub(crate) fn agent_left(&mut self, token: &str, cx: &mut Context<Self>) {
+        let session = self
+            .sessions
+            .iter()
+            .find(|s| s.read(cx).browser_token == token);
+        if let Some(browser) = session.and_then(|s| self.browsers.get(&s.entity_id())) {
+            browser.update(cx, |b, cx| b.agent_left(cx));
         }
     }
 
@@ -2605,8 +2626,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         use wai_browser::{ProxyEvent, Upstream};
-        let ProxyEvent::Connect { token, reply } = event else {
-            return;
+        let (token, reply) = match event {
+            ProxyEvent::Connect { token, reply } => (token, reply),
+            ProxyEvent::Closed { token } => return self.agent_left(&token, cx),
         };
         // CEF may still be starting, and the page tells its target id a moment later.
         cx.spawn_in(window, async move |this, cx| {
@@ -4481,6 +4503,7 @@ pub(crate) mod tests {
     use super::{Pane, Workspace};
     use crate::agents::{AgentStatus, RegistryEvent};
     use crate::app::{self, ToggleTerminal};
+    use crate::browser::AgentState;
     use crate::chat::{ChatEvent, ChatItem, ChatSession, NoticeKind, TurnState, signed_out};
     use crate::ext_sessions;
     use crate::notify;
@@ -8436,6 +8459,19 @@ pub(crate) mod tests {
             assert!(matches!(w.panes[..], [Pane::Session(_), Pane::Browser(_)]));
             assert_eq!(w.focused_pane, 0);
         });
+    }
+
+    #[gpui_kit::test]
+    fn agent_leaving_hides_the_strip(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_sessions(1, cx);
+        let token = pane_session(&workspace, 0, cx).read_with(cx, |s, _| s.browser_token.clone());
+        toggle_browser(&workspace, cx);
+        let browser = browser_in(&workspace, 1, cx);
+        browser.update(cx, |b, _| b.agent = AgentState::Waiting);
+        workspace.update(cx, |w, cx| w.agent_left("someone else", cx));
+        assert_eq!(browser.read_with(cx, |b, _| b.agent), AgentState::Waiting);
+        workspace.update(cx, |w, cx| w.agent_left(&token, cx));
+        assert_eq!(browser.read_with(cx, |b, _| b.agent), AgentState::Away);
     }
 
     #[gpui_kit::test]
