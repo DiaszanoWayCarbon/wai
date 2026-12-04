@@ -30,8 +30,8 @@ use wai_settings::{SessionGroup, WorkArea};
 use crate::agents::{AgentRegistry, AgentStatus, RegistryEvent};
 use crate::agents_view::{AgentsView, ShowSession};
 use crate::app::{
-    ClosePane, FocusNextPane, NewSession, OpenFolder, OpenSettings, Quit, Save, ToggleBrowser,
-    ToggleDevTools, ToggleTerminal,
+    ClosePane, FocusNextPane, FocusPane, FocusPrevPane, NewSession, OpenFolder, OpenSettings, Quit,
+    Save, ToggleBrowser, ToggleDevTools, ToggleTerminal,
 };
 use crate::appearance::{self, fonts};
 use crate::browser::{AgentMouse, AgentState, BrowserPane};
@@ -3845,6 +3845,19 @@ impl Workspace {
         self.follow_session(window, cx);
     }
 
+    fn focus_prev_pane(&mut self, _: &FocusPrevPane, window: &mut Window, cx: &mut Context<Self>) {
+        let len = self.panes.len();
+        self.focus_pane((self.focused_pane + len - 1) % len, window, cx);
+        self.follow_session(window, cx);
+    }
+
+    fn focus_pane_action(&mut self, pane: &FocusPane, window: &mut Window, cx: &mut Context<Self>) {
+        if pane.0 < self.panes.len() {
+            self.focus_pane(pane.0, window, cx);
+            self.follow_session(window, cx);
+        }
+    }
+
     /// Shows `project`, closing the old project's files: callers ask about unsaved edits first
     /// (`leave`).
     pub fn set_project(&mut self, project: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -4582,6 +4595,8 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::toggle_devtools))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::focus_next_pane))
+            .on_action(cx.listener(Self::focus_prev_pane))
+            .on_action(cx.listener(Self::focus_pane_action))
             .on_action(cx.listener(Self::open_folder))
             .on_action(cx.listener(Self::open_palette))
             .on_action(cx.listener(Self::filter_sessions))
@@ -5868,6 +5883,19 @@ pub(crate) mod tests {
             workspace.read_with(cx, |w, _| w.focused_pane),
             (focused + 1) % 4
         );
+        cx.simulate_keystrokes("secondary-alt-left secondary-alt-left");
+        assert_eq!(
+            workspace.read_with(cx, |w, _| w.focused_pane),
+            (focused + 3) % 4
+        );
+        for (keys, pane) in [("secondary-1", 0), ("secondary-4", 3), ("secondary-2", 1)] {
+            cx.simulate_keystrokes(keys);
+            assert_eq!(
+                workspace.read_with(cx, |w, _| w.focused_pane),
+                pane,
+                "{keys}"
+            );
+        }
     }
 
     #[gpui_kit::test]

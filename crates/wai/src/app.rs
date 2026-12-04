@@ -23,6 +23,7 @@ actions!(
         PrevTerminal,
         ClosePane,
         FocusNextPane,
+        FocusPrevPane,
         OpenFolder,
         CancelTurn,
         Paste,
@@ -37,6 +38,11 @@ actions!(
         ToggleDevTools
     ]
 );
+
+/// ⌘1…⌘4: focuses pane `.0` (from 0), as ⌘⌥→ does the next one.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = wai, no_json)]
+pub struct FocusPane(pub usize);
 
 /// Everything a window needs before it opens: components, theme, caret blink, keymap.
 pub fn init(settings: &Settings, cx: &mut App) {
@@ -84,6 +90,11 @@ fn bind_keys(cx: &mut App) {
         ("secondary-w", Box::new(ClosePane), workspace),
         ("secondary-s", Box::new(Save), workspace),
         ("secondary-alt-right", Box::new(FocusNextPane), workspace),
+        ("secondary-alt-left", Box::new(FocusPrevPane), workspace),
+        ("secondary-1", Box::new(FocusPane(0)), workspace),
+        ("secondary-2", Box::new(FocusPane(1)), workspace),
+        ("secondary-3", Box::new(FocusPane(2)), workspace),
+        ("secondary-4", Box::new(FocusPane(3)), workspace),
         ("secondary-o", Box::new(OpenFolder), workspace),
         ("secondary-shift-p", Box::new(OpenPalette), workspace),
         ("secondary-,", Box::new(OpenSettings), workspace),
