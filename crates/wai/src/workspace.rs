@@ -62,6 +62,9 @@ pub(crate) const CHOOSE_AI: &str = "Choose an AI to start a session.";
 const SIDEBAR_WIDTH: f32 = 264.;
 const TERMINAL_HEIGHT: f32 = 288.;
 pub const MAX_PANES: usize = 4;
+/// The narrowest page the browser opens beside its session at: below it many sites switch to
+/// their phone layout, so the page takes the session's pane as a second tab instead.
+const BROWSER_MIN: f32 = 768.;
 /// Events kept per session id that is not open yet (see `Workspace::early`).
 const EARLY_EVENTS: usize = 1_000;
 pub(crate) const START_KEY: &str = if cfg!(target_os = "macos") {
@@ -299,6 +302,11 @@ pub struct Workspace {
     ext_sessions: HashMap<ExtId, EntityId>,
     /// Each session's browser page (by the session entity's id), shown in a pane or not.
     pub(crate) browsers: HashMap<EntityId, Entity<BrowserPane>>,
+    /// Sessions whose page shares their pane, the panes being too narrow for it beside them:
+    /// true while the page's tab shows.
+    pub(crate) stacked: HashMap<EntityId, bool>,
+    /// The panes' row width at its last draw; zero before the first.
+    panes_width: std::rc::Rc<std::cell::Cell<Pixels>>,
     /// The sessions an extension opened in the background and the owner has not been shown: out
     /// of the sidebar, the topbar counts and notifications. Each maps to its opener.
     pub(crate) hidden: HashMap<EntityId, ExtId>,
@@ -538,6 +546,8 @@ impl Workspace {
             early: HashMap::new(),
             ext_sessions: HashMap::new(),
             browsers: HashMap::new(),
+            stacked: HashMap::new(),
+            panes_width: Default::default(),
             hidden: HashMap::new(),
             feed: Feed::default(),
             modes_seen: remembered
@@ -1536,7 +1546,10 @@ impl Workspace {
     pub(crate) fn focus_pane(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.focused_pane = ix;
         match &self.panes[ix] {
-            Pane::Session(session) => session.update(cx, |s, cx| s.focus(window, cx)),
+            Pane::Session(session) => match self.stacked_browser(ix) {
+                Some(browser) => browser.update(cx, |b, cx| b.focus(window, cx)),
+                None => session.update(cx, |s, cx| s.focus(window, cx)),
+            },
             Pane::Editor(pane) => pane.update(cx, |p, cx| p.focus(window, cx)),
             Pane::Draft(draft) => draft.update(cx, |d, cx| d.focus(window, cx)),
             Pane::Browser(browser) => browser.update(cx, |b, cx| b.focus(window, cx)),
@@ -2496,6 +2509,8 @@ impl Workspace {
     /// ⌘⇧B: hides the focused browser, or the focused session's; else shows that session's
     /// browser (made on first use) in an empty pane, a new one to the right, or at `MAX_PANES`
     /// the next pane that is not the editor's (its tabs would go). The page stays open hidden.
+    /// Where it would get less than `BROWSER_MIN` it takes the session's pane as a second tab,
+    /// and ⌘⇧B then switches between the two.
     pub(crate) fn toggle_browser(
         &mut self,
         _: &ToggleBrowser,
@@ -2509,8 +2524,16 @@ impl Workspace {
         let Some(session) = self.panes[focused].session().cloned() else {
             return;
         };
+        if let Some(shown) = self.stacked.get(&session.entity_id()).copied() {
+            return self.show_stacked(focused, !shown, window, cx);
+        }
         if let Some(ix) = self.browser_pane_of(&session) {
             return self.close_pane(ix, window, cx);
+        }
+        if !self.browser_fits(focused) {
+            self.browser_of(&session, window, cx);
+            self.stacked.insert(session.entity_id(), true);
+            return self.focus_pane(focused, window, cx);
         }
         let ix = self.show_browser(&session, focused, window, cx);
         self.focus_pane(ix, window, cx);
@@ -2525,7 +2548,8 @@ impl Workspace {
                 .and_then(|ix| match &self.panes[ix] {
                     Pane::Browser(browser) => Some(browser.clone()),
                     _ => None,
-                }),
+                })
+                .or_else(|| self.stacked_browser(self.focused_pane).cloned()),
         };
         if let Some(browser) = browser {
             browser.update(cx, |b, cx| b.toggle_devtools(window, cx));
@@ -2587,9 +2611,18 @@ impl Workspace {
             .find(|s| s.read(cx).browser_token == token)
             .cloned()
             .ok_or_else(|| "No session has this token".to_string())?;
-        if self.browser_pane_of(&session).is_none() {
+        let id = session.entity_id();
+        if self.browser_pane_of(&session).is_none() && !self.stacked.contains_key(&id) {
             match (self.panes.iter()).position(|p| p.session() == Some(&session)) {
-                Some(beside) => _ = self.show_browser(&session, beside, window, cx),
+                Some(beside) if self.browser_fits(beside) => {
+                    _ = self.show_browser(&session, beside, window, cx)
+                }
+                // Too narrow beside it: the page waits in a tab, the chat it works in stays.
+                Some(_) => {
+                    self.browser_of(&session, window, cx);
+                    self.stacked.insert(id, false);
+                    cx.notify();
+                }
                 None => _ = self.browser_of(&session, window, cx),
             }
         }
@@ -2711,13 +2744,62 @@ impl Workspace {
         (self.panes.iter()).position(|p| matches!(p, Pane::Browser(b) if b == browser))
     }
 
-    /// Whether ⌘⇧B would hide a browser: the focused pane is one, or shows a session whose
-    /// browser is in a pane.
+    /// Whether ⌘⇧B would hide a browser: the focused pane is one, shows one in its session's
+    /// place, or shows a session whose browser is in a pane.
     pub(crate) fn browser_shown(&self) -> bool {
         match &self.panes[self.focused_pane] {
             Pane::Browser(_) => true,
-            Pane::Session(session) => self.browser_pane_of(session).is_some(),
+            Pane::Session(session) => {
+                self.browser_pane_of(session).is_some()
+                    || self.stacked_browser(self.focused_pane).is_some()
+            }
             _ => false,
+        }
+    }
+
+    /// Whether a browser beside pane `beside` would get `BROWSER_MIN` (a split's panes start
+    /// equal). Before the first draw the width is unknown, and it fits.
+    fn browser_fits(&self, beside: usize) -> bool {
+        let width = f32::from(self.panes_width.get());
+        let empty = (self.panes.iter().enumerate())
+            .any(|(ix, p)| ix != beside && matches!(p, Pane::Empty(_)));
+        let count = self.panes.len() + usize::from(!empty && self.panes.len() < MAX_PANES);
+        width == 0. || width / count as f32 >= BROWSER_MIN
+    }
+
+    /// The browser pane `ix` shows in its session's place.
+    fn stacked_browser(&self, ix: usize) -> Option<&Entity<BrowserPane>> {
+        let id = self.panes.get(ix)?.session()?.entity_id();
+        self.stacked.get(&id).copied().filter(|shown| *shown)?;
+        self.browsers.get(&id)
+    }
+
+    /// Shows the page's tab (`browser`) or the session's in pane `ix`, when they share it.
+    fn show_stacked(
+        &mut self,
+        ix: usize,
+        browser: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = (self.panes.get(ix).and_then(Pane::session)).map(|s| s.entity_id()) else {
+            return;
+        };
+        if let Some(shown) = self.stacked.get_mut(&id) {
+            *shown = browser;
+            self.focus_pane(ix, window, cx);
+        }
+    }
+
+    /// Drops the page's tab from pane `ix`: the session has it alone again (the page stays open).
+    fn unstack(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = (self.panes.get(ix).and_then(Pane::session)).map(|s| s.entity_id())
+            && self.stacked.remove(&id).is_some()
+        {
+            match ix == self.focused_pane {
+                true => self.focus_pane(ix, window, cx),
+                false => cx.notify(),
+            }
         }
     }
 
@@ -2732,6 +2814,9 @@ impl Workspace {
         if let Pane::Editor(pane) = &self.panes[ix] {
             return pane.update(cx, |p, cx| p.close(p.active, window, cx));
         }
+        if self.stacked_browser(ix).is_some() {
+            return self.unstack(ix, window, cx);
+        }
         // A draft never sent was no session: it goes, not to the Open list.
         if let Some(draft) = self.panes[ix].draft().cloned()
             && draft.read(cx).starting.is_none()
@@ -2739,6 +2824,7 @@ impl Workspace {
             return self.close_draft(&draft, window, cx);
         }
         if let Some(session) = self.panes[ix].session() {
+            self.stacked.remove(&session.entity_id());
             let id = session.read(cx).id.clone();
             if let Some(area) = self.shown_area
                 && self.area_of(&id) == Some(area)
@@ -2784,6 +2870,7 @@ impl Workspace {
         self.close_in_agent(agent, id, cx);
         self.sessions.retain(|s| s != session);
         self.hidden.remove(&session.entity_id());
+        self.stacked.remove(&session.entity_id());
         self.ungroup(&session.read(cx).id);
         self.sync_agents(cx);
         if let Some(browser) = self.browsers.remove(&session.entity_id())
@@ -4145,6 +4232,70 @@ impl Workspace {
             .child(header)
             .child(v_flex().flex_1().min_h_0().child(browser.clone()))
     }
+
+    /// A session and its page sharing pane `ix`: a tab for each, then the one shown.
+    fn stacked_pane(
+        &self,
+        ix: usize,
+        session: &Entity<ChatSession>,
+        browser: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let page = self.browsers.get(&session.entity_id()).cloned();
+        let title = crate::sidebar::session_title(session.read(cx)).to_string();
+        let tab = |id: &'static str, page: bool, icon: Lucide, label: SharedString| {
+            aurora::capsule_tab(page == browser, cx)
+                .id((id, ix))
+                .role(Role::Tab)
+                .aria_selected(page == browser)
+                .aria_label(label.clone())
+                .min_w_0()
+                .px_3()
+                .gap_1p5()
+                .child(Icon::new(icon).size(px(13.)).flex_none())
+                .child(
+                    div()
+                        .min_w_0()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(label),
+                )
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.show_stacked(ix, page, window, cx)),
+                )
+        };
+        let close = Button::new(("stacked-close", ix))
+            .ghost()
+            .xsmall()
+            .icon(IconName::Close)
+            .tooltip("Hide browser (the page stays open)")
+            .accessibility_label("Hide browser")
+            .on_click(cx.listener(move |this, _, window, cx| this.unstack(ix, window, cx)));
+        let tabs = h_flex()
+            .w_full()
+            .flex_none()
+            .px_3()
+            .py_2()
+            .gap_1()
+            .child(tab("stacked-session", false, Lucide::Bot, title.into()))
+            .child(tab(
+                "stacked-browser",
+                true,
+                Lucide::Globe,
+                "Browser".into(),
+            ))
+            .child(div().flex_1())
+            .child(close);
+        let shown = match (browser, page) {
+            (true, Some(page)) => page.into_any_element(),
+            _ => session.clone().into_any_element(),
+        };
+        v_flex()
+            .debug_selector(move || format!("stacked-pane-{ix}"))
+            .size_full()
+            .child(tabs)
+            .child(v_flex().flex_1().min_h_0().child(shown))
+    }
 }
 
 pub(crate) fn folder_name(project: &Path) -> String {
@@ -4265,7 +4416,12 @@ impl Render for Workspace {
                     });
                 }))
                 .child(match pane {
-                    Pane::Session(session) => session.clone().into_any_element(),
+                    Pane::Session(session) => match self.stacked.get(&session.entity_id()) {
+                        Some(&browser) => self
+                            .stacked_pane(ix, session, browser, cx)
+                            .into_any_element(),
+                        None => session.clone().into_any_element(),
+                    },
                     Pane::Editor(pane) => pane.clone().into_any_element(),
                     Pane::Draft(draft) => draft.clone().into_any_element(),
                     Pane::Preparing { agent, .. } => v_flex()
@@ -4344,6 +4500,12 @@ impl Render for Workspace {
             let panes = h_resizable(("panes", self.panes.len()))
                 .with_handle_appearance(aurora::handle())
                 .children(panes);
+            // The row's width: whether a browser fits beside its session.
+            let width = self.panes_width.clone();
+            let probe = canvas(|b, _, _| b.size.width, move |_, w, _, _| width.set(w))
+                .absolute()
+                .size_full();
+            let panes = div().relative().size_full().child(panes).child(probe);
             let terminal = resizable_panel()
                 .size(px(TERMINAL_HEIGHT))
                 .fixed()
@@ -8444,6 +8606,8 @@ pub(crate) mod tests {
                     workspace.update(cx, |w, cx| w.resume(row, i > 0, window, cx))
                 });
             }
+            // Wide enough for a page beside each of `MAX_PANES` panes.
+            cx.simulate_resize(size(px(4000.), px(900.)));
             cx.run_until_parked();
             (workspace, cx)
         }
@@ -8589,6 +8753,63 @@ pub(crate) mod tests {
                 browser.read_with(cx, |b, _| b.agent_marks()),
                 Some((at, None))
             );
+        }
+
+        /// A window too narrow for the page beside its session: the browser takes the session's
+        /// pane as a second tab, ⌘⇧B switches between the two and ⌘W on the page drops the tab.
+        #[gpui_kit::test]
+        fn narrow_browser_shares_its_sessions_pane(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(1, cx);
+            cx.simulate_resize(size(px(1200.), px(800.)));
+            cx.run_until_parked();
+            toggle_browser(&workspace, cx);
+            workspace.read_with(cx, |w, _| {
+                assert!(matches!(w.panes[..], [Pane::Session(_)]));
+                assert!(w.stacked_browser(0).is_some());
+                assert!(w.browser_shown());
+            });
+            toggle_browser(&workspace, cx);
+            workspace.read_with(cx, |w, _| {
+                assert!(w.stacked_browser(0).is_none());
+                assert_eq!(w.stacked.len(), 1, "the page keeps its tab");
+                assert!(!w.browser_shown());
+            });
+            toggle_browser(&workspace, cx);
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.close_pane(0, window, cx)));
+            workspace.read_with(cx, |w, _| {
+                assert!(matches!(w.panes[..], [Pane::Session(_)]));
+                assert!(w.stacked.is_empty());
+            });
+        }
+
+        #[gpui_kit::test]
+        fn wide_browser_opens_beside(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(1, cx);
+            cx.simulate_resize(size(px(3200.), px(900.)));
+            cx.run_until_parked();
+            toggle_browser(&workspace, cx);
+            workspace.read_with(cx, |w, _| {
+                assert!(matches!(w.panes[..], [Pane::Session(_), Pane::Browser(_)]));
+                assert!(w.stacked.is_empty());
+            });
+        }
+
+        /// The agent's page in a narrow window waits in a tab: the chat it is working in stays.
+        #[gpui_kit::test]
+        fn narrow_agent_page_waits_in_a_tab(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(1, cx);
+            cx.simulate_resize(size(px(1200.), px(800.)));
+            cx.run_until_parked();
+            let session = pane_session(&workspace, 0, cx);
+            let token = session.read_with(cx, |s, _| s.browser_token.clone());
+            let _ = cx.update(|window, cx| {
+                workspace.update(cx, |w, cx| w.resolve_browser(&token, window, cx))
+            });
+            workspace.read_with(cx, |w, _| {
+                assert!(matches!(w.panes[..], [Pane::Session(_)]));
+                assert_eq!(w.stacked.get(&session.entity_id()), Some(&false));
+                assert!(w.stacked_browser(0).is_none());
+            });
         }
 
         #[gpui_kit::test]
