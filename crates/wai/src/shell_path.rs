@@ -208,7 +208,8 @@ fn login_env(
         .ok_or_else(|| "no marked environment in its output".into())
 }
 
-/// The variables in `env -0` output but the shell's own, PATH first and merged with `current`.
+/// The variables in `env -0` output but the shell's own and wai's `WAI_*` switches (one launch's,
+/// never the next: the refresh shell inherits them), PATH first and merged with `current`.
 /// `None` without a PATH holding an absolute folder, as in an older wai's PATH-only cache.
 fn environment(text: &str, current: &OsStr) -> Option<Vec<(String, OsString)>> {
     let mut vars = vec![(String::new(), OsString::new())];
@@ -222,7 +223,7 @@ fn environment(text: &str, current: &OsStr) -> Option<Vec<(String, OsString)>> {
         };
         if name == "PATH" {
             vars[0] = (name.to_string(), merged(value, current)?);
-        } else if !name.is_empty() && !SHELL_OWN.contains(&name) {
+        } else if !name.is_empty() && !SHELL_OWN.contains(&name) && !name.starts_with("WAI_") {
             vars.push((name.to_string(), value.into()));
         }
     }
@@ -311,6 +312,20 @@ mod tests {
         assert_eq!(
             env("PATH=/a\0X=\u{FFFD}\0", ""),
             Some(vec![("PATH".into(), "/a".into())])
+        );
+    }
+
+    #[test]
+    fn wai_switches_never_come_from_the_shell() {
+        // A run with `WAI_STATE_PATH` once reached the cache (the refresh shell inherits wai's
+        // environment) and every later launch kept its state in /tmp.
+        let text = "PATH=/opt/bin\0WAI_STATE_PATH=/tmp/s/state.json\0WAI_SHOT=/x.png\0HOME=/h\0";
+        assert_eq!(
+            environment(text, "".as_ref()),
+            Some(vec![
+                ("PATH".into(), "/opt/bin".into()),
+                ("HOME".into(), "/h".into()),
+            ])
         );
     }
 
