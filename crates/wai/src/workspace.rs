@@ -7543,6 +7543,7 @@ pub(crate) mod tests {
 
     /// A workspace whose default agent `claude` is the fake one, its terminal `cat`: the resume
     /// command it runs echoes, and no real Claude Code starts.
+    #[cfg(unix)]
     fn fake_claude<'a>(
         cx: &'a mut TestAppContext,
         flag: &str,
@@ -7556,6 +7557,7 @@ pub(crate) mod tests {
         (workspace, cx)
     }
 
+    #[cfg(unix)]
     fn terminal_shows(
         terminal: &Entity<crate::terminal_view::TerminalView>,
         text: &str,
@@ -7569,6 +7571,7 @@ pub(crate) mod tests {
         })
     }
 
+    #[cfg(unix)] // `cat` is the shell
     #[gpui_kit::test]
     fn continue_in_terminal_ends_the_session_and_runs_the_resume(cx: &mut TestAppContext) {
         cx.executor().allow_parking(); // the fake agent and the shell are real processes
@@ -7594,6 +7597,7 @@ pub(crate) mod tests {
         });
     }
 
+    #[cfg(unix)] // `cat` is the shell
     #[gpui_kit::test]
     fn the_prompt_bar_and_the_terminal_switch_a_conversation_back_and_forth(
         cx: &mut TestAppContext,
