@@ -131,6 +131,15 @@ pub(crate) fn shutdown(_cx: &mut App) {
     }
 }
 
+/// The DevTools frontend CEF serves for `target`. `devtools://` is refused: its origin is not
+/// allowed on the debug port.
+#[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+fn devtools_url(port: u16, target: &str) -> String {
+    format!(
+        "http://127.0.0.1:{port}/devtools/inspector.html?ws=127.0.0.1:{port}/devtools/page/{target}"
+    )
+}
+
 /// Who drives a session's page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum AgentState {
@@ -168,6 +177,9 @@ pub(crate) struct BrowserPane {
     pub(crate) agent: AgentState,
     address: Entity<InputState>,
     page: Page,
+    /// The page's DevTools, docked under it.
+    #[cfg(all(feature = "browser", target_os = "macos"))]
+    devtools: Option<Entity<BrowserView>>,
     /// The page is about:blank: focus goes to the address bar.
     #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
     blank: bool,
@@ -212,6 +224,8 @@ impl BrowserPane {
             agent: AgentState::Away,
             address,
             page,
+            #[cfg(all(feature = "browser", target_os = "macos"))]
+            devtools: None,
             blank: true,
             nav: (false, false, false),
             _subscriptions: subscriptions,
@@ -316,6 +330,30 @@ impl BrowserPane {
         None
     }
 
+    /// ⌥⌘I: docks the page's DevTools under it and focuses them, or closes them.
+    pub(crate) fn toggle_devtools(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        #[cfg(all(feature = "browser", target_os = "macos"))]
+        {
+            let (window, cx) = (_window, _cx);
+            if self.devtools.take().is_some() {
+                self.focus(window, cx);
+            } else {
+                // Until CEF tells the page's target id: the next press opens them.
+                let Some((port, target)) = self.upstream(cx) else {
+                    return;
+                };
+                let Ok(browsers) = browsers(cx) else {
+                    return;
+                };
+                let url = devtools_url(port, &target);
+                let view = cx.new(|cx| BrowserView::new(browsers, &url, window, cx));
+                window.focus(&view.read(cx).focus_handle(), cx);
+                self.devtools = Some(view);
+            }
+            cx.notify();
+        }
+    }
+
     /// Take Control (`true`) pauses the agent's commands at the proxy; Give Back resumes them.
     fn take_control(&mut self, user: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.hold(user, cx);
@@ -384,7 +422,11 @@ impl Render for BrowserPane {
                 button("browser-reload", Lucide::RotateCw, "Reload", live)
                     .on_click(cx.listener(|this, _, _, cx| this.navigate(Nav::Reload, cx))),
             )
-            .child(Input::new(&self.address).small().flex_1());
+            .child(Input::new(&self.address).small().flex_1())
+            .child(
+                button("browser-devtools", Lucide::CodeXml, "DevTools", live)
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_devtools(window, cx))),
+            );
         let agent = (self.session.upgrade()).map(|s| s.read(cx).agent.clone());
         let control =
             strip(&agent.unwrap_or_default(), self.agent).map(|(text, label)| {
@@ -437,11 +479,27 @@ impl Render for BrowserPane {
                 .text_color(cx.theme().muted_foreground)
                 .child(why.clone()),
         };
+        #[cfg(all(feature = "browser", target_os = "macos"))]
+        let devtools = self.devtools.clone().map(|view| {
+            div()
+                .flex_none()
+                .h(relative(0.38))
+                .mx(px(6.))
+                .mb(px(6.))
+                .rounded(px(8.))
+                .overflow_hidden()
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(view)
+        });
+        #[cfg(not(all(feature = "browser", target_os = "macos")))]
+        let devtools: Option<Div> = None;
         v_flex()
             .size_full()
             .child(bar)
             .children(control)
             .child(page)
+            .children(devtools)
     }
 }
 
@@ -450,8 +508,16 @@ mod tests {
     use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, WeakEntity};
     use wai_settings::Settings;
 
-    use super::{AgentState, BrowserPane, normalize_url, strip};
+    use super::{AgentState, BrowserPane, devtools_url, normalize_url, strip};
     use crate::app;
+
+    #[test]
+    fn devtools_url_points_at_the_page() {
+        assert_eq!(
+            devtools_url(9222, "AB12"),
+            "http://127.0.0.1:9222/devtools/inspector.html?ws=127.0.0.1:9222/devtools/page/AB12"
+        );
+    }
 
     #[test]
     fn strip_text_follows_state() {

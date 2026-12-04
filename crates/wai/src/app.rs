@@ -33,7 +33,8 @@ actions!(
         ToggleAgents,
         ToggleSidebar,
         FilterSessions,
-        ToggleBrowser
+        ToggleBrowser,
+        ToggleDevTools
     ]
 );
 
@@ -94,6 +95,7 @@ fn bind_keys(cx: &mut App) {
     ];
     if crate::browser::BUILT {
         keymap.push(("secondary-shift-b", Box::new(ToggleBrowser), workspace));
+        keymap.push(("alt-secondary-i", Box::new(ToggleDevTools), workspace));
     }
     if cfg!(not(target_os = "macos")) {
         let terminal = terminal_ctrl_keymap().into_iter();

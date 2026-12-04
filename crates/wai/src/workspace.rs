@@ -31,7 +31,7 @@ use crate::agents::{AgentRegistry, AgentStatus, RegistryEvent};
 use crate::agents_view::{AgentsView, ShowSession};
 use crate::app::{
     ClosePane, FocusNextPane, NewSession, OpenFolder, OpenSettings, Quit, Save, ToggleBrowser,
-    ToggleTerminal,
+    ToggleDevTools, ToggleTerminal,
 };
 use crate::appearance::{self, fonts};
 use crate::browser::{AgentState, BrowserPane};
@@ -2516,6 +2516,22 @@ impl Workspace {
         self.focus_pane(ix, window, cx);
     }
 
+    /// ⌥⌘I: the DevTools of the focused browser, or of the focused session's shown browser.
+    fn toggle_devtools(&mut self, _: &ToggleDevTools, window: &mut Window, cx: &mut Context<Self>) {
+        let browser = match &self.panes[self.focused_pane] {
+            Pane::Browser(browser) => Some(browser.clone()),
+            pane => (pane.session())
+                .and_then(|s| self.browser_pane_of(s))
+                .and_then(|ix| match &self.panes[ix] {
+                    Pane::Browser(browser) => Some(browser.clone()),
+                    _ => None,
+                }),
+        };
+        if let Some(browser) = browser {
+            browser.update(cx, |b, cx| b.toggle_devtools(window, cx));
+        }
+    }
+
     /// Puts `session`'s browser (made on first use) in a pane beside pane `beside`: an empty one,
     /// a new one to the right, or at `MAX_PANES` the next that is neither the focused pane nor
     /// the editor's. Returns its pane.
@@ -4367,6 +4383,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::close_focused_pane))
             .on_action(cx.listener(Self::toggle_browser))
+            .on_action(cx.listener(Self::toggle_devtools))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::focus_next_pane))
             .on_action(cx.listener(Self::open_folder))
