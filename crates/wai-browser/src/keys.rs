@@ -12,7 +12,13 @@ pub(crate) fn modifier_flags(m: &Modifiers) -> u32 {
     ]
     .into_iter()
     .filter(|(on, _)| *on)
-    .fold(0, |acc, (_, f)| acc | f.0)
+    .fold(0, |acc, (_, f)| acc | flag(f))
+}
+
+/// A CEF event flag as the u32 CEF's events carry: bindgen makes the enum i32 on Windows.
+#[allow(clippy::unnecessary_cast)]
+pub(crate) fn flag(f: Flags) -> u32 {
+    f.0 as u32
 }
 
 /// An Edit menu command: OSR has no menu to turn ⌘C and friends into commands.

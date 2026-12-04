@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use image::{Frame as ImageFrame, RgbaImage};
 
-use crate::keys::{Edit, edit_command, key_events, modifier_flags};
+use crate::keys::{Edit, edit_command, flag, key_events, modifier_flags};
 use crate::runtime::Browsers;
 
 /// Frames painted by every view since launch (the spike prints the rate).
@@ -140,6 +140,12 @@ wrap_render_handler! {
     }
 }
 
+/// The native cursor handle CEF passes to `on_cursor_change`, unused: the cursor type is enough.
+#[cfg(target_os = "macos")]
+type CursorHandle = *mut u8;
+#[cfg(target_os = "windows")]
+type CursorHandle = *mut sys::HICON__;
+
 wrap_display_handler! {
     struct Display { shared: Rc<Shared> }
 
@@ -147,7 +153,7 @@ wrap_display_handler! {
         fn on_cursor_change(
             &self,
             _browser: Option<&mut Browser>,
-            _cursor: *mut u8,
+            _cursor: CursorHandle,
             type_: CursorType,
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> ::std::os::raw::c_int {
@@ -507,7 +513,7 @@ fn button(button: MouseButton) -> Option<MouseButtonType> {
 
 fn left_held(pressed: Option<MouseButton>) -> u32 {
     if pressed == Some(MouseButton::Left) {
-        sys::cef_event_flags_t::CEF_EVENTFLAG_LEFT_MOUSE_BUTTON.0
+        flag(sys::cef_event_flags_t::CEF_EVENTFLAG_LEFT_MOUSE_BUTTON)
     } else {
         0
     }
