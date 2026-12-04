@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// S0: Playwright MCP drives the spike's CEF page over CDP.
+// Playwright MCP drives a CEF page over CDP: the spike's, or a wai session's through its proxy.
 // Usage: node mcp-check.mjs <debug_port | ws://endpoint>
 //   (the spike prints `debug_port=`, and `proxy ws://…` with SPIKE_PROXY=1)
 import { spawn } from "node:child_process";
@@ -68,7 +68,8 @@ await request("initialize", {
 });
 send({ method: "notifications/initialized" });
 
-await tool("browser_snapshot", {}, ["Example Domain"]);
+// Any first page: the spike opens example.com, a pane wai opens for its agent starts blank.
+await tool("browser_snapshot");
 await tool("browser_navigate", { url: "https://example.org" });
 const snapshot = await tool("browser_snapshot", {}, ["Example Domain", "example.org"]);
 // The page's link read "More information..." until example.com's 2025 redesign; now "Learn more".

@@ -8,3 +8,13 @@ confidence-threshold = 0.9
 # The workspace crates are `publish = false` and have no licence yet (the owner's choice).
 [licenses.private]
 ignore = true
+
+# Build-time only: cef-dll-sys's build script (download-cef) unpacks the CEF archive with bzip2 and
+# fetches it with ureq. Neither ends up in wai.
+[[licenses.exceptions]]
+crate = "libbz2-rs-sys"
+allow = ["bzip2-1.0.6"]
+
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]

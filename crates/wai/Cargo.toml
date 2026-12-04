@@ -20,7 +20,6 @@ gpui-kit = { workspace = true, features = [
     "tree-sitter-yaml",
 ] }
 wai-agent = { path = "../wai-agent" }
-wai-browser = { path = "../wai-browser" }
 wai-ext = { path = "../wai-ext" }
 wai-project = { path = "../wai-project" }
 wai-settings = { path = "../wai-settings" }
@@ -59,12 +58,15 @@ dirs.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 # Already in the tree (wai-ext): the login shell's own session, killed as a group (shell_path.rs).
 rustix = { version = "1", features = ["fs", "process", "stdio"] }
+# The embedded Chromium (feature `browser`). macOS only: elsewhere the feature turns nothing on.
+wai-browser = { path = "../wai-browser", features = ["cef"], optional = true }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = "3"
 
 [features]
+default = ["browser"]
 # Scripted run, no extra dependencies: WAI_SHOT_PROMPT=<text> opens a session and sends it
 # (used to measure streaming CPU on a release build with the screen locked).
 # WAI_SHOT_TERMINAL=<command> opens the terminal and runs it (idle CPU with the terminal open).
@@ -74,11 +76,14 @@ demo = []
 # With WAI_SHOT_PROMPT too, the capture waits for that turn's permission card (fase-1-chat.png).
 screenshot = ["demo", "gpui-kit/test-support"]
 # The embedded Chromium (macOS; run from a bundle: crates/wai-browser/scripts/cef-dev.sh bundle wai).
-browser = ["wai-browser/cef"]
+# Building it needs the CEF distribution at $CEF_PATH (cef-dev.sh fetch); without CEF_PATH the
+# build downloads it into target/.
+browser = ["dep:wai-browser"]
 
 # `cargo packager --release` (docs/building.md). No `formats`: the platform default is app + dmg
 # on macOS and nsis on Windows. Version: the workspace's.
-# When signing, release.yml appends [package.metadata.packager.macos] and .windows to this file.
+# When signing, release.yml appends the macOS signing identity (to the macos table, which stays
+# last in this file) and the [package.metadata.packager.windows] table.
 [package.metadata.packager]
 product-name = "wai"
 # Placeholder bundle id; this is the one place to change it.
@@ -89,3 +94,15 @@ before-packaging-command = "cargo build --release -p wai"
 # cargo-packager builds the .icns from the pngs; NSIS needs the .ico (assets/icon/generate.sh).
 icons = ["assets/icon/icon.png", "assets/icon/icon@2x.png"]
 nsis = { installer-icon = "assets/icon/icon.ico" }
+
+# The embedded Chromium's framework and helpers, written by `cef-dev.sh release`. Paths are
+# relative to this crate. Keep this table last: release.yml appends the signing identity to it.
+[package.metadata.packager.macos]
+frameworks = [
+    "../../target/release/cef/Chromium Embedded Framework.framework",
+    "../../target/release/cef/wai Helper.app",
+    "../../target/release/cef/wai Helper (GPU).app",
+    "../../target/release/cef/wai Helper (Renderer).app",
+    "../../target/release/cef/wai Helper (Plugin).app",
+    "../../target/release/cef/wai Helper (Alerts).app",
+]

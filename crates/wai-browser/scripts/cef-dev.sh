@@ -5,7 +5,10 @@
 #   cef-dev.sh bundle [spike|wai]
 #                      build target/debug/wai-browser-spike.app (default), or target/debug/wai.app
 #                      (wai with the `browser` feature), with the framework and helpers
+#   cef-dev.sh release write the framework and the release helpers to target/release/cef, where
+#                      `cargo packager --release` picks them up (crates/wai/Cargo.toml)
 set -eu
+cd "$(dirname "$0")/../../.."
 export PATH="$HOME/.cargo/bin:$PATH"
 CEF_PATH="${CEF_PATH:-$HOME/.local/share/cef}"
 VERSION=158.0.0
@@ -34,6 +37,26 @@ ${4:-}
 PLIST
 }
 
+fetch() {
+  if [ ! -f "$CEF_PATH/archive.json" ]; then
+    command -v export-cef-dir >/dev/null || cargo install "export-cef-dir@=$VERSION" --locked
+    export-cef-dir --force "$CEF_PATH"
+  fi
+}
+
+# helpers <helper binary> <Frameworks dir> <app name> <bundle id>: the framework and the five helper
+# apps CEF looks for beside it ("<app name> Helper (GPU).app" and so on).
+helpers() {
+  rsync -a --delete "$CEF_PATH/Chromium Embedded Framework.framework" "$2/"
+  for kind in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
+    helper="$3 Helper$kind"
+    dir="$2/$helper.app"
+    mkdir -p "$dir/Contents/MacOS"
+    cp "$1" "$dir/Contents/MacOS/$helper"
+    plist "$dir" "$helper" "$4" "<key>LSUIElement</key><true/>"
+  done
+}
+
 bundle() {
   bin="${CARGO_TARGET_DIR:-target}/debug"
   case "${1:-spike}" in
@@ -54,24 +77,23 @@ bundle() {
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
   cp "$bin/$name" "$app/Contents/MacOS/$name"
   plist "$app" "$name" "$id"
-  rsync -a --delete "$CEF_PATH/Chromium Embedded Framework.framework" "$app/Contents/Frameworks/"
-  for kind in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
-    helper="$name Helper$kind"
-    dir="$app/Contents/Frameworks/$helper.app"
-    mkdir -p "$dir/Contents/MacOS"
-    cp "$bin/wai-browser-helper" "$dir/Contents/MacOS/$helper"
-    plist "$dir" "$helper" "$id.helper" "<key>LSUIElement</key><true/>"
-  done
+  helpers "$bin/wai-browser-helper" "$app/Contents/Frameworks" "$name" "$id.helper"
   echo "$app"
 }
 
+release() {
+  fetch
+  CEF_PATH="$CEF_PATH" cargo build --release -p wai-browser --features cef --bin wai-browser-helper
+  out="${CARGO_TARGET_DIR:-target}/release/cef"
+  mkdir -p "$out"
+  helpers "${CARGO_TARGET_DIR:-target}/release/wai-browser-helper" "$out" wai app.wai.ide.helper
+  echo "$out"
+}
+
 case "${1:-}" in
-  fetch)
-    command -v export-cef-dir >/dev/null || cargo install "export-cef-dir@=$VERSION" --locked
-    [ -f "$CEF_PATH/archive.json" ] || export-cef-dir --force "$CEF_PATH"
-    print_env
-    ;;
+  fetch) fetch; print_env ;;
   env) print_env ;;
   bundle) bundle "${2:-}" ;;
-  *) echo "usage: $0 fetch|env|bundle [spike|wai]" >&2; exit 2 ;;
+  release) release ;;
+  *) echo "usage: $0 fetch|env|bundle [spike|wai]|release" >&2; exit 2 ;;
 esac

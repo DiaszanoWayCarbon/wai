@@ -110,13 +110,24 @@ jobs:
       # The toolchain, its components and targets come from rust-toolchain.toml.
       - run: rustup toolchain install
       - run: cargo install cargo-packager --version 0.11.8 --locked
+      # The embedded Chromium: the CEF distribution, once per version (data, not a build cache).
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/cef
+          key: cef-158.0.0
+      - name: Fetch CEF
+        run: |
+          echo "CEF_PATH=$HOME/.local/share/cef" >> "$GITHUB_ENV"
+          CEF_PATH="$HOME/.local/share/cef" crates/wai-browser/scripts/cef-dev.sh fetch
       # The packager imports the certificate into its own temporary keychain, where this name
-      # matches the only identity ("Developer ID Application: <name> (<team>)").
+      # matches the only identity ("Developer ID Application: <name> (<team>)"). The macos table is
+      # the last one in the file, so the key lands in it.
       - name: Enable signing
         if: env.SIGN == 'true'
-        run: printf '\n[package.metadata.packager.macos]\nsigning-identity = "Developer ID Application"\n' >> crates/wai/Cargo.toml
+        run: printf 'signing-identity = "Developer ID Application"\n' >> crates/wai/Cargo.toml
       # Built before any secret is in the environment; the packager's own build is then a no-op.
-      - run: cargo build --release -p wai
+      # The framework and helpers go to target/release/cef, where the packager picks them up.
+      - run: cargo build --release -p wai && crates/wai-browser/scripts/cef-dev.sh release
       # GitHub sets CI=true, which skips create-dmg's Finder step. When signing, the packager signs
       # the app, notarizes and staples it if the three notarization secrets exist, then signs the DMG.
       - name: Package

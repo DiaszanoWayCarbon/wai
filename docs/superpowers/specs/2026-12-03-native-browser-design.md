@@ -130,3 +130,34 @@ Measured 2026-12-03 on this Mac (debug build, CEF 158.0.0), without Screen Recor
 2. Open `target/debug/wai.app`, open a session and press ⌘⇧B: the page opens beside the session.
 3. Browse to a localhost app. Type, click, scroll, and try ⌘C/⌘V and a select dropdown.
 4. Log in on one session's page, open a second session's browser and see it logged out.
+
+## S2–S5 results
+
+Measured 2026-12-03 on this Mac (CEF 158.0.0). As in S1, nothing was clicked in a visible window: this session has no Screen Recording or Accessibility permission.
+
+**Passed**
+- Agent (S2):
+  - every new, forked and restored session gets the `browser` MCP server (Playwright MCP 0.0.84) with its own proxy endpoint, and wai-navegador's server is skipped;
+  - in the packaged release `wai.app`, a real Claude session started its Playwright MCP against that endpoint. Through the same endpoint, `mcp-check.mjs` opened the session's pane, navigated, snapshotted and clicked, and saw one tab;
+  - workspace tests: tokens differ per session, an unknown token is refused, an agent connecting first opens the pane, and leaving clears the strip.
+- Control (S3): Take Control pauses the agent's socket (`Proxy::hold`), and Give Back resumes it. An agent that disconnects drops the hold. The strip reads "X is controlling this page" / "You have control. X is waiting".
+- DevTools (S4):
+  - ⌥⌘I docks CEF's own inspector (`http://127.0.0.1:<port>/devtools/inspector.html?ws=…`) in the bottom 38% of the pane. The spike's frame shows Elements connected;
+  - through the proxy, the agent's `browser_console_messages` returns a page's `console.error`.
+- Ship (S5):
+  - Sandbox: on. Every helper (GPU, utility, renderer) reports `sandbox_check` = 1 and runs with `--seatbelt-client`, both in the spike and in the packaged app.
+  - Feature: `browser` is on by default (macOS only; on Windows it turns nothing on).
+  - Packaging: `cef-dev.sh release` writes the framework and five helper apps to `target/release/cef`, and `cargo packager` copies them into the bundle. CI fetches CEF once per version (cache key `cef-158.0.0`).
+- Size of the release build:
+
+| Measure | Result |
+|---|---|
+| `wai.app` | 398 MB |
+| Zipped (`ditto`, what the updater downloads) | 166 MB, under the 512 MiB cap |
+| DMG | 165 MB |
+| Quit | SIGTERM exits the packaged app in 2 s and leaves no helpers |
+
+**Not done**
+- Signing: the repository has no Apple identity, so the app and its helpers ship unsigned, as before.
+- Claude's own browser tool calls were not exercised: its permission card needs a person. The endpoint it was given was driven by the same Playwright MCP version.
+- Still from S0/S1: IME, drag and drop, and accelerated paint.

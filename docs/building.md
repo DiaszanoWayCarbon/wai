@@ -9,6 +9,10 @@ Every macOS command below was run on macOS (Apple silicon). Windows commands are
   on first use).
 - macOS: the Xcode Command Line Tools are enough; full Xcode is not needed.
 - To use the Claude agent: Node.js (`npx`) and a signed-in Claude Code.
+- macOS: the CEF distribution for the embedded browser (the `browser` feature, on by default).
+  `crates/wai-browser/scripts/cef-dev.sh fetch` installs it at `~/.local/share/cef`; export
+  `CEF_PATH=$HOME/.local/share/cef` before building. Without `CEF_PATH`, every target directory
+  downloads its own copy (~350 MB). `--no-default-features` builds without the browser.
 
 ## Build and run
 
@@ -61,9 +65,13 @@ cargo install cargo-packager --version 0.11.8 --locked
 ### macOS: app and DMG
 
 ```sh
+crates/wai-browser/scripts/cef-dev.sh release
 CI=true cargo packager --release
 ```
 
+- `cef-dev.sh release` writes the CEF framework and the five `wai Helper*.app` bundles to
+  `target/release/cef`; the packager copies them into `wai.app/Contents/Frameworks`
+  (`[package.metadata.packager.macos] frameworks`).
 - It builds the release binary first, then writes `target/release/wai.app` and
   `target/release/wai_<version>_aarch64.dmg`.
 - Always pass `--release`; the hook builds only the release binary.
