@@ -4530,7 +4530,6 @@ pub(crate) mod tests {
     use super::{Pane, Workspace};
     use crate::agents::{AgentStatus, RegistryEvent};
     use crate::app::{self, ToggleTerminal};
-    use crate::browser::AgentState;
     use crate::chat::{ChatEvent, ChatItem, ChatSession, NoticeKind, TurnState, signed_out};
     use crate::ext_sessions;
     use crate::notify;
@@ -8400,271 +8399,288 @@ pub(crate) mod tests {
         );
     }
 
-    /// `open` with the first `n` history rows resumed: the first in pane 0, each other in a new
-    /// pane to the right.
-    fn with_sessions(
-        n: usize,
-        cx: &mut TestAppContext,
-    ) -> (Entity<Workspace>, &mut VisualTestContext) {
-        cx.executor().allow_parking(); // the fake agent is a real process
-        let (workspace, cx) = open(cx, history_settings(n));
-        let rows = load_history(&workspace, n, cx);
-        for (i, row) in rows.iter().enumerate() {
-            cx.update(|window, cx| workspace.update(cx, |w, cx| w.resume(row, i > 0, window, cx)));
+    // The browser exists only on macOS (⌘⇧B is bound and the proxy runs only there). On the
+    // Windows runner these fake-agent-heavy tests starved the agent tests that ran after them.
+    #[cfg(target_os = "macos")]
+    mod browser {
+        use super::*;
+        use crate::browser::AgentState;
+
+        /// `open` with the first `n` history rows resumed: the first in pane 0, each other in a new
+        /// pane to the right.
+        fn with_sessions(
+            n: usize,
+            cx: &mut TestAppContext,
+        ) -> (Entity<Workspace>, &mut VisualTestContext) {
+            cx.executor().allow_parking(); // the fake agent is a real process
+            let (workspace, cx) = open(cx, history_settings(n));
+            let rows = load_history(&workspace, n, cx);
+            for (i, row) in rows.iter().enumerate() {
+                cx.update(|window, cx| {
+                    workspace.update(cx, |w, cx| w.resume(row, i > 0, window, cx))
+                });
+            }
+            cx.run_until_parked();
+            (workspace, cx)
         }
-        cx.run_until_parked();
-        (workspace, cx)
-    }
 
-    fn toggle_browser(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
-        cx.update(|window, cx| {
-            workspace.update(cx, |w, cx| {
-                w.toggle_browser(&app::ToggleBrowser, window, cx)
+        fn toggle_browser(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+            cx.update(|window, cx| {
+                workspace.update(cx, |w, cx| {
+                    w.toggle_browser(&app::ToggleBrowser, window, cx)
+                })
+            });
+            cx.run_until_parked();
+        }
+
+        fn focus(workspace: &Entity<Workspace>, ix: usize, cx: &mut VisualTestContext) {
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.focus_pane(ix, window, cx)));
+        }
+
+        fn browser_in(
+            workspace: &Entity<Workspace>,
+            ix: usize,
+            cx: &mut VisualTestContext,
+        ) -> Entity<crate::browser::BrowserPane> {
+            workspace.read_with(cx, |w, _| match &w.panes[ix] {
+                Pane::Browser(browser) => browser.clone(),
+                _ => panic!("pane {ix} is no browser"),
             })
-        });
-        cx.run_until_parked();
-    }
+        }
 
-    fn focus(workspace: &Entity<Workspace>, ix: usize, cx: &mut VisualTestContext) {
-        cx.update(|window, cx| workspace.update(cx, |w, cx| w.focus_pane(ix, window, cx)));
-    }
+        fn browser_panes(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
+            workspace.read_with(cx, |w, _| {
+                (w.panes.iter())
+                    .filter(|p| matches!(p, Pane::Browser(_)))
+                    .count()
+            })
+        }
 
-    fn browser_in(
-        workspace: &Entity<Workspace>,
-        ix: usize,
-        cx: &mut VisualTestContext,
-    ) -> Entity<crate::browser::BrowserPane> {
-        workspace.read_with(cx, |w, _| match &w.panes[ix] {
-            Pane::Browser(browser) => browser.clone(),
-            _ => panic!("pane {ix} is no browser"),
-        })
-    }
+        #[gpui_kit::test]
+        fn session_tokens_differ(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(2, cx);
+            let tokens: Vec<String> = workspace.read_with(cx, |w, cx| {
+                (w.sessions.iter())
+                    .map(|s| s.read(cx).browser_token.clone())
+                    .collect()
+            });
+            assert_eq!(tokens.len(), 2);
+            assert_eq!(tokens[0].len(), 32);
+            assert_ne!(tokens[0], tokens[1]);
+        }
 
-    fn browser_panes(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
-        workspace.read_with(cx, |w, _| {
-            (w.panes.iter())
-                .filter(|p| matches!(p, Pane::Browser(_)))
-                .count()
-        })
-    }
+        #[gpui_kit::test]
+        fn resolve_unknown_token_is_an_error(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(1, cx);
+            let found = cx.update(|window, cx| {
+                workspace.update(cx, |w, cx| w.resolve_browser("nope", window, cx))
+            });
+            assert!(found.is_err());
+            assert_eq!(browser_panes(&workspace, cx), 0);
+        }
 
-    #[gpui_kit::test]
-    fn session_tokens_differ(cx: &mut TestAppContext) {
-        let (workspace, cx) = with_sessions(2, cx);
-        let tokens: Vec<String> = workspace.read_with(cx, |w, cx| {
-            (w.sessions.iter())
-                .map(|s| s.read(cx).browser_token.clone())
-                .collect()
-        });
-        assert_eq!(tokens.len(), 2);
-        assert_eq!(tokens[0].len(), 32);
-        assert_ne!(tokens[0], tokens[1]);
-    }
+        /// An agent may connect before the pane was ever opened: its page opens beside the session,
+        /// and focus stays where it was.
+        #[gpui_kit::test]
+        fn agent_before_the_pane_opens_it(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(1, cx);
+            let token =
+                pane_session(&workspace, 0, cx).read_with(cx, |s, _| s.browser_token.clone());
+            let found = cx.update(|window, cx| {
+                workspace.update(cx, |w, cx| w.resolve_browser(&token, window, cx))
+            });
+            // No CEF in tests: the page is unavailable, and the pane says why.
+            assert!(found.is_err());
+            workspace.read_with(cx, |w, _| {
+                assert!(matches!(w.panes[..], [Pane::Session(_), Pane::Browser(_)]));
+                assert_eq!(w.focused_pane, 0);
+            });
+        }
 
-    #[gpui_kit::test]
-    fn resolve_unknown_token_is_an_error(cx: &mut TestAppContext) {
-        let (workspace, cx) = with_sessions(1, cx);
-        let found = cx.update(|window, cx| {
-            workspace.update(cx, |w, cx| w.resolve_browser("nope", window, cx))
-        });
-        assert!(found.is_err());
-        assert_eq!(browser_panes(&workspace, cx), 0);
-    }
-
-    /// An agent may connect before the pane was ever opened: its page opens beside the session,
-    /// and focus stays where it was.
-    #[gpui_kit::test]
-    fn agent_before_the_pane_opens_it(cx: &mut TestAppContext) {
-        let (workspace, cx) = with_sessions(1, cx);
-        let token = pane_session(&workspace, 0, cx).read_with(cx, |s, _| s.browser_token.clone());
-        let found = cx.update(|window, cx| {
-            workspace.update(cx, |w, cx| w.resolve_browser(&token, window, cx))
-        });
-        // No CEF in tests: the page is unavailable, and the pane says why.
-        assert!(found.is_err());
-        workspace.read_with(cx, |w, _| {
-            assert!(matches!(w.panes[..], [Pane::Session(_), Pane::Browser(_)]));
-            assert_eq!(w.focused_pane, 0);
-        });
-    }
-
-    #[gpui_kit::test]
-    fn background_agent_keeps_its_page_hidden(cx: &mut TestAppContext) {
-        let (workspace, cx) = with_sessions(super::MAX_PANES + 1, cx);
-        let (hidden, before) = workspace.read_with(cx, |w, _| {
-            let hidden = (w.sessions.iter())
-                .find(|s| w.panes.iter().all(|p| p.session() != Some(s)))
-                .cloned()
-                .expect("one session in no pane");
-            (
-                hidden,
-                w.panes
+        #[gpui_kit::test]
+        fn background_agent_keeps_its_page_hidden(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(super::super::MAX_PANES + 1, cx);
+            let (hidden, before) = workspace.read_with(cx, |w, _| {
+                let hidden = (w.sessions.iter())
+                    .find(|s| w.panes.iter().all(|p| p.session() != Some(s)))
+                    .cloned()
+                    .expect("one session in no pane");
+                (
+                    hidden,
+                    w.panes
+                        .iter()
+                        .map(|p| p.session().map(|s| s.entity_id()))
+                        .collect::<Vec<_>>(),
+                )
+            });
+            let token = hidden.read_with(cx, |s, _| s.browser_token.clone());
+            let found = cx.update(|window, cx| {
+                workspace.update(cx, |w, cx| w.resolve_browser(&token, window, cx))
+            });
+            assert!(found.is_err());
+            workspace.read_with(cx, |w, _| {
+                let after = w
+                    .panes
                     .iter()
                     .map(|p| p.session().map(|s| s.entity_id()))
-                    .collect::<Vec<_>>(),
-            )
-        });
-        let token = hidden.read_with(cx, |s, _| s.browser_token.clone());
-        let found = cx.update(|window, cx| {
-            workspace.update(cx, |w, cx| w.resolve_browser(&token, window, cx))
-        });
-        assert!(found.is_err());
-        workspace.read_with(cx, |w, _| {
-            let after = w
-                .panes
-                .iter()
-                .map(|p| p.session().map(|s| s.entity_id()))
-                .collect::<Vec<_>>();
-            assert_eq!(after, before, "no pane is taken over");
-            assert!(
-                w.browsers.contains_key(&hidden.entity_id()),
-                "the page is made"
+                    .collect::<Vec<_>>();
+                assert_eq!(after, before, "no pane is taken over");
+                assert!(
+                    w.browsers.contains_key(&hidden.entity_id()),
+                    "the page is made"
+                );
+            });
+        }
+
+        #[gpui_kit::test]
+        fn agent_leaving_hides_the_strip(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(1, cx);
+            let token =
+                pane_session(&workspace, 0, cx).read_with(cx, |s, _| s.browser_token.clone());
+            toggle_browser(&workspace, cx);
+            let browser = browser_in(&workspace, 1, cx);
+            browser.update(cx, |b, _| b.agent = AgentState::Waiting);
+            workspace.update(cx, |w, cx| w.agent_left("someone else", cx));
+            assert_eq!(browser.read_with(cx, |b, _| b.agent), AgentState::Waiting);
+            workspace.update(cx, |w, cx| w.agent_left(&token, cx));
+            assert_eq!(browser.read_with(cx, |b, _| b.agent), AgentState::Away);
+        }
+
+        #[gpui_kit::test]
+        fn browser_opens_beside_its_session(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(1, cx);
+            let session = pane_session(&workspace, 0, cx);
+            toggle_browser(&workspace, cx);
+            workspace.read_with(cx, |w, _| {
+                assert!(matches!(w.panes[..], [Pane::Session(_), Pane::Browser(_)]));
+                assert_eq!(w.focused_pane, 1);
+                assert_eq!(w.browsers.len(), 1);
+            });
+            let browser = browser_in(&workspace, 1, cx);
+            let owner = browser.read_with(cx, |b, _| b.session.upgrade());
+            assert_eq!(owner, Some(session));
+        }
+
+        #[gpui_kit::test]
+        fn browser_toggle_hides_and_keeps_the_page(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(1, cx);
+            let shown =
+                |cx: &mut VisualTestContext| workspace.read_with(cx, |w, _| w.browser_shown());
+            assert!(!shown(cx));
+            toggle_browser(&workspace, cx);
+            let browser = browser_in(&workspace, 1, cx);
+            assert!(shown(cx), "the focused pane is the browser");
+            focus(&workspace, 0, cx);
+            assert!(shown(cx), "the focused session's browser is in a pane");
+            focus(&workspace, 1, cx);
+            toggle_browser(&workspace, cx);
+            workspace.read_with(cx, |w, _| {
+                assert!(matches!(w.panes[..], [Pane::Session(_)]));
+                assert_eq!(w.browsers.len(), 1, "the page stays open");
+            });
+            assert!(!shown(cx));
+            focus(&workspace, 0, cx);
+            toggle_browser(&workspace, cx);
+            assert_eq!(
+                browser_in(&workspace, 1, cx),
+                browser,
+                "the same page again"
             );
-        });
-    }
+            // From the session's pane the shown browser hides too.
+            focus(&workspace, 0, cx);
+            toggle_browser(&workspace, cx);
+            assert_eq!(browser_panes(&workspace, cx), 0);
+        }
 
-    #[gpui_kit::test]
-    fn agent_leaving_hides_the_strip(cx: &mut TestAppContext) {
-        let (workspace, cx) = with_sessions(1, cx);
-        let token = pane_session(&workspace, 0, cx).read_with(cx, |s, _| s.browser_token.clone());
-        toggle_browser(&workspace, cx);
-        let browser = browser_in(&workspace, 1, cx);
-        browser.update(cx, |b, _| b.agent = AgentState::Waiting);
-        workspace.update(cx, |w, cx| w.agent_left("someone else", cx));
-        assert_eq!(browser.read_with(cx, |b, _| b.agent), AgentState::Waiting);
-        workspace.update(cx, |w, cx| w.agent_left(&token, cx));
-        assert_eq!(browser.read_with(cx, |b, _| b.agent), AgentState::Away);
-    }
+        #[gpui_kit::test]
+        fn each_session_gets_its_own_browser(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(2, cx);
+            focus(&workspace, 0, cx);
+            toggle_browser(&workspace, cx);
+            focus(&workspace, 1, cx);
+            toggle_browser(&workspace, cx);
+            workspace.read_with(cx, |w, _| {
+                assert_eq!(w.panes.len(), 4);
+                assert_eq!(w.browsers.len(), 2);
+            });
+            assert_ne!(browser_in(&workspace, 2, cx), browser_in(&workspace, 3, cx));
+        }
 
-    #[gpui_kit::test]
-    fn browser_opens_beside_its_session(cx: &mut TestAppContext) {
-        let (workspace, cx) = with_sessions(1, cx);
-        let session = pane_session(&workspace, 0, cx);
-        toggle_browser(&workspace, cx);
-        workspace.read_with(cx, |w, _| {
-            assert!(matches!(w.panes[..], [Pane::Session(_), Pane::Browser(_)]));
-            assert_eq!(w.focused_pane, 1);
-            assert_eq!(w.browsers.len(), 1);
-        });
-        let browser = browser_in(&workspace, 1, cx);
-        let owner = browser.read_with(cx, |b, _| b.session.upgrade());
-        assert_eq!(owner, Some(session));
-    }
+        #[gpui_kit::test]
+        fn browser_needs_a_session(cx: &mut TestAppContext) {
+            let (workspace, cx) = open(cx, fake_settings(""));
+            toggle_browser(&workspace, cx);
+            workspace.read_with(cx, |w, _| {
+                assert!(matches!(w.panes[..], [Pane::Empty(_)]));
+                assert!(w.browsers.is_empty());
+            });
+        }
 
-    #[gpui_kit::test]
-    fn browser_toggle_hides_and_keeps_the_page(cx: &mut TestAppContext) {
-        let (workspace, cx) = with_sessions(1, cx);
-        let shown = |cx: &mut VisualTestContext| workspace.read_with(cx, |w, _| w.browser_shown());
-        assert!(!shown(cx));
-        toggle_browser(&workspace, cx);
-        let browser = browser_in(&workspace, 1, cx);
-        assert!(shown(cx), "the focused pane is the browser");
-        focus(&workspace, 0, cx);
-        assert!(shown(cx), "the focused session's browser is in a pane");
-        focus(&workspace, 1, cx);
-        toggle_browser(&workspace, cx);
-        workspace.read_with(cx, |w, _| {
-            assert!(matches!(w.panes[..], [Pane::Session(_)]));
-            assert_eq!(w.browsers.len(), 1, "the page stays open");
-        });
-        assert!(!shown(cx));
-        focus(&workspace, 0, cx);
-        toggle_browser(&workspace, cx);
-        assert_eq!(
-            browser_in(&workspace, 1, cx),
-            browser,
-            "the same page again"
-        );
-        // From the session's pane the shown browser hides too.
-        focus(&workspace, 0, cx);
-        toggle_browser(&workspace, cx);
-        assert_eq!(browser_panes(&workspace, cx), 0);
-    }
-
-    #[gpui_kit::test]
-    fn each_session_gets_its_own_browser(cx: &mut TestAppContext) {
-        let (workspace, cx) = with_sessions(2, cx);
-        focus(&workspace, 0, cx);
-        toggle_browser(&workspace, cx);
-        focus(&workspace, 1, cx);
-        toggle_browser(&workspace, cx);
-        workspace.read_with(cx, |w, _| {
-            assert_eq!(w.panes.len(), 4);
-            assert_eq!(w.browsers.len(), 2);
-        });
-        assert_ne!(browser_in(&workspace, 2, cx), browser_in(&workspace, 3, cx));
-    }
-
-    #[gpui_kit::test]
-    fn browser_needs_a_session(cx: &mut TestAppContext) {
-        let (workspace, cx) = open(cx, fake_settings(""));
-        toggle_browser(&workspace, cx);
-        workspace.read_with(cx, |w, _| {
-            assert!(matches!(w.panes[..], [Pane::Empty(_)]));
-            assert!(w.browsers.is_empty());
-        });
-    }
-
-    #[gpui_kit::test]
-    fn end_session_drops_its_hidden_browser(cx: &mut TestAppContext) {
-        let (workspace, cx) = with_sessions(2, cx);
-        let (first, second) = (
-            pane_session(&workspace, 0, cx),
-            pane_session(&workspace, 1, cx),
-        );
-        focus(&workspace, 0, cx);
-        toggle_browser(&workspace, cx);
-        toggle_browser(&workspace, cx);
-        cx.update(|window, cx| workspace.update(cx, |w, cx| w.end_session(&first, window, cx)));
-        workspace.read_with(cx, |w, _| assert!(w.browsers.is_empty()));
-        assert_eq!(browser_panes(&workspace, cx), 0);
-
-        // Shown, its pane goes too.
-        focus(&workspace, 0, cx);
-        toggle_browser(&workspace, cx);
-        assert_eq!(browser_panes(&workspace, cx), 1);
-        cx.update(|window, cx| workspace.update(cx, |w, cx| w.end_session(&second, window, cx)));
-        workspace.read_with(cx, |w, _| {
-            assert!(w.browsers.is_empty());
-            assert!(matches!(w.panes[..], [Pane::Empty(_)]));
-        });
-    }
-
-    #[gpui_kit::test]
-    fn browser_at_max_panes_spares_the_focused_session(cx: &mut TestAppContext) {
-        let (workspace, cx) = with_sessions(4, cx);
-        let replaced = pane_session(&workspace, 1, cx);
-        focus(&workspace, 0, cx);
-        toggle_browser(&workspace, cx);
-        workspace.read_with(cx, |w, _| {
-            assert_eq!(w.panes.len(), super::MAX_PANES);
-            assert!(matches!(w.panes[0], Pane::Session(_)));
-            assert!(matches!(w.panes[1], Pane::Browser(_)));
-            assert!(
-                w.sessions.contains(&replaced),
-                "the replaced session stays open"
+        #[gpui_kit::test]
+        fn end_session_drops_its_hidden_browser(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(2, cx);
+            let (first, second) = (
+                pane_session(&workspace, 0, cx),
+                pane_session(&workspace, 1, cx),
             );
-        });
-    }
+            focus(&workspace, 0, cx);
+            toggle_browser(&workspace, cx);
+            toggle_browser(&workspace, cx);
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.end_session(&first, window, cx)));
+            workspace.read_with(cx, |w, _| assert!(w.browsers.is_empty()));
+            assert_eq!(browser_panes(&workspace, cx), 0);
 
-    #[gpui_kit::test]
-    fn browser_at_max_panes_spares_the_editor(cx: &mut TestAppContext) {
-        let (workspace, cx) = with_sessions(3, cx);
-        let file = tmp_project("browser-editor").join("a.txt");
-        std::fs::write(&file, "a").unwrap();
-        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(file, None, window, cx)));
-        cx.run_until_parked();
-        assert!(workspace.read_with(cx, |w, _| matches!(w.panes[3], Pane::Editor(_))));
-        // The pane after the focused session is the editor's: the next one takes the browser.
-        focus(&workspace, 2, cx);
-        toggle_browser(&workspace, cx);
-        workspace.read_with(cx, |w, _| {
-            assert!(
-                matches!(w.panes[3], Pane::Editor(_)),
-                "the editor keeps its tabs"
-            );
-            assert!(matches!(w.panes[0], Pane::Browser(_)));
-            assert!(matches!(w.panes[2], Pane::Session(_)));
-        });
+            // Shown, its pane goes too.
+            focus(&workspace, 0, cx);
+            toggle_browser(&workspace, cx);
+            assert_eq!(browser_panes(&workspace, cx), 1);
+            cx.update(|window, cx| {
+                workspace.update(cx, |w, cx| w.end_session(&second, window, cx))
+            });
+            workspace.read_with(cx, |w, _| {
+                assert!(w.browsers.is_empty());
+                assert!(matches!(w.panes[..], [Pane::Empty(_)]));
+            });
+        }
+
+        #[gpui_kit::test]
+        fn browser_at_max_panes_spares_the_focused_session(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(4, cx);
+            let replaced = pane_session(&workspace, 1, cx);
+            focus(&workspace, 0, cx);
+            toggle_browser(&workspace, cx);
+            workspace.read_with(cx, |w, _| {
+                assert_eq!(w.panes.len(), super::super::MAX_PANES);
+                assert!(matches!(w.panes[0], Pane::Session(_)));
+                assert!(matches!(w.panes[1], Pane::Browser(_)));
+                assert!(
+                    w.sessions.contains(&replaced),
+                    "the replaced session stays open"
+                );
+            });
+        }
+
+        #[gpui_kit::test]
+        fn browser_at_max_panes_spares_the_editor(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(3, cx);
+            let file = tmp_project("browser-editor").join("a.txt");
+            std::fs::write(&file, "a").unwrap();
+            cx.update(|window, cx| {
+                workspace.update(cx, |w, cx| w.open_file(file, None, window, cx))
+            });
+            cx.run_until_parked();
+            assert!(workspace.read_with(cx, |w, _| matches!(w.panes[3], Pane::Editor(_))));
+            // The pane after the focused session is the editor's: the next one takes the browser.
+            focus(&workspace, 2, cx);
+            toggle_browser(&workspace, cx);
+            workspace.read_with(cx, |w, _| {
+                assert!(
+                    matches!(w.panes[3], Pane::Editor(_)),
+                    "the editor keeps its tabs"
+                );
+                assert!(matches!(w.panes[0], Pane::Browser(_)));
+                assert!(matches!(w.panes[2], Pane::Session(_)));
+            });
+        }
     }
 }
