@@ -94,7 +94,7 @@ pub fn start() -> Result<Runtime, String> {
     let settings = Settings {
         windowless_rendering_enabled: 1,
         external_message_pump: 1,
-        no_sandbox: 1,
+        no_sandbox: 0,
         remote_debugging_port: debug_port.into(),
         root_cache_path: cache_dir.to_string_lossy().as_ref().into(),
         ..Default::default()

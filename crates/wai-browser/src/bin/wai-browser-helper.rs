@@ -3,6 +3,14 @@ use cef::{args::Args, *};
 fn main() {
     let args = Args::new();
 
+    // Before the framework loads, as CEF's helpers do; kept until the process exits.
+    #[cfg(target_os = "macos")]
+    let _sandbox = {
+        let mut sandbox = sandbox::Sandbox::new();
+        sandbox.initialize(args.as_main_args());
+        sandbox
+    };
+
     #[cfg(target_os = "macos")]
     let _loader = {
         let loader = library_loader::LibraryLoader::new(&std::env::current_exe().unwrap(), true);
