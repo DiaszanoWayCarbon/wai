@@ -1436,8 +1436,12 @@ pub(crate) mod tests {
     fn topbar_extensions_opens_the_page(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
         let (workspace, cx) = workspace(&tmp.path().join("config"), cx);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
         click("sidebar-extensions", cx);
         assert!(workspace.read_with(cx, |w, _| w.extensions_open && w.settings_view().is_none()));
+        // Down to the window's bottom, not just its rows' height.
+        let page = cx.debug_bounds("extensions-page").expect("page drawn");
+        assert!(page.size.height > gpui_kit::px(800.), "{page:?}");
     }
 
     const PLAIN: &str = "id = \"sample\"\nname = \"Sample\"\nversion = \"1.2.0\"\n\

@@ -347,12 +347,12 @@ impl ExtensionsView {
     pub(super) fn page(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let installed = self.store.list();
         let current = self.current(&installed, self.entries());
+        // The stage holds it in a plain div: `flex_1` would not stretch it there.
         h_flex()
             .id("extensions")
-            .flex_1()
-            .min_h_0()
-            .w_full()
+            .size_full()
             .items_stretch()
+            .debug_selector(|| "extensions-page".into())
             .child(self.list_pane(&installed, current.as_ref(), cx))
             .child(self.detail(&installed, current.as_ref(), cx))
     }
