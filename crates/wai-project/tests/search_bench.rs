@@ -16,6 +16,7 @@ fn time(root: &Path) {
                 pattern: "fn ".into(),
                 regex: false,
                 case_sensitive: false,
+                include: String::new(),
             },
         )
         .expect("valid pattern");

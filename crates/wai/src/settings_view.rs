@@ -464,6 +464,8 @@ pub struct SettingsData {
     pub update: UpdateStatus,
     /// Why this copy cannot install an update; shown whatever the status says.
     pub update_blocker: Option<String>,
+    /// Where user theme files go: shown in Appearance.
+    pub themes_dir: PathBuf,
 }
 
 pub enum SettingsEvent {
@@ -1367,11 +1369,27 @@ impl SettingsView {
             "Themes folder" => self.row(
                 "Themes folder",
                 "settings-themes-folder",
-                pill_button(
-                    Button::new("settings-themes-open").label("Open themes folder"),
-                    cx,
-                )
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenThemes))),
+                h_flex()
+                    .gap(px(8.))
+                    .child(
+                        // The mockup's read-only `.path-field`: 240 px, mono, `~` for the home.
+                        popup(div().w(px(240.)).px_3().flex().items_center(), cx)
+                            .id("settings-themes-path")
+                            .font_family(fonts::editor_family(cx))
+                            .text_size(fonts::editor(cx, 12.))
+                            .child(div().min_w_0().truncate().child(crate::path_field::shorten(
+                                &self.data.themes_dir.to_string_lossy(),
+                                dirs::home_dir().as_deref(),
+                            )))
+                            .test_support(),
+                    )
+                    .child(
+                        pill_button(
+                            Button::new("settings-themes-open").label("Open themes folder"),
+                            cx,
+                        )
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenThemes))),
+                    ),
                 cx,
             ),
             "Colors" => self.row(
@@ -2039,6 +2057,7 @@ mod tests {
             home: Default::default(),
             update: crate::update::UpdateStatus::Idle,
             update_blocker: None,
+            themes_dir: Default::default(),
         }
     }
 

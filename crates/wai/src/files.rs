@@ -36,6 +36,10 @@ pub struct FileTree {
     /// The file open in the editor, drawn active.
     active: Option<PathBuf>,
     requests: u64,
+    /// The status letter of each changed path (`git status`), kept fresh with the tree.
+    git: HashMap<PathBuf, char>,
+    git_running: bool,
+    git_again: bool,
     /// Whether the user's global git excludes apply (`false` in tests: no `~/.gitconfig`).
     global_ignores: bool,
 }
@@ -52,9 +56,13 @@ impl FileTree {
             rows: Vec::new(),
             active: None,
             requests: 0,
+            git: HashMap::new(),
+            git_running: false,
+            git_again: false,
             global_ignores,
         };
         this.list(vec![this.root.clone()], cx);
+        this.refresh_git(cx);
         this
     }
 
@@ -70,7 +78,9 @@ impl FileTree {
             .insert(std::mem::replace(&mut self.root, root), previous);
         self.children.clear();
         self.rows.clear();
+        self.git.clear();
         self.list(self.expanded.iter().cloned().collect(), cx);
+        self.refresh_git(cx);
         cx.notify();
     }
 
@@ -97,6 +107,33 @@ impl FileTree {
         if !dirs.is_empty() {
             self.list(dirs.into_iter().collect(), cx);
         }
+        self.refresh_git(cx);
+    }
+
+    /// Reads the status letters off the UI thread; changes arriving meanwhile cost one more read.
+    fn refresh_git(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.git_running, true) {
+            self.git_again = true;
+            return;
+        }
+        let root = self.root.clone();
+        cx.spawn(async move |this, cx| {
+            let letters = cx
+                .background_spawn(async move { crate::git::status_letters(&root) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.git_running = false;
+                if this.git != letters {
+                    this.git = letters;
+                    cx.notify();
+                }
+                if std::mem::take(&mut this.git_again) {
+                    this.refresh_git(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn toggle(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
@@ -207,6 +244,7 @@ impl FileTree {
                 mark.into_any_element(),
             )
         };
+        let letter = self.git.get(&path).copied();
         sidebar::row(open, cx)
             .id(("file", ix))
             .aria_selected(open)
@@ -220,6 +258,21 @@ impl FileTree {
                     .truncate()
                     .child(entry.name.clone()),
             )
+            .children(letter.map(|letter| {
+                // The mockup's `.git`: 11 px semibold at the right; new files in the add colour.
+                let new = matches!(letter, 'U' | 'A');
+                div()
+                    .id(("file-git", ix))
+                    .flex_none()
+                    .text_size(fonts::ui(cx, 11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(match new {
+                        true => aurora::ok(cx),
+                        false => theme.muted_foreground,
+                    })
+                    .child(letter.to_string())
+                    .test_support()
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if is_dir {
                     this.toggle(path.clone(), cx);

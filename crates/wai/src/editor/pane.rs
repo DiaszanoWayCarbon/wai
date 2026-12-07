@@ -442,7 +442,6 @@ impl Render for FileEditor {
             true => "Read-only: a tool call's full output.",
             false => "Read-only: files over 20 MB open read-only in wai.",
         };
-        let strong = |text: &'static str| div().font_weight(FontWeight::SEMIBOLD).child(text);
         v_flex()
             .size_full()
             .child(self.crumbs(cx))
@@ -480,12 +479,18 @@ impl Render for FileEditor {
                                 .text_color(aurora::ambar(cx)),
                         )
                         .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_1()
-                                .child(strong(head))
-                                .child(div().min_w_0().truncate().child(format!("{name} {rest}"))),
+                            // Wraps, never clips: the sentence is the whole notice.
+                            div().flex_1().min_w_0().child(
+                                StyledText::new(format!("{head} {name} {rest}")).with_highlights([
+                                    (
+                                        0..head.len(),
+                                        HighlightStyle {
+                                            font_weight: Some(FontWeight::SEMIBOLD),
+                                            ..Default::default()
+                                        },
+                                    ),
+                                ]),
+                            ),
                         )
                         .when(!gone, |el| {
                             el.child(div().debug_selector(|| "reload".into()).child(
@@ -503,7 +508,7 @@ impl Render for FileEditor {
                         .when(self.dirty, |el| {
                             el.child(
                                 div().debug_selector(|| "keep-mine".into()).child(
-                                    campo::primary(Button::new("keep-mine").label("Keep mine"), cx)
+                                    campo::primary(Button::new("keep-mine").label("Keep Mine"), cx)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             // What is on disk now is what the next Save replaces.
                                             this.stamp = file::stamp(&this.path);

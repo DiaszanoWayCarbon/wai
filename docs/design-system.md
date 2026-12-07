@@ -208,3 +208,13 @@ gpui-component sizes its widgets' text in rems and the window rem is the theme's
 - Nothing floats over content. A lone session pane has no header (toolbar title and the usage in the activity capsule); a split's panes have a 40 px in-flow header with the title (drag handle), usage, cost and close.
 - Toasts: bottom right above the status bar, 340 px; over a prompt box they narrow beside the inspector or go to the top right. A toast's button goes under its text (`campo::toast::Below`).
 - Glass panels have a softened border and a lit top rim (`aurora::glass_edge`, palette key `rim`). The palette is an opaque `noite_2` sheet: gpui has no backdrop blur. Alert buttons are flat grey (`campo::flat`); fields have 8 px corners.
+
+## Round D additions
+
+- **Activity capsule** (`topbar.rs`): 460 px, shrinking; project (14 px muted folder, semibold name, 11 px chevron, branch), a 1 px x 18 px `borda_forte` rule, then the status in 13 px regular with the elapsed time in `nevoa`. The toolbar title is the session's, a draft's, or the editor's active file.
+- **Files tree**: git status letters (`M A D R U`) at the right of a row, 11 px semibold, `ok` for new files (`A`, `U`), muted otherwise. They come from `git::status_letters`, never from the UI thread.
+- **Search**: two capsules, the query (search glyph, 22 px `case-sensitive` and `regex` toggles) and `Files to include` (comma-separated globs); the summary says `N results in M files`.
+- **Form sheets**: a field with an error takes the `erro` edge and a 12 px `erro` line under it (`Enter a repository URL`).
+- **Empty states**: first run (`Welcome to wai`, `Open Folder…`) and a missing agent CLI (`<agent> is not installed`, `How to Install`) use `campo::empty`.
+- **Banners** wrap, never clip; their lead-in is semibold.
+- Capture triggers: `WAI_SHOT_DIALOG=clone|clone-error|elsewhere`, `WAI_SHOT_EMPTY=1`.

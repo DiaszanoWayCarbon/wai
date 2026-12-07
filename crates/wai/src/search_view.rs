@@ -40,6 +40,8 @@ pub struct SearchView {
     root: PathBuf,
     global_ignores: bool,
     input: Entity<InputState>,
+    /// The files to include: comma-separated globs, empty for every file.
+    include: Entity<InputState>,
     regex: bool,
     case_sensitive: bool,
     /// The searched query, compiled once: the rows' highlights.
@@ -60,6 +62,7 @@ pub struct SearchView {
     drain: Option<Task<()>>,
     pending: Option<Task<()>>,
     _input: Subscription,
+    _include: Subscription,
 }
 
 impl EventEmitter<OpenMatch> for SearchView {}
@@ -77,10 +80,17 @@ impl SearchView {
                 this.schedule(cx);
             }
         });
+        let include = cx.new(|cx| InputState::new(window, cx).placeholder("Files to include"));
+        let included = cx.subscribe(&include, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.schedule(cx);
+            }
+        });
         Self {
             root,
             global_ignores,
             input,
+            include,
             regex: false,
             case_sensitive: false,
             matcher: None,
@@ -94,6 +104,7 @@ impl SearchView {
             drain: None,
             pending: None,
             _input: subscription,
+            _include: included,
         }
     }
 
@@ -145,6 +156,7 @@ impl SearchView {
             pattern,
             regex: self.regex,
             case_sensitive: self.case_sensitive,
+            include: self.include.read(cx).value().to_string(),
         };
         let Some((handle, batches)) = search_in(&self.root, query, self.global_ignores) else {
             (self.searching, self.invalid) = (false, true);
@@ -366,13 +378,13 @@ impl SearchView {
     }
 }
 
-/// `1 match in 1 file`, `5 matches in 3 files`.
+/// `1 result in 1 file`, `128 results in 14 files`.
 fn summary(matches: usize, files: usize) -> String {
     let plural =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     format!(
         "{} in {}",
-        plural(matches, "match", "matches"),
+        plural(matches, "result", "results"),
         plural(files, "file", "files")
     )
 }
@@ -422,35 +434,55 @@ impl Render for SearchView {
             campo::icon(button)
                 .xsmall()
                 .rounded_full()
-                .w_auto()
-                .h(px(20.))
-                .px_2()
+                .size(px(22.))
                 .selected(on)
         };
-        // A capsule: the field, then the two toggles inside it.
+        // Capsules (the mockup's `.side-tools`): the query with the two toggles inside it, then
+        // the files to include.
+        let glyph = |icon: Lucide| {
+            Icon::new(icon)
+                .with_size(px(14.))
+                .text_color(cx.theme().muted_foreground)
+        };
         let field = campo::field(h_flex(), focused, cx)
             .rounded_full()
             .mx_2()
             .mb_2()
-            .pl_2()
+            .pl_3()
             .pr_1()
-            .gap_1()
+            .gap_2()
             .items_center()
+            .child(glyph(Lucide::Search))
             .child(Input::new(&self.input).appearance(false).flex_1())
             .child(
-                toggle(Button::new("search-case").label("Aa"), self.case_sensitive)
-                    .tooltip("Match case")
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle(false, cx))),
+                toggle(
+                    Button::new("search-case").icon(Lucide::CaseSensitive),
+                    self.case_sensitive,
+                )
+                .tooltip("Match case")
+                .on_click(cx.listener(|this, _, _, cx| this.toggle(false, cx))),
             )
             .child(
-                toggle(Button::new("search-regex").label(".*"), self.regex)
+                toggle(Button::new("search-regex").icon(Lucide::Regex), self.regex)
                     .tooltip("Regular expression")
                     .on_click(cx.listener(|this, _, _, cx| this.toggle(true, cx))),
             );
+        let include_focused = self.include.focus_handle(cx).contains_focused(window, cx);
+        let include = campo::field(h_flex(), include_focused, cx)
+            .rounded_full()
+            .mx_2()
+            .mb_2()
+            .pl_3()
+            .pr_2()
+            .gap_2()
+            .items_center()
+            .child(glyph(Lucide::Files))
+            .child(Input::new(&self.include).appearance(false).flex_1());
         v_flex()
             .size_full()
             .child(title)
             .child(field)
+            .child(include)
             .children(status.map(|text| {
                 div()
                     .px_3()
@@ -493,9 +525,9 @@ mod tests {
 
     #[test]
     fn status_counts_in_singular_and_plural() {
-        assert_eq!(summary(1, 1), "1 match in 1 file");
-        assert_eq!(summary(2, 1), "2 matches in 1 file");
-        assert_eq!(summary(5, 3), "5 matches in 3 files");
+        assert_eq!(summary(1, 1), "1 result in 1 file");
+        assert_eq!(summary(2, 1), "2 results in 1 file");
+        assert_eq!(summary(5, 3), "5 results in 3 files");
     }
 
     #[test]

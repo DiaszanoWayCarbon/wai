@@ -109,7 +109,7 @@ impl Workspace {
         .detach();
     }
 
-    fn warn_elsewhere(
+    pub(crate) fn warn_elsewhere(
         &mut self,
         summary: SessionSummary,
         then: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
@@ -132,7 +132,7 @@ impl Workspace {
                         the last 2 minutes. Opening it here too can mix the two sessions' turns.";
             let open_anyway =
                 Button::new("open-anyway")
-                    .label("Open anyway")
+                    .label("Open Anyway")
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         open_this.update(cx, |w, cx| then(w, window, cx)).ok();
@@ -144,6 +144,7 @@ impl Workspace {
                     summary.cwd.clone(),
                 );
                 Button::new("confirm")
+                    .icon(Lucide::GitFork)
                     .label("Fork")
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
@@ -167,7 +168,7 @@ impl Workspace {
                 ],
                 None => vec![campo::primary(open_anyway, cx), campo::button(cancel, cx)],
             };
-            campo::alert(dialog, Lucide::Monitor, heading, body, cx)
+            campo::alert(dialog, Lucide::AppWindow, heading, body, cx)
                 .footer(campo::alert_actions(buttons, cx))
         });
     }

@@ -34,6 +34,11 @@ fn pane_title(pane: Option<&Pane>, project: &std::path::Path, cx: &App) -> Strin
         Some(Pane::Session(session)) => session_title(session.read(cx)).to_string(),
         Some(p) if let Some(session) = owner(p) => session_title(session.read(cx)).to_string(),
         Some(Pane::Draft(draft)) => draft_title(draft, cx),
+        Some(Pane::Editor(editor))
+            if let Some(tab) = editor.read(cx).tabs.get(editor.read(cx).active) =>
+        {
+            tab.read(cx).name()
+        }
         _ => folder_name(project),
     }
 }
@@ -105,13 +110,11 @@ impl Workspace {
         let branch = session
             .and_then(|s| s.head.as_ref())
             .and_then(|head| head.branch.clone());
+        // The words, and the elapsed time muted after them (the mockup's `.msg` and `.figure`).
         let state = session.and_then(|s| {
             let said = status_label(s.status(), s.model.done)?;
             let timer = s.turn_started().filter(|_| s.busy());
-            Some(match timer {
-                Some(at) => format!("{said} {}", elapsed(at.elapsed().as_secs())),
-                None => said.to_string(),
-            })
+            Some((said, timer.map(|at| elapsed(at.elapsed().as_secs()))))
         });
         // What the pane header used to float over the transcript: the context and the cost.
         let usage = session.and_then(|s| s.model.usage.as_ref()).map(|u| {
@@ -126,14 +129,20 @@ impl Workspace {
             .shown("wai.status")
             .then_some(state)
             .flatten()
-            .map(|text| {
+            .map(|(said, figure)| {
                 h_flex()
-                    .flex_none()
-                    .gap(px(6.))
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(34.))
+                    .px(px(8.))
+                    .gap(px(4.))
                     .when(working, |el| {
                         el.child(Spinner::new().xsmall().color(accent))
                     })
-                    .child(div().flex_none().child(text))
+                    .child(div().min_w_0().truncate().child(said))
+                    .children(
+                        figure.map(|f| div().flex_none().text_color(aurora::nevoa(cx)).child(f)),
+                    )
             });
         let items = self.bar_items(Bar::Top, cx);
         let drawn = (items.iter())
@@ -144,36 +153,62 @@ impl Workspace {
             .map(|(ix, item)| ext_item(item, true, ("topbar-item", ix), cx))
             .collect();
 
+        // The activity viewer (the mockup's `.activity`): project and branch, a rule, the status.
         let project = h_flex()
             .debug_selector(|| "topbar-project".into())
+            .flex_shrink_1()
             .min_w_0()
-            .max_w(px(220.))
-            .gap(px(6.))
-            .child(Icon::new(IconName::Folder).with_size(px(12.)))
-            .child(div().min_w_0().truncate().child(folder_name(&self.project)));
+            .max_w(px(260.))
+            .h(px(34.))
+            .px(px(8.))
+            .gap(px(4.))
+            .text_color(aurora::tinta(cx))
+            .child(
+                Icon::new(IconName::Folder)
+                    .with_size(px(14.))
+                    .text_color(aurora::nevoa(cx)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(folder_name(&self.project)),
+            )
+            .children(branch.map(|b| {
+                h_flex()
+                    .min_w_0()
+                    .gap(px(4.))
+                    .child(
+                        Icon::new(IconName::ChevronRight)
+                            .with_size(px(11.))
+                            .text_color(aurora::nevoa(cx)),
+                    )
+                    .child(div().max_w(px(160.)).truncate().child(b))
+            }));
+        let rule = status.is_some().then(|| {
+            div()
+                .flex_none()
+                .w(px(1.))
+                .h(px(18.))
+                .bg(aurora::borda_forte(cx))
+        });
         let status_capsule = capsule(cx)
-            .px(px(14.))
-            .gap(px(6.))
-            .text_size(fonts::ui(cx, 12.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(aurora::tinta_2(cx))
+            .w_full()
+            .px(px(4.))
+            .text_size(fonts::ui(cx, 13.))
+            .text_color(aurora::tinta(cx))
             .debug_selector(|| "topbar-status".into())
             .min_w_0()
             .overflow_hidden()
             .child(project)
-            .children(branch.map(|b| {
-                h_flex()
-                    .flex_none()
-                    .gap(px(6.))
-                    .text_color(aurora::nevoa(cx))
-                    .child(Icon::new(IconName::ChevronRight).with_size(px(10.)))
-                    .child(div().max_w(px(160.)).truncate().child(b))
-            }))
+            .children(rule)
             .children(status)
             .children(usage.map(|(context, cost)| {
                 h_flex()
                     .flex_none()
                     .gap(px(6.))
+                    .pr(px(8.))
                     .text_color(aurora::nevoa(cx))
                     .child(div().id("session-usage").child(context).test_support())
                     .children(cost.map(|cost| {
@@ -317,7 +352,13 @@ impl Workspace {
             .pr_1()
             .items_center()
             .child(left)
-            .child(div().min_w_0().child(status_capsule))
+            .child(
+                div()
+                    .w(px(460.))
+                    .flex_shrink_1()
+                    .min_w_0()
+                    .child(status_capsule),
+            )
             .child(right)
             .test_support()
             .context_menu(move |menu, _, _| hide_menu(menu, &entries, &hidden, workspace.clone()));

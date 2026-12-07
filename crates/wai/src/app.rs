@@ -572,6 +572,34 @@ fn screenshot(
                 .ok();
             executor.timer(Duration::from_secs(1)).await;
         } else if let Ok(kind) = std::env::var("WAI_SHOT_DIALOG") {
+            // The clone sheet lives in a draft: open one first.
+            if kind.starts_with("clone") {
+                window
+                    .update(cx, |_, window, cx| {
+                        window.dispatch_action(Box::new(NewSession), cx)
+                    })
+                    .ok();
+                while workspace.read_with(cx, |w, _| w.panes[0].draft().is_none()) {
+                    executor.timer(Duration::from_millis(50)).await;
+                }
+                window
+                    .update(cx, |_, window, cx| {
+                        let draft = workspace.read(cx).panes[0].draft().cloned();
+                        if let Some(draft) = draft {
+                            draft.update(cx, |d, cx| d.clone_dialog(window, cx));
+                        }
+                    })
+                    .ok();
+                executor.timer(Duration::from_millis(500)).await;
+                if kind == "clone-error" {
+                    window
+                        .update(cx, |_, window, cx| {
+                            window.draw(cx).clear(cx);
+                            gpui_kit::test::TestWindowExt::click(window, "clone-choose", cx)
+                        })
+                        .ok();
+                }
+            }
             window
                 .update(cx, |_, window, cx| {
                     workspace.update(cx, |w, cx| match kind.as_str() {
@@ -583,6 +611,15 @@ fn screenshot(
                             window,
                             cx,
                         ),
+                        "elsewhere" => {
+                            let summary = wai_agent::SessionSummary {
+                                id: "shot".into(),
+                                cwd: w.project.clone(),
+                                title: Some("Palette fuzzy ranking".into()),
+                                updated_at: None,
+                            };
+                            w.warn_elsewhere(summary, |_, _, _| {}, window, cx)
+                        }
                         "approval" => {
                             let approval = wai_settings::Approval::Shell {
                                 old: None,
@@ -595,6 +632,10 @@ fn screenshot(
                 })
                 .ok();
             executor.timer(Duration::from_millis(800)).await;
+        } else if std::env::var("WAI_SHOT_EMPTY").is_ok() {
+            // `WAI_SHOT_EMPTY=1`: the empty pane once the agent is ready (the first-run card), or
+            // with an agent whose CLI is missing (its not-installed card).
+            executor.timer(Duration::from_secs(2)).await;
         } else if std::env::var("WAI_SHOT_TOAST").is_ok() {
             window
                 .update(cx, |_, window, cx| {

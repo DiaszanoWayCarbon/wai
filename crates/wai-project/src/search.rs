@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::sinks::Lossy;
 use grep_searcher::{BinaryDetection, SearcherBuilder};
+use ignore::overrides::{Override, OverrideBuilder};
 
 use crate::walk;
 
@@ -23,6 +24,29 @@ pub struct SearchQuery {
     pub pattern: String,
     pub regex: bool,
     pub case_sensitive: bool,
+    /// Comma-separated globs of the files to search (`crates/**/*.rs, *.md`), relative to the
+    /// root; a folder name takes everything under it. Empty: every file.
+    pub include: String,
+}
+
+/// `include` as a walk override; `None` when a glob is invalid, `Some(None)` when it is empty.
+fn include_override(root: &Path, include: &str) -> Option<Option<Override>> {
+    let globs: Vec<_> = include
+        .split(',')
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+        .collect();
+    if globs.is_empty() {
+        return Some(None);
+    }
+    let mut builder = OverrideBuilder::new(root);
+    for glob in globs {
+        builder.add(glob).ok()?;
+        builder
+            .add(&format!("{}/**", glob.trim_end_matches('/')))
+            .ok()?;
+    }
+    builder.build().ok().map(Some)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,11 +87,12 @@ pub fn search_in(root: &Path, q: SearchQuery, global_ignores: bool) -> Option<Se
         .fixed_strings(!q.regex)
         .build(&q.pattern)
         .ok()?;
+    let only = include_override(root, &q.include)?;
     let cancel = Arc::new(AtomicBool::new(false));
     let (tx, rx) = async_channel::bounded(QUEUED_BATCHES);
     let (root, flag) = (root.to_path_buf(), cancel.clone());
     if !q.pattern.is_empty() {
-        std::thread::spawn(move || run(&root, &matcher, global_ignores, &flag, &tx));
+        std::thread::spawn(move || run(&root, &matcher, only, global_ignores, &flag, &tx));
     }
     Some((SearchHandle(cancel), rx))
 }
@@ -75,6 +100,7 @@ pub fn search_in(root: &Path, q: SearchQuery, global_ignores: bool) -> Option<Se
 fn run(
     root: &Path,
     matcher: &RegexMatcher,
+    only: Option<Override>,
     global_ignores: bool,
     cancel: &AtomicBool,
     tx: &async_channel::Sender<Vec<Match>>,
@@ -83,7 +109,11 @@ fn run(
         .line_number(true)
         .binary_detection(BinaryDetection::quit(0))
         .build();
-    let walk = walk::walker(root, root, global_ignores)
+    let mut walk = walk::walker(root, root, global_ignores);
+    if let Some(only) = only {
+        walk.overrides(only);
+    }
+    let walk = walk
         .sort_by_file_name(|a, b| a.cmp(b))
         .filter_entry(|e| e.file_name() != ".git")
         .build();
@@ -128,6 +158,7 @@ mod tests {
             pattern: pattern.into(),
             regex: false,
             case_sensitive: false,
+            include: String::new(),
         }
     }
 
@@ -175,6 +206,33 @@ mod tests {
         fs::write(root.join("b.txt"), "a.b\naxb\n").unwrap();
         assert_eq!(collect(root, query("a.b")).len(), 1);
         assert!(collect(root, query("")).is_empty());
+    }
+
+    #[test]
+    fn include_globs_limit_the_files() {
+        let dir = project();
+        let root = dir.path();
+        fs::create_dir_all(root.join("crates/a")).unwrap();
+        fs::create_dir(root.join("docs")).unwrap();
+        fs::write(root.join("crates/a/x.rs"), "fn x() {}\n").unwrap();
+        fs::write(root.join("crates/a/y.md"), "fn y() {}\n").unwrap();
+        fs::write(root.join("docs/z.rs"), "fn z() {}\n").unwrap();
+        let with = |include: &str| SearchQuery {
+            include: include.into(),
+            ..query("fn ")
+        };
+        let names = |include: &str| {
+            let mut n: Vec<_> = collect(root, with(include))
+                .iter()
+                .map(|m| m.path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect();
+            n.sort();
+            n
+        };
+        assert_eq!(names(""), ["x.rs", "y.md", "z.rs"]);
+        assert_eq!(names("crates/**/*.rs"), ["x.rs"]);
+        assert_eq!(names("*.md, docs"), ["y.md", "z.rs"]);
+        assert!(search_in(root, with("[a"), false).is_none());
     }
 
     #[test]

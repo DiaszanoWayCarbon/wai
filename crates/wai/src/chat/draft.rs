@@ -589,29 +589,36 @@ impl DraftView {
     }
 
     /// Asks for the URL, then for the folder to clone into.
-    fn clone_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn clone_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menus_stale = true;
         cx.notify();
-        let url = cx
-            .new(|cx| InputState::new(window, cx).placeholder("https://github.com/owner/repo.git"));
+        let form = cx.new(|cx| CloneUrl::new(window, cx));
         let this = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, cx| {
-            let (field, this) = (url.clone(), this.clone());
-            let choose = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                let text = field.read(cx).value().trim().to_string();
-                if text.is_empty() {
-                    return;
-                }
-                window.close_dialog(cx);
-                let picked = pick_folder(cx);
-                let this = this.clone();
-                cx.spawn(async move |cx| {
-                    if let Some(parent) = picked.await {
-                        this.update(cx, |this, cx| this.clone_into(text, parent, cx))
-                            .ok();
+            let (form, this) = (form.clone(), this.clone());
+            let choose = {
+                let form = form.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    let text = form.read(cx).input.read(cx).value().trim().to_string();
+                    if text.is_empty() {
+                        // The field says what is missing instead of ignoring the click.
+                        form.update(cx, |form, cx| {
+                            form.invalid = true;
+                            cx.notify();
+                        });
+                        return;
                     }
-                })
-                .detach();
+                    window.close_dialog(cx);
+                    let picked = pick_folder(cx);
+                    let this = this.clone();
+                    cx.spawn(async move |cx| {
+                        if let Some(parent) = picked.await {
+                            this.update(cx, |this, cx| this.clone_into(text, parent, cx))
+                                .ok();
+                        }
+                    })
+                    .detach();
+                }
             };
             let cancel = campo::button(
                 Button::new("clone-cancel")
@@ -621,7 +628,7 @@ impl DraftView {
             );
             let choose = campo::primary(
                 Button::new("clone-choose")
-                    .label("Choose folder…")
+                    .label("Choose Folder…")
                     .on_click(choose),
                 cx,
             );
@@ -631,7 +638,7 @@ impl DraftView {
                 "Clone repository",
                 cx,
             )
-            .child(div().id("clone-url").child(Input::new(&url)).test_support())
+            .child(div().id("clone-url").child(form).test_support())
             .footer(DialogFooter::new().child(cancel).child(choose))
         });
     }
@@ -900,6 +907,58 @@ impl DraftView {
     }
 }
 
+/// The clone sheet's URL field: with `invalid`, a red edge and "Enter a repository URL" under it.
+struct CloneUrl {
+    input: Entity<InputState>,
+    invalid: bool,
+    _typing: Subscription,
+}
+
+impl CloneUrl {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("https://github.com/owner/repo.git"));
+        let typing = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) && this.invalid {
+                this.invalid = false;
+                cx.notify();
+            }
+        });
+        Self {
+            input,
+            invalid: false,
+            _typing: typing,
+        }
+    }
+}
+
+impl Render for CloneUrl {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.input.focus_handle(cx).contains_focused(window, cx);
+        let field = campo::field(h_flex(), focused, cx)
+            .px_3()
+            .gap_2()
+            .items_center()
+            .when(self.invalid, |el| el.border_color(aurora::erro(cx)))
+            .child(
+                Icon::new(gpui_kit::assets::IconName::GitFork)
+                    .with_size(px(14.))
+                    .text_color(aurora::nevoa(cx)),
+            )
+            .child(Input::new(&self.input).appearance(false).flex_1());
+        v_flex().gap_1().child(field).when(self.invalid, |el| {
+            el.child(
+                div()
+                    .id("clone-error")
+                    .text_size(fonts::ui(cx, 12.))
+                    .text_color(aurora::erro(cx))
+                    .child("Enter a repository URL")
+                    .test_support(),
+            )
+        })
+    }
+}
+
 fn pick_folder(cx: &mut App) -> impl Future<Output = Option<PathBuf>> + use<> {
     let picked = cx.prompt_for_paths(PathPromptOptions {
         files: false,
@@ -959,7 +1018,7 @@ impl Render for DraftView {
                     let button = Button::new("draft-install")
                         .ghost()
                         .small()
-                        .label("How to install")
+                        .label("How to Install")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if text.starts_with("https://") {
                                 cx.open_url(text);

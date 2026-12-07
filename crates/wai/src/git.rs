@@ -131,6 +131,46 @@ pub(crate) fn repo(folder: &Path) -> Option<Repo> {
     })
 }
 
+/// The Files tree's status letters: `M` modified, `A` added, `D` deleted, `R` renamed, `U`
+/// untracked, by absolute path (an untracked folder is one entry). Empty outside a repository.
+/// Blocking: background executor.
+pub(crate) fn status_letters(folder: &Path) -> std::collections::HashMap<PathBuf, char> {
+    let Ok(top) = run(folder, &["rev-parse", "--show-toplevel"]) else {
+        return Default::default();
+    };
+    let Ok(top) = wai_settings::try_canonical(Path::new(&top)) else {
+        return Default::default();
+    };
+    let Ok(out) = command(&top)
+        .args(["status", "--porcelain=v1", "-z"])
+        .output()
+    else {
+        return Default::default();
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut fields = text.split('\0');
+    let mut letters = std::collections::HashMap::new();
+    while let Some(entry) = fields.next() {
+        let mut chars = entry.chars();
+        let (Some(x), Some(y)) = (chars.next(), chars.next()) else {
+            continue;
+        };
+        if matches!(x, 'R' | 'C') {
+            fields.next(); // the original path
+        }
+        let letter = match (x, y) {
+            ('?', _) => 'U',
+            ('A', _) => 'A',
+            (_, 'D') | ('D', _) => 'D',
+            ('R', _) => 'R',
+            _ => 'M',
+        };
+        let path = entry.get(3..).unwrap_or_default().trim_end_matches('/');
+        letters.insert(top.join(path), letter);
+    }
+    letters
+}
+
 pub(crate) fn head(folder: &Path) -> Option<Head> {
     let out = run(
         folder,
@@ -476,6 +516,37 @@ pub(crate) mod tests {
         assert!(clone("-u x", tmp.path()).is_err());
         assert!(clone("  ", tmp.path()).is_err());
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn status_letters_mark_modified_added_and_untracked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = wai_settings::canonical(&repo_with(tmp.path(), &[]));
+        std::fs::write(root.join("a.txt"), "1").unwrap();
+        std::fs::write(root.join("b.txt"), "1").unwrap();
+        git(&root, &["add", "."]);
+        git(
+            &root,
+            &[
+                "-c",
+                "user.email=a@b",
+                "-c",
+                "user.name=x",
+                "commit",
+                "-qm",
+                "two",
+            ],
+        );
+        std::fs::write(root.join("a.txt"), "2").unwrap();
+        std::fs::write(root.join("c.txt"), "1").unwrap();
+        std::fs::write(root.join("d.txt"), "1").unwrap();
+        git(&root, &["add", "d.txt"]);
+        let letters = status_letters(&root);
+        assert_eq!(letters.get(&root.join("a.txt")), Some(&'M'));
+        assert_eq!(letters.get(&root.join("c.txt")), Some(&'U'));
+        assert_eq!(letters.get(&root.join("d.txt")), Some(&'A'));
+        assert_eq!(letters.get(&root.join("b.txt")), None);
+        assert!(status_letters(tmp.path().join("nope").as_path()).is_empty());
     }
 
     #[test]

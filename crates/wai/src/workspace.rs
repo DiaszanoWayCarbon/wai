@@ -3631,6 +3631,7 @@ impl Workspace {
             home: self.claude_home.clone(),
             update: self.update.clone(),
             update_blocker: self.update_blocker.clone(),
+            themes_dir: self.user_dir.join("themes"),
             agents: self.agent_rows(cx),
             project_default: wai_settings::project_default_agent(&self.project)
                 .filter(|p| Some(p) == self.settings.default_agent.as_ref()),
@@ -4041,6 +4042,16 @@ impl Workspace {
     }
 
     /// What an empty pane says is wrong with the default agent, if anything.
+    /// Nothing to resume and no session open, the agent listing its history already: wai has
+    /// not been used here yet.
+    fn first_run(&self, cx: &App) -> bool {
+        let ready = self
+            .default_agent()
+            .and_then(|a| self.registry.read(cx).status(&a).cloned())
+            .is_some_and(|status| matches!(status, AgentStatus::Ready(_)));
+        ready && self.history.is_empty() && self.visible_sessions().next().is_none()
+    }
+
     fn agent_problem(&self, cx: &App) -> Option<String> {
         let agent = self.default_agent()?;
         match self.registry.read(cx).status(&agent)? {
@@ -4064,7 +4075,47 @@ impl Workspace {
                 this.focused_pane = ix;
                 this.new_session(&NewSession, window, cx);
             }));
+        // The default agent's CLI is missing: its card says so (`states.html`, "Agent not
+        // installed"), with the way to install it.
+        let missing = self
+            .default_agent()
+            .filter(|_| error.is_none())
+            .and_then(|id| {
+                let command = self.registry.read(cx).command(&id)?.to_string();
+                let program = wai_agent::program_name(&command)?;
+                wai_agent::program(&command)
+                    .is_none()
+                    .then(|| (id, program.display().to_string()))
+            });
+        let first_run = self.first_run(cx);
         let state = match (problem, self.visible_sessions().next().is_none()) {
+            _ if let Some((id, program)) = missing
+                && self.visible_sessions().next().is_none() =>
+            {
+                let label = agent_label(&id);
+                let install = wai_settings::builtin(&id).map(|agent| agent.install);
+                let how = campo::primary(
+                    Button::new(("empty-install", ix))
+                        .label("How to Install")
+                        .on_click(cx.listener(move |this, _, window, cx| match install {
+                            Some(url) if url.starts_with("https://") => cx.open_url(url),
+                            _ => this.open_settings(Section::Ai, None, window, cx),
+                        })),
+                    cx,
+                );
+                campo::empty(
+                    Lucide::Bot,
+                    format!("{label} is not installed"),
+                    Some(
+                        format!(
+                            "wai runs {label} through its CLI and could not find {program} on your PATH."
+                        )
+                        .into(),
+                    ),
+                    vec![how.into_any_element()],
+                    cx,
+                )
+            }
             (Some(text), _) => {
                 let signed_out = matches!(
                     (error, self.default_agent()),
@@ -4088,6 +4139,30 @@ impl Workspace {
                     title,
                     Some(text.into()),
                     vec![settings.into_any_element()],
+                    cx,
+                )
+            }
+            // The first run: nothing started and nothing to resume yet.
+            (None, true) if first_run => {
+                let open = campo::primary(
+                    Button::new(("open-folder", ix))
+                        .label("Open Folder…")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_folder(&OpenFolder, window, cx)
+                        })),
+                    cx,
+                );
+                campo::empty(
+                    Lucide::FolderOpen,
+                    "Welcome to wai",
+                    Some(
+                        "Pick a folder to start your first session. Nothing runs until you send a message."
+                            .into(),
+                    ),
+                    vec![
+                        open.into_any_element(),
+                        campo::button(new_session, cx).into_any_element(),
+                    ],
                     cx,
                 )
             }
