@@ -19,7 +19,5 @@ claude_config::tests::mcp_toggles_wait_for_the_write
 late_permission_answer_is_stale
 tree::tests::global_ignores_follow_the_flag
 claude::tests::mcp_on_without_entry_writes_nothing
-# remote access (2026-11-23): agent tests started after these time out on the Windows runner; cause not found yet
+# remote access (2026-11-23): with these running, 13 agent tests after them in the same wai test binary never get a Ready agent (status stays Starting) and tests that run git hang for minutes, on the Windows runner only; cause not found yet (suspect: child processes inheriting each other's pipe handles, the remote_ agents staying alive waiting for an answer)
 workspace::tests::remote_
-# redesign (2026-12-03): times out waiting for the fake agent's history on the Windows runner only; passes on macOS
-workspace::tests::workspace_follows_the_focused_session
