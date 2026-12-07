@@ -158,3 +158,34 @@ repository = "https://github.com/Guilbritto/wai"
 [extensions.packages.any]
 url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.1.0/wai-1password-0.1.0-any.tar.gz"
 sha256 = "ce25546ed059f5762b938a4c2abdcdc9d2a6e3985561cd6b688ba7266c372391"
+
+[[extensions]]
+id = "wai-remoto"
+name = "Remoto"
+version = "0.1.0"
+description = "Follow and drive your sessions from your phone, through a Tailscale tunnel"
+repository = "https://github.com/Guilbritto/wai"
+
+[extensions.packages.darwin-arm64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.1.0/wai-remoto-0.1.0-darwin-arm64.tar.gz"
+sha256 = "466e45b2edda0d81bbe8e576530292399d07ea8ea0abf5d167c95abc1b14d727"
+
+[extensions.packages.darwin-x64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.1.0/wai-remoto-0.1.0-darwin-x64.tar.gz"
+sha256 = "a072aae9bc9e0162bd2bc395a9d25d7f41bce4e5e188916e1ae1223d88c0c686"
+
+[extensions.packages.linux-arm64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.1.0/wai-remoto-0.1.0-linux-arm64.tar.gz"
+sha256 = "07a327ff14ccab0c821748e41d753359b4a253b7bd9ed80ffbd47c1f43c47f1a"
+
+[extensions.packages.linux-x64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.1.0/wai-remoto-0.1.0-linux-x64.tar.gz"
+sha256 = "fe3e648df6da432d4497d08e72badace8a188c82a1940ffa96b66790beb54f75"
+
+[extensions.packages.windows-arm64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.1.0/wai-remoto-0.1.0-windows-arm64.tar.gz"
+sha256 = "de986499c7d0ca69966f6cdbac0e67163f12b086c876dc33190791141272b0a2"
+
+[extensions.packages.windows-x64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.1.0/wai-remoto-0.1.0-windows-x64.tar.gz"
+sha256 = "3d5b7c6ccc2115921f8e94de5f1a70471ec4503c2e10250eac02434485cad443"
