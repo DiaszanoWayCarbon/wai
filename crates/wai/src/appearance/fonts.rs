@@ -125,16 +125,15 @@ mod tests {
         settings.editor.font_size = Some(15.);
         applied(cx, &settings);
         cx.update(|cx| {
-            // 12 * 15 / 13 = 13.85
-            assert_eq!(editor(cx, 12.), px(14.));
-            assert_eq!(chat_code(cx, 12.), px(14.));
+            assert_eq!(editor(cx, 12.), px(15.));
+            assert_eq!(chat_code(cx, 12.), px(15.));
             assert_eq!(terminal(cx).1, px(15.));
         });
         settings.conversation.code_font_size = Some(26.);
         applied(cx, &settings);
         cx.update(|cx| {
-            assert_eq!(chat_code(cx, 12.), px(24.));
-            assert_eq!(editor(cx, 12.), px(14.));
+            assert_eq!(chat_code(cx, 12.), px(26.));
+            assert_eq!(editor(cx, 12.), px(15.));
         });
     }
 
@@ -161,7 +160,7 @@ mod tests {
     fn families_come_from_the_resolved_fonts(cx: &mut TestAppContext) {
         applied(cx, &Settings::default());
         cx.update(|cx| {
-            assert_eq!(terminal(cx), (editor_family(cx), px(13.)));
+            assert_eq!(terminal(cx), (editor_family(cx), px(12.)));
             assert_eq!(chat_family(cx), cx.global::<Fonts>().0.ui.family.as_str());
             assert_eq!(chat_code_family(cx), editor_family(cx));
         });

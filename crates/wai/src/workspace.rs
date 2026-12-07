@@ -208,6 +208,8 @@ fn touches_under(batch: &[FsChange], dir: &Path) -> bool {
 pub struct Workspace {
     /// Canonical, so history cwds compare with it (R3).
     pub project: PathBuf,
+    /// The project's checked-out branch, for the toolbar when no session is focused.
+    pub(crate) project_branch: Option<String>,
     pub settings: Settings,
     /// Why `settings.toml` did not load; Settings shows it and stays read-only.
     pub settings_error: Option<String>,
@@ -496,6 +498,7 @@ impl Workspace {
         let drawers = cx.observe_self(|this, cx| this.close_hidden_drawers(cx));
         Self {
             project,
+            project_branch: None,
             settings,
             templates: Vec::new(),
             user_dir: config_dir(),
@@ -608,6 +611,17 @@ impl Workspace {
     /// the open files and the tree in batches (at most one per 100 ms), each wake-up drained
     /// before one update.
     pub fn watch_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = self.project.clone();
+        let head = cx.background_spawn(async move { git::head(&dir) });
+        cx.spawn(async move |this, cx| {
+            let branch = head.await.and_then(|h| h.branch);
+            this.update(cx, |this, cx| {
+                this.project_branch = branch;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         // ponytail: on Linux, inotify walks the whole tree here (node_modules too) on the UI
         // thread; move the start to the background executor if Linux matters.
         let (watcher, changes) = match ProjectWatcher::start(&self.project) {
@@ -4107,10 +4121,22 @@ impl Workspace {
                     Lucide::Bot,
                     format!("{label} is not installed"),
                     Some(
-                        format!(
-                            "wai runs {label} through its CLI and could not find {program} on your PATH."
-                        )
-                        .into(),
+                        gpui_kit::component::h_flex()
+                            .flex_wrap()
+                            .justify_center()
+                            .gap_x(px(4.))
+                            .child(format!(
+                                "wai runs {label} through its CLI and could not find"
+                            ))
+                            .child(
+                                div()
+                                    .font_family(fonts::editor_family(cx))
+                                    .text_size(fonts::editor(cx, 12.))
+                                    .text_color(cx.theme().foreground)
+                                    .child(program),
+                            )
+                            .child("on your PATH.")
+                            .into_any_element(),
                     ),
                     vec![how.into_any_element()],
                     cx,
@@ -4137,7 +4163,7 @@ impl Workspace {
                 campo::empty(
                     Lucide::CircleAlert,
                     title,
-                    Some(text.into()),
+                    Some(text.into_any_element()),
                     vec![settings.into_any_element()],
                     cx,
                 )
@@ -4157,12 +4183,9 @@ impl Workspace {
                     "Welcome to wai",
                     Some(
                         "Pick a folder to start your first session. Nothing runs until you send a message."
-                            .into(),
+                            .into_any_element(),
                     ),
-                    vec![
-                        open.into_any_element(),
-                        campo::button(new_session, cx).into_any_element(),
-                    ],
+                    vec![open.into_any_element()],
                     cx,
                 )
             }
@@ -4179,7 +4202,7 @@ impl Workspace {
                 campo::empty(
                     Lucide::MessageSquarePlus,
                     "No session open",
-                    Some("Start one, or pick up where you left off.".into()),
+                    Some("Start one, or pick up where you left off.".into_any_element()),
                     vec![
                         campo::primary(new_session, cx).into_any_element(),
                         recent.into_any_element(),
@@ -4206,8 +4229,16 @@ impl Workspace {
                             this.close_pane(ix, window, cx);
                         }
                     }));
-                el.relative()
-                    .child(div().absolute().top_2().right_2().child(close))
+                // Shown on hover: the mockup's empty pane has no ×.
+                el.relative().group("empty-pane").child(
+                    div()
+                        .absolute()
+                        .top_2()
+                        .right_2()
+                        .opacity(0.)
+                        .group_hover("empty-pane", |s| s.opacity(1.))
+                        .child(close),
+                )
             })
     }
 }

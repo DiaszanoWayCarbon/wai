@@ -331,6 +331,9 @@ impl SearchView {
                 sidebar::row(active, cx)
                     .id(("match", ix))
                     .aria_selected(active)
+                    // The mockup's `.result-line`: a 12 px gap after the number. The row stays
+                    // 28 px: the virtual list needs one height for headers and matches.
+                    .gap(px(12.))
                     .pl(px(24.))
                     .font_family(fonts::editor_family(cx))
                     .text_size(fonts::editor(cx, 12.))
@@ -338,6 +341,8 @@ impl SearchView {
                         div()
                             .flex_none()
                             .min_w(px(28.))
+                            .whitespace_nowrap()
+                            .text_right()
                             .text_color(muted)
                             .child(m.line.to_string()),
                     )

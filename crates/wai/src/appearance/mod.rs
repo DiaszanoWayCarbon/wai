@@ -328,9 +328,9 @@ mod tests {
         run(cx, &settings, None, &["Menlo", "Courier", "Monaco"]);
         cx.update(|cx| {
             assert_eq!(super::fonts::editor_family(cx).as_ref(), "Menlo");
-            assert_eq!(super::fonts::editor(cx, 11.), px(22.));
+            assert_eq!(super::fonts::editor(cx, 12.), px(26.));
             assert_eq!(super::fonts::chat_code_family(cx).as_ref(), "Courier");
-            assert_eq!(super::fonts::chat_code(cx, 13.), px(20.));
+            assert_eq!(super::fonts::chat_code(cx, 12.), px(20.));
             let (family, size) = super::fonts::terminal(cx);
             assert_eq!((family.as_ref(), size), ("Monaco", px(15.)));
         });

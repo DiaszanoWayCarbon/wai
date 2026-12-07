@@ -4,7 +4,7 @@
 use crate::Settings;
 
 pub const UI_SIZE: f32 = 16.0;
-pub const EDITOR_SIZE: f32 = 13.0;
+pub const EDITOR_SIZE: f32 = 12.0;
 pub const CHAT_SIZE: f32 = 13.0;
 const MIN_SIZE: f32 = 6.0;
 const MAX_SIZE: f32 = 100.0;
@@ -189,7 +189,7 @@ mod tests {
         let (r, _) = resolve(&s, &defaults(), &all);
         assert_eq!((r.ui.size, r.editor.size, r.chat.size), (6.0, 100.0, 20.0));
         let d = resolve(&Settings::default(), &defaults(), &all).0;
-        assert_eq!((d.ui.size, d.editor.size, d.chat.size), (16.0, 13.0, 13.0));
+        assert_eq!((d.ui.size, d.editor.size, d.chat.size), (16.0, 12.0, 13.0));
     }
 
     #[test]

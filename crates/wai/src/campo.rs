@@ -321,7 +321,7 @@ pub(crate) mod toast {
 pub(crate) fn empty(
     icon: Lucide,
     title: impl IntoElement,
-    body: Option<SharedString>,
+    body: Option<AnyElement>,
     actions: Vec<AnyElement>,
     cx: &App,
 ) -> Div {

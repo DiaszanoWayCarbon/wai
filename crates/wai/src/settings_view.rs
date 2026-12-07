@@ -96,7 +96,7 @@ impl Section {
     fn description(self) -> &'static str {
         match self {
             Section::Ai => "Which AI starts new sessions, and how wai runs each one.",
-            Section::Appearance => "How wai looks.",
+            Section::Appearance => "Theme, colors and fonts. Changes apply right away.",
             Section::Conversation => {
                 "What a conversation shows while the agent works. Permission cards, questions and file edits always show."
             }
@@ -212,18 +212,8 @@ const ROWS: [(Section, &str, &str, &str); 16] = [
         "Mode",
         "System follows macOS, switching with it.",
     ),
-    (
-        Section::Appearance,
-        "Theme",
-        "Light theme",
-        "Used in light mode.",
-    ),
-    (
-        Section::Appearance,
-        "Theme",
-        "Dark theme",
-        "Used in dark mode.",
-    ),
+    (Section::Appearance, "Theme", "Light theme", ""),
+    (Section::Appearance, "Theme", "Dark theme", ""),
     (
         Section::Appearance,
         "Theme",
@@ -240,7 +230,7 @@ const ROWS: [(Section, &str, &str, &str); 16] = [
     (Section::Appearance, "Fonts", "Editor", FONT_HINT),
     (Section::Appearance, "Fonts", "Terminal", FONT_HINT),
     (Section::Appearance, "Fonts", "Chat", FONT_HINT),
-    (Section::Appearance, "Fonts", "Chat code", FONT_HINT),
+    (Section::Appearance, "Fonts", "Code in Chat", FONT_HINT),
     (
         Section::Conversation,
         "",
@@ -285,7 +275,7 @@ const FONT_AREAS: [(&str, FontKey, &str); 5] = [
     ("Editor", FontKey::Editor, "editor"),
     ("Terminal", FontKey::Terminal, "terminal"),
     ("Chat", FontKey::Chat, "chat"),
-    ("Chat code", FontKey::ChatCode, "chat-code"),
+    ("Code in Chat", FontKey::ChatCode, "chat-code"),
 ];
 
 /// The page's column (padding included) and the width of a select or text field in it.
@@ -1059,7 +1049,12 @@ impl SettingsView {
         cx: &App,
     ) -> Div {
         let hint = ROWS.iter().find(|r| r.2 == label).map_or("", |r| r.3);
-        let left = named(label, Some(hint.into()), &self.query, cx);
+        let left = named(
+            label,
+            (!hint.is_empty()).then(|| hint.into()),
+            &self.query,
+            cx,
+        );
         setting(left, control).debug_selector(move || selector.into())
     }
 
@@ -1402,7 +1397,7 @@ impl SettingsView {
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenFile))),
                 cx,
             ),
-            "Interface" | "Editor" | "Terminal" | "Chat" | "Chat code" => {
+            "Interface" | "Editor" | "Terminal" | "Chat" | "Code in Chat" => {
                 self.font_row(label, off, cx)
             }
             "Processing" => {
@@ -1541,10 +1536,7 @@ impl SettingsView {
             }
         }
         let cards: Vec<_> = (cards.into_iter())
-            .map(|(title, rows)| {
-                let note = (title == "Theme").then_some("Changes apply right away.");
-                titled(title, card(rows, cx), note, cx)
-            })
+            .map(|(title, rows)| titled(title, card(rows, cx), None, cx))
             .collect();
         let ai = section == Section::Ai;
         let soon_page = section.is_soon();

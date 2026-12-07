@@ -20,7 +20,7 @@ use crate::bars::{TOP_ITEMS, drawn, ext_item, hide_entries, hide_menu};
 use crate::campo;
 use crate::chat::TurnState;
 use crate::chat::elapsed;
-use crate::sidebar::{draft_title, session_title};
+use crate::sidebar::{SidebarTab, draft_title, session_title};
 use crate::workspace::{Pane, Workspace, folder_name};
 
 /// The title of the focused pane: its session's (a browser's session's), a draft's, else the
@@ -104,12 +104,20 @@ impl Workspace {
         let pane = self.panes.get(self.focused_pane);
         let title = match self.extensions_open {
             true => "Extensions".to_string(),
+            // The Search view's screen is titled by it, over an editor or an empty pane.
+            false
+                if self.sidebar_tab == SidebarTab::Search
+                    && matches!(pane, Some(Pane::Editor(_) | Pane::Empty(_)) | None) =>
+            {
+                "Search".to_string()
+            }
             false => pane_title(pane, &self.project, cx),
         };
         let session = pane.and_then(Pane::session).map(|s| s.read(cx));
         let branch = session
             .and_then(|s| s.head.as_ref())
-            .and_then(|head| head.branch.clone());
+            .and_then(|head| head.branch.clone())
+            .or_else(|| self.project_branch.clone());
         // The words, and the elapsed time muted after them (the mockup's `.msg` and `.figure`).
         let state = session.and_then(|s| {
             let said = status_label(s.status(), s.model.done)?;

@@ -474,9 +474,10 @@ impl Render for FileEditor {
                     banner(true, cx)
                         .debug_selector(|| "disk-banner".into())
                         .child(
-                            Icon::new(Lucide::TriangleAlert)
-                                .with_size(px(14.))
-                                .text_color(aurora::ambar(cx)),
+                            Icon::new(Lucide::FileExclamationPoint)
+                                .with_size(px(16.))
+                                .flex_none()
+                                .text_color(aurora::ambar_text(cx)),
                         )
                         .child(
                             // Wraps, never clips: the sentence is the whole notice.

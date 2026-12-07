@@ -246,6 +246,8 @@ impl FileTree {
         };
         let letter = self.git.get(&path).copied();
         sidebar::row(open, cx)
+            // The mockup's `.tree-row`: 26 px.
+            .h(px(26.))
             .id(("file", ix))
             .aria_selected(open)
             .pl(px(8. + 14. * (*depth + 1) as f32))

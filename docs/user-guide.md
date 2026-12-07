@@ -365,7 +365,7 @@ Settings is a modal over the window, not a pane.
   - **Default model**, a picker once wai has seen the agent's models; before that it says `Start a session or press Test to see the models.`;
   - **Advanced**, folded, which shows the **Command**. Changing it asks `Run a new command?` (see [Agent commands](#agent-commands)).
   - Below them, an **Advanced** group: `settings.toml` with **Open**, which opens your file in the editor.
-- **Appearance:** **Mode** (System, Light or Dark), **Light theme** and **Dark theme** (the themes available for that mode), **Themes folder** (**Open** creates `~/.config/wai/themes` and shows it), **Colors** (**Open settings.toml**, where `[theme.overrides]` lives) and a **Fonts** group with a family and a size field for Interface, Editor, Terminal, Chat and Chat code. A family field empty means unset, and its placeholder shows the family in effect; a size field's placeholder shows the size in effect. Enter or leaving a field writes it; emptying it removes the key. Everything applies at once (see [Appearance](#appearance)).
+- **Appearance:** **Mode** (System, Light or Dark), **Light theme** and **Dark theme** (the themes available for that mode), **Themes folder** (**Open** creates `~/.config/wai/themes` and shows it), **Colors** (**Open settings.toml**, where `[theme.overrides]` lives) and a **Fonts** group with a family and a size field for Interface, Editor, Terminal, Chat and Code in Chat. A family field empty means unset, and its placeholder shows the family in effect; a size field's placeholder shows the size in effect. Enter or leaving a field writes it; emptying it removes the key. Everything applies at once (see [Appearance](#appearance)).
 - **Conversation:** **Processing**, how a chat shows the agent's steps: Step by step, Grouped or Hidden (see [Chatting](#chatting)). It applies at once to every open session. Permission cards, questions and file edits always show.
 - **Terminal:** **Shell**, a path; empty is the system default. It applies to terminals opened afterwards, and changing it asks `Run a new command?`.
 - **Updates:** **Automatic updates** (switch), **Version** (the installed version, its status and one button: **Check now**, **Restart now** or **Open release page**) and **Repository** (see [Updates](#updates)).
@@ -524,10 +524,10 @@ Values are `#rgb`, `#rrggbb` or `#rrggbbaa`. An unknown key or a bad value is sk
 | Area | Family default | Size default |
 |---|---|---|
 | Interface | the system UI font | 16 |
-| Editor | the monospace font | 13 |
+| Editor | the monospace font | 12 |
 | Terminal | the editor's | the editor's |
 | Chat | the interface's | 13 |
-| Chat code | the editor's | the editor's |
+| Code in Chat | the editor's | the editor's |
 
 A family may be a comma list (`'Fira Code', Menlo, monospace`): the first installed one wins, and `monospace`, `sans-serif` and `system-ui` name the defaults. If none is installed wai uses the default and says `None of the fonts "<list>" is installed; using <family>.` A size is clamped to 6 to 100. Only your user file sets fonts; a project's are ignored with a notice.
 
