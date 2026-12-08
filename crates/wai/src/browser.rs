@@ -7,14 +7,14 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 #[cfg(browser)]
-use wai_browser::{BrowserEvent, BrowserView, Browsers};
+use wai_browser::{BrowserEvent, BrowserView, Browsers, JsDialog, JsDialogKind};
 
 use wai_agent::McpServer;
 
 use crate::aurora;
 use crate::chat::ChatSession;
 #[cfg(browser)]
-use crate::{appearance::fonts, motion};
+use crate::{appearance::colors::Palette, appearance::fonts, campo, motion};
 
 /// Whether this build has the browser: ⌘⇧B is bound only then.
 pub(crate) const BUILT: bool = cfg!(browser);
@@ -217,6 +217,14 @@ pub(crate) struct BrowserPane {
     nav: (bool, bool, bool),
     /// The page's address; `None` while blank.
     url: Option<String>,
+    /// The page's open JavaScript dialog, drawn over it: only this page waits, as in Chrome.
+    #[cfg(browser)]
+    dialog: Option<JsDialog>,
+    /// The dialog's text field, for `prompt`.
+    #[cfg(browser)]
+    prompt: Entity<InputState>,
+    #[cfg(browser)]
+    dialog_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -250,6 +258,18 @@ impl BrowserPane {
                 }
             },
         )];
+        #[cfg(browser)]
+        let prompt = cx.new(|cx| InputState::new(window, cx));
+        #[cfg(browser)]
+        subscriptions.push(cx.subscribe_in(
+            &prompt,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.answer_dialog(true, window, cx);
+                }
+            },
+        ));
         let page = Self::page(&mut subscriptions, window, cx);
         Self {
             session,
@@ -262,6 +282,12 @@ impl BrowserPane {
             blank: true,
             nav: (false, false, false),
             url: None,
+            #[cfg(browser)]
+            dialog: None,
+            #[cfg(browser)]
+            prompt,
+            #[cfg(browser)]
+            dialog_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
     }
@@ -292,6 +318,7 @@ impl BrowserPane {
                     this.nav = (*loading, *back, *forward);
                     cx.notify();
                 }
+                BrowserEvent::Dialog(dialog) => this.on_dialog(dialog.clone(), window, cx),
             },
         ));
         Page::Live(view)
@@ -314,6 +341,54 @@ impl BrowserPane {
         let shown = if self.blank { "" } else { url };
         self.address
             .update(cx, |s, cx| s.set_value(shown, window, cx));
+    }
+
+    /// The page opened a dialog (`Some`), or it went (`None`): the agent answered it over CDP, or
+    /// the page dropped it. Focus moves only between the page and the dialog, never from
+    /// elsewhere: the user may be typing to the agent.
+    #[cfg(browser)]
+    fn on_dialog(&mut self, dialog: Option<JsDialog>, window: &mut Window, cx: &mut Context<Self>) {
+        match &dialog {
+            Some(open) => {
+                (self.prompt).update(cx, |s, cx| {
+                    s.set_value(open.default_text.clone(), window, cx)
+                });
+                if self.page_focused(window, cx) {
+                    let target = match open.kind {
+                        JsDialogKind::Prompt => self.prompt.read(cx).focus_handle(cx),
+                        _ => self.dialog_focus.clone(),
+                    };
+                    window.focus(&target, cx);
+                }
+            }
+            None if self.dialog_focus.contains_focused(window, cx) => self.focus(window, cx),
+            None => {}
+        }
+        self.dialog = dialog;
+        cx.notify();
+    }
+
+    /// The user's answer: OK (Leave, Reload) or Cancel.
+    #[cfg(browser)]
+    fn answer_dialog(&mut self, ok: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.dialog.take() else {
+            return;
+        };
+        let text =
+            (dialog.kind == JsDialogKind::Prompt).then(|| self.prompt.read(cx).value().to_string());
+        if let Page::Live(view) = &self.page {
+            view.read(cx).answer_dialog(ok, text.as_deref());
+        }
+        self.focus(window, cx);
+        cx.notify();
+    }
+
+    #[cfg(browser)]
+    fn page_focused(&self, window: &Window, cx: &App) -> bool {
+        match &self.page {
+            Page::Live(view) => view.read(cx).focus_handle().is_focused(window),
+            Page::Unavailable(_) => false,
+        }
     }
 
     /// Enter in the address bar: load what was typed and hand focus to the page, as browsers
@@ -388,6 +463,14 @@ impl BrowserPane {
                 };
                 let url = devtools_url(port, &target);
                 let view = cx.new(|cx| BrowserView::new(browsers, &url, window, cx));
+                // ponytail: DevTools' own JavaScript dialogs (its UI draws its own) get Cancel, so
+                // they never freeze it; show them like the page's if one turns out to matter.
+                cx.subscribe(&view, |_, view, event: &BrowserEvent, cx| {
+                    if let BrowserEvent::Dialog(Some(_)) = event {
+                        view.read(cx).answer_dialog(false, None);
+                    }
+                })
+                .detach();
                 window.focus(&view.read(cx).focus_handle(), cx);
                 self.devtools = Some(view);
             }
@@ -576,7 +659,8 @@ impl Render for BrowserPane {
                             .size_full()
                             .child(view.clone())
                             .children(marks.into_iter().flatten())
-                            .child(frame),
+                            .child(frame)
+                            .children(self.dialog.as_ref().map(|d| self.dialog_card(d, cx))),
                     )
             }
             Page::Unavailable(why) => div()
@@ -608,6 +692,89 @@ impl Render for BrowserPane {
             .children(control)
             .child(page)
             .children(devtools)
+    }
+}
+
+#[cfg(browser)]
+impl BrowserPane {
+    /// The page's dialog in the look of wai's alerts, at the top of the page like Chrome's.
+    fn dialog_card(&self, dialog: &JsDialog, cx: &mut Context<Self>) -> Div {
+        let p = Palette::global(cx);
+        let unsaved = "Changes you made may not be saved.";
+        let (title, body, ok) = match dialog.kind {
+            JsDialogKind::Leave { reload: false } => ("Leave site?", unsaved.into(), "Leave"),
+            JsDialogKind::Leave { reload: true } => ("Reload site?", unsaved.into(), "Reload"),
+            _ => ("This page says", dialog.message.clone(), "OK"),
+        };
+        let ok = campo::primary(Button::new("page-dialog-ok").label(ok), cx)
+            .on_click(cx.listener(|this, _, window, cx| this.answer_dialog(true, window, cx)));
+        let cancel = (dialog.kind != JsDialogKind::Alert).then(|| {
+            campo::flat(Button::new("page-dialog-cancel").label("Cancel"), cx)
+                .on_click(cx.listener(|this, _, window, cx| this.answer_dialog(false, window, cx)))
+        });
+        let card = v_flex()
+            .track_focus(&self.dialog_focus)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                match e.keystroke.key.as_str() {
+                    "enter" => this.answer_dialog(true, window, cx),
+                    "escape" => this.answer_dialog(false, window, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .w(px(300.))
+            .items_center()
+            .gap(px(8.))
+            .p(px(20.))
+            .rounded(px(16.))
+            .shadow_lg()
+            .bg(cx.theme().tokens.background)
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(campo::alert_tile(Lucide::Globe, cx))
+            .child(
+                div()
+                    .text_size(fonts::ui(cx, 13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .id("page-dialog-message")
+                    .w_full()
+                    .max_h(px(240.))
+                    .overflow_y_scroll()
+                    .text_center()
+                    .text_size(fonts::ui(cx, 12.))
+                    .text_color(p.tinta_2)
+                    .child(body),
+            )
+            .children(
+                (dialog.kind == JsDialogKind::Prompt)
+                    .then(|| Input::new(&self.prompt).small().w_full()),
+            )
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap(px(8.))
+                    .pt(px(8.))
+                    .text_size(fonts::ui(cx, 13.))
+                    .children(
+                        [Some(ok), cancel]
+                            .into_iter()
+                            .flatten()
+                            .map(|b| b.w_full().h(px(32.))),
+                    ),
+            );
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(cx.theme().overlay)
+            .flex()
+            .justify_center()
+            .pt(px(32.))
+            .child(card)
     }
 }
 
@@ -901,6 +1068,32 @@ mod tests {
             p.agent = AgentState::Driving;
         });
         assert_eq!(pane.read_with(cx, |p, _| p.agent_marks()), None);
+    }
+
+    #[cfg(browser)]
+    #[gpui_kit::test]
+    fn page_dialog_waits_for_an_answer(cx: &mut TestAppContext) {
+        use wai_browser::{JsDialog, JsDialogKind};
+        let (pane, cx) = pane_window(cx);
+        let ask = JsDialog {
+            kind: JsDialogKind::Prompt,
+            message: "Name?".into(),
+            default_text: "wai".into(),
+        };
+        let open = |cx: &mut VisualTestContext| pane.read_with(cx, |p, _| p.dialog.clone());
+        cx.update(|window, cx| pane.update(cx, |p, cx| p.on_dialog(Some(ask.clone()), window, cx)));
+        assert_eq!(open(cx), Some(ask.clone()));
+        let offered = pane.read_with(cx, |p, cx| p.prompt.read(cx).value().to_string());
+        assert_eq!(offered, "wai", "the page's default text");
+        cx.update(|window, cx| pane.update(cx, |p, cx| p.answer_dialog(true, window, cx)));
+        assert_eq!(open(cx), None, "the user answered");
+        cx.update(|window, cx| {
+            pane.update(cx, |p, cx| {
+                p.on_dialog(Some(ask.clone()), window, cx);
+                p.on_dialog(None, window, cx);
+            })
+        });
+        assert_eq!(open(cx), None, "the agent answered over CDP");
     }
 
     #[cfg(not(browser))]

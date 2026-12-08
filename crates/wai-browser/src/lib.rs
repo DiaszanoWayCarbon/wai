@@ -14,4 +14,4 @@ pub use proxy::{Pointer, Proxy, ProxyEvent, Upstream};
 #[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "cef"))]
 pub use runtime::{Browsers, Runtime, start};
 #[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "cef"))]
-pub use view::{BrowserEvent, BrowserView, PAINTS};
+pub use view::{BrowserEvent, BrowserView, JsDialog, JsDialogKind, PAINTS};

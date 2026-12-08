@@ -27,6 +27,29 @@ pub enum BrowserEvent {
         back: bool,
         forward: bool,
     },
+    /// A JavaScript dialog opened (`Some`), or went without the user: the agent answered it over
+    /// CDP, or the page dropped it (`None`). The user answers with `BrowserView::answer_dialog`.
+    Dialog(Option<JsDialog>),
+}
+
+/// A page's `alert`, `confirm`, `prompt` or leave-page question, waiting for an answer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsDialog {
+    pub kind: JsDialogKind,
+    pub message: String,
+    /// What `prompt` offers as the answer.
+    pub default_text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum JsDialogKind {
+    Alert,
+    Confirm,
+    Prompt,
+    /// `beforeunload`: leave, or reload, the page.
+    Leave {
+        reload: bool,
+    },
 }
 
 /// What CEF's callbacks (on the main thread, inside `do_message_loop_work`) share with the view.
@@ -45,6 +68,8 @@ struct Shared {
     events: RefCell<Vec<BrowserEvent>>,
     /// The page's CDP target id, once CEF answered `Target.getTargetInfo`.
     target: RefCell<Option<String>>,
+    /// The open JavaScript dialog's answer.
+    dialog: RefCell<Option<JsdialogCallback>>,
     /// Coalesced "repaint or emit": capacity 1, extra sends are dropped.
     wake: async_channel::Sender<()>,
 }
@@ -76,6 +101,66 @@ impl Shared {
     fn push(&self, event: BrowserEvent) {
         self.events.borrow_mut().push(event);
         let _ = self.wake.try_send(());
+    }
+
+    /// Holds the page until the user or the agent answers. Returns CEF's "handled".
+    fn ask(
+        &self,
+        dialog: JsDialog,
+        callback: Option<&mut JsdialogCallback>,
+    ) -> ::std::os::raw::c_int {
+        let Some(callback) = callback else { return 0 };
+        self.dialog.replace(Some(callback.clone()));
+        self.push(BrowserEvent::Dialog(Some(dialog)));
+        1
+    }
+}
+
+// CEF's own dialog on macOS is an NSAlert sheet whose delegate CEF frees when CDP answers
+// (`Page.handleJavaScriptDialog`, what Playwright's `handle_dialog` sends) while the sheet stays up:
+// a click on it then crashes wai. So wai answers every dialog itself, drawn in the page's pane.
+wrap_jsdialog_handler! {
+    struct Dialogs { shared: Rc<Shared> }
+
+    impl JsdialogHandler {
+        fn on_jsdialog(
+            &self,
+            _browser: Option<&mut Browser>,
+            _origin_url: Option<&CefString>,
+            dialog_type: JsdialogType,
+            message_text: Option<&CefString>,
+            default_prompt_text: Option<&CefString>,
+            callback: Option<&mut JsdialogCallback>,
+            _suppress_message: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            let kind = match dialog_type {
+                t if t == JsdialogType::CONFIRM => JsDialogKind::Confirm,
+                t if t == JsdialogType::PROMPT => JsDialogKind::Prompt,
+                _ => JsDialogKind::Alert,
+            };
+            let text = |s: Option<&CefString>| s.map(|s| s.to_string()).unwrap_or_default();
+            let dialog = JsDialog { kind, message: text(message_text), default_text: text(default_prompt_text) };
+            self.shared.ask(dialog, callback)
+        }
+
+        fn on_before_unload_dialog(
+            &self,
+            _browser: Option<&mut Browser>,
+            _message_text: Option<&CefString>,
+            is_reload: ::std::os::raw::c_int,
+            callback: Option<&mut JsdialogCallback>,
+        ) -> ::std::os::raw::c_int {
+            // CEF's text ("Is it OK to leave/reload this page?") is its own, not the page's.
+            let kind = JsDialogKind::Leave { reload: is_reload != 0 };
+            self.shared.ask(JsDialog { kind, message: String::new(), default_text: String::new() }, callback)
+        }
+
+        // After an answer, also the agent's over CDP, and when the page drops its dialog.
+        fn on_reset_dialog_state(&self, _browser: Option<&mut Browser>) {
+            if self.shared.dialog.take().is_some() {
+                self.shared.push(BrowserEvent::Dialog(None));
+            }
+        }
     }
 }
 
@@ -339,6 +424,7 @@ wrap_client! {
         life: LifeSpanHandler,
         display: DisplayHandler,
         load: LoadHandler,
+        dialogs: JsdialogHandler,
     }
 
     impl Client {
@@ -356,6 +442,10 @@ wrap_client! {
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(self.life.clone())
+        }
+
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            Some(self.dialogs.clone())
         }
     }
 }
@@ -383,6 +473,7 @@ impl BrowserView {
             popup_frame: Slot::default(),
             events: RefCell::new(Vec::new()),
             target: RefCell::new(None),
+            dialog: RefCell::new(None),
             wake,
         });
         let mut client = ViewClient::new(
@@ -390,6 +481,7 @@ impl BrowserView {
             Life::new(browsers.0.clone()),
             Display::new(shared.clone()),
             Load::new(shared.clone()),
+            Dialogs::new(shared.clone()),
         );
         let window_info = WindowInfo {
             windowless_rendering_enabled: 1,
@@ -476,6 +568,15 @@ impl BrowserView {
 
     pub fn reload(&self) {
         self.browser.reload();
+    }
+
+    /// Answers the open JavaScript dialog: OK (or Leave) and, for `prompt`, its text.
+    pub fn answer_dialog(&self, ok: bool, text: Option<&str>) {
+        // `cont` runs `on_reset_dialog_state` before it returns, which borrows `dialog` too.
+        let callback = self.shared.dialog.take();
+        if let Some(callback) = callback {
+            callback.cont(ok.into(), text.map(CefString::from).as_ref());
+        }
     }
 
     /// Still open: not closed by CEF, and CEF not shut down.
@@ -633,6 +734,8 @@ impl Drop for BrowserView {
         if self.is_open()
             && let Some(host) = self.host()
         {
+            // Released while CEF still runs; an unanswered dialog counts as Cancel.
+            self.shared.dialog.take();
             host.close_browser(1);
         }
     }

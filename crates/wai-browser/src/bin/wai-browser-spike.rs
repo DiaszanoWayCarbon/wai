@@ -2,6 +2,7 @@
 //! `wai-browser-spike [url]`; stderr shows the debug port, first paint and paints per second.
 //! `SPIKE_VIEWS=2` opens two windows, each with its own page and cookies.
 //! `SPIKE_PROXY=1` starts the agent proxy for the first page and prints its endpoint.
+//! Pages' JavaScript dialogs show on stderr; `SPIKE_DIALOG=ok|cancel` answers them as the user.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -9,7 +10,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
-use wai_browser::{BrowserView, PAINTS, Proxy, ProxyEvent, Runtime, Upstream};
+use wai_browser::{BrowserEvent, BrowserView, PAINTS, Proxy, ProxyEvent, Runtime, Upstream};
 
 actions!(spike, [Quit]);
 
@@ -66,6 +67,7 @@ fn main() {
                         let view =
                             cx.new(|cx| BrowserView::new(browsers.clone(), &url, window, cx));
                         window.focus(&view.read(cx).focus_handle(), cx);
+                        cx.subscribe(&view, on_dialog).detach();
                         slot.update(cx, |slot, cx| {
                             slot.0 = Some(view);
                             cx.notify();
@@ -104,6 +106,16 @@ fn main() {
         })
         .detach();
     });
+}
+
+fn on_dialog(view: Entity<BrowserView>, event: &BrowserEvent, cx: &mut App) {
+    let BrowserEvent::Dialog(dialog) = event else {
+        return;
+    };
+    eprintln!("dialog {dialog:?}");
+    if let (Some(_), Ok(answer)) = (dialog, std::env::var("SPIKE_DIALOG")) {
+        view.read(cx).answer_dialog(answer == "ok", None);
+    }
 }
 
 /// The proxy answers token `spike` with `page`, once CEF has told its target id.
