@@ -34,7 +34,7 @@ To mount local `.env` files you need macOS or Linux; 1Password does not offer th
 
 ## Install
 
-Build the program first (`go build -o bin/wai-1password .` in this folder; releases ship it built). In wai: Extensions, install from folder, pick this folder, and review the consent:
+In wai: Extensions > **Available** > **1Password** > **Install**, and review the consent. To install your own build instead, run `go build -o bin/wai-1password .` in this folder, then Extensions > ⋯ > **Install from folder…** and pick it. The consent lists:
 
 - `process`: wai runs `bin/wai-1password`, and each session's agent starts `1password-mcp` and `bin/wai-1password mcp`.
 - `network`: the program talks to 1Password's servers.
@@ -55,11 +55,53 @@ The agent gets a 1Password vault that holds only disposable credentials: dev and
 
 ### Setup
 
-1. In 1Password, Developer > Service accounts: create "wai agent" with **Can create vaults** and no vault access (or access to an existing staging vault only).
-2. Paste the token in wai Settings > 1Password (**Paste from clipboard**). wai keeps it in the system's credential store (Keychain on macOS, Credential Manager on Windows; Linux has none, so the field is disabled there).
-3. Ask the agent to create its vault, or pick the existing one in **Agent vault**.
+You need wai 0.42.0 or later.
 
-The note under **Agent vault** says `Connected`, `No token yet`, `Invalid token` or `1Password unreachable`. When **Agent vault** is empty and the token sees exactly one vault, the agent uses that one.
+#### 1. Create a service account
+
+A service account is a key inside your own 1Password account, a personal one included when your plan offers service accounts. It reaches only the vaults you grant it. Your own sign-in would hand the extension your whole account, so wai does not take it.
+
+The desktop app cannot create one: use 1Password.com or the 1Password CLI. Either way the token is shown once, and the service account's permissions cannot change later (to change them, revoke it and create another).
+
+**On 1Password.com:**
+
+1. Sign in, then Developer > Directory > **Other** (under Infrastructure Secrets Management) > **Create a Service Account**.
+2. Name it `wai agent`, turn on **Can create vaults**, and grant no vault (or only an existing staging vault).
+3. **Create Account**, then copy the token.
+
+If 1Password.com shows no Developer section or no service accounts, your plan does not offer them.
+
+**With the 1Password CLI (macOS):**
+
+1. Install the CLI:
+   ```sh
+   brew install 1password-cli
+   ```
+2. In the 1Password app, Settings > Developer: turn on **Integrate with 1Password CLI**, so `op` signs in as you (Touch ID).
+3. Create the service account, its token going straight to the clipboard without being printed:
+   ```sh
+   op service-account create "wai agent" --can-create-vaults --raw | pbcopy
+   ```
+
+Run it in a plain terminal, never in an agent's session: the agent reads its terminal's output, and the token would reach the model.
+
+#### 2. Paste the token
+
+In wai, Settings > 1Password > **Paste from clipboard**. wai keeps the token in the system's credential store (Keychain on macOS, Credential Manager on Windows; Linux has none, so the field is disabled there). Then copy something else, so the token does not stay on the clipboard.
+
+The note under **Agent vault** says `Connected`, `No token yet`, `Invalid token` or `1Password unreachable`.
+
+#### 3. Give the agent its vault
+
+Start a new session: one started before the extension was enabled does not have the `vault` tools. Ask the agent to create its vault (for example "create your 1Password vault, named wai agent"), or pick an existing vault in **Agent vault**. When **Agent vault** is empty and the token sees exactly one vault, the agent uses that one, so a token that sees no other vault needs nothing more.
+
+#### 4. Check
+
+With the agent using the vault, this prints nothing (the token is in no command line):
+
+```sh
+ps aux | grep '[o]ps_'
+```
 
 ### Tools
 
