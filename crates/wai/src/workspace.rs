@@ -307,6 +307,9 @@ pub struct Workspace {
     /// Sessions whose page shares their pane, the panes being too narrow for it beside them:
     /// true while the page's tab shows.
     pub(crate) stacked: HashMap<EntityId, bool>,
+    /// Sessions whose page the user hid (its pane's × or ⌘⇧B, or its tab's ×): it stays hidden
+    /// when the session shows again, until the page is opened again.
+    pub(crate) browser_hidden: std::collections::HashSet<EntityId>,
     /// The panes' row width at its last draw; zero before the first.
     panes_width: std::rc::Rc<std::cell::Cell<Pixels>>,
     /// The sessions an extension opened in the background and the owner has not been shown: out
@@ -550,6 +553,7 @@ impl Workspace {
             ext_sessions: HashMap::new(),
             browsers: HashMap::new(),
             stacked: HashMap::new(),
+            browser_hidden: Default::default(),
             panes_width: Default::default(),
             hidden: HashMap::new(),
             feed: Feed::default(),
@@ -2591,6 +2595,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<BrowserPane> {
+        self.browser_hidden.remove(&session.entity_id());
         (self.browsers.entry(session.entity_id()))
             .or_insert_with(|| cx.new(|cx| BrowserPane::new(session.downgrade(), window, cx)))
             .clone()
@@ -2757,7 +2762,7 @@ impl Workspace {
 
     /// Whether a browser beside pane `beside` would get `BROWSER_MIN` (a split's panes start
     /// equal). Before the first draw the width is unknown, and it fits.
-    fn browser_fits(&self, beside: usize) -> bool {
+    pub(crate) fn browser_fits(&self, beside: usize) -> bool {
         let width = f32::from(self.panes_width.get());
         let empty = (self.panes.iter().enumerate())
             .any(|(ix, p)| ix != beside && matches!(p, Pane::Empty(_)));
@@ -2794,6 +2799,7 @@ impl Workspace {
         if let Some(id) = (self.panes.get(ix).and_then(Pane::session)).map(|s| s.entity_id())
             && self.stacked.remove(&id).is_some()
         {
+            self.browser_hidden.insert(id);
             match ix == self.focused_pane {
                 true => self.focus_pane(ix, window, cx),
                 false => cx.notify(),
@@ -2814,6 +2820,11 @@ impl Workspace {
         }
         if self.stacked_browser(ix).is_some() {
             return self.unstack(ix, window, cx);
+        }
+        if let Pane::Browser(browser) = &self.panes[ix]
+            && let Some((&id, _)) = self.browsers.iter().find(|(_, b)| *b == browser)
+        {
+            self.browser_hidden.insert(id);
         }
         // A draft never sent was no session: it goes, not to the Open list.
         if let Some(draft) = self.panes[ix].draft().cloned()
@@ -8880,6 +8891,38 @@ pub(crate) mod tests {
             assert_eq!(tokens.len(), 2);
             assert_eq!(tokens[0].len(), 32);
             assert_ne!(tokens[0], tokens[1]);
+        }
+
+        /// A click on a session brings its page back beside it, unless the user hid the page.
+        #[gpui_kit::test]
+        fn a_shown_session_brings_its_page(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(2, cx);
+            let (s0, s1) = (
+                pane_session(&workspace, 0, cx),
+                pane_session(&workspace, 1, cx),
+            );
+            let show = |s: &Entity<ChatSession>, cx: &mut VisualTestContext| {
+                let s = s.clone();
+                cx.update(|window, cx| workspace.update(cx, |w, cx| w.show(s, false, window, cx)));
+                cx.run_until_parked();
+            };
+            focus(&workspace, 0, cx);
+            toggle_browser(&workspace, cx);
+            let page = browser_in(&workspace, 2, cx);
+            show(&s1, cx);
+            assert_eq!(browser_panes(&workspace, cx), 0);
+            show(&s0, cx);
+            assert_eq!(browser_in(&workspace, 1, cx), page);
+            assert_eq!(workspace.read_with(cx, |w, _| w.focused_pane), 0);
+
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.close_pane(1, window, cx)));
+            show(&s1, cx);
+            show(&s0, cx);
+            assert_eq!(browser_panes(&workspace, cx), 0, "the user hid it");
+            toggle_browser(&workspace, cx);
+            show(&s1, cx);
+            show(&s0, cx);
+            assert_eq!(browser_in(&workspace, 1, cx), page);
         }
 
         #[gpui_kit::test]

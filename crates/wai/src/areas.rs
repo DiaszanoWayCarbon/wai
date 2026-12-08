@@ -192,7 +192,8 @@ impl Workspace {
 
     /// Puts `panes` on screen with the editor pane, if there is one, kept after them (at
     /// `MAX_PANES` it takes the last pane). A session leaving the screen that is in no area closes
-    /// its subagent drawer (`close_hidden_drawers`); an area's sessions keep theirs.
+    /// its subagent drawer (`close_hidden_drawers`); an area's sessions keep theirs. A session's
+    /// page comes back with it (`with_pages`).
     fn replace_panes(&mut self, mut panes: Vec<Pane>, cx: &mut Context<Self>) {
         let editor = self.panes.iter().position(|p| matches!(p, Pane::Editor(_)));
         if let Some(editor) = editor {
@@ -200,8 +201,32 @@ impl Workspace {
             panes.push(self.panes.swap_remove(editor));
         }
         self.panes = panes;
+        self.with_pages();
         self.focused_pane = 0;
         cx.notify();
+    }
+
+    /// Each session on screen with a page the user did not hide (`browser_hidden`) shows it in a
+    /// pane at its right, as the agent's first use does, or, without the room or the width
+    /// (`browser_fits`), in a tab of its own pane (`stacked`).
+    fn with_pages(&mut self) {
+        let mut ix = 0;
+        while ix < self.panes.len() {
+            let id = self.panes[ix].session().map(|s| s.entity_id());
+            if let Some(id) = id
+                && let Some(browser) = self.browsers.get(&id).cloned()
+                && !self.stacked.contains_key(&id)
+                && !self.browser_hidden.contains(&id)
+            {
+                if self.panes.len() < MAX_PANES && self.browser_fits(ix) {
+                    self.panes.insert(ix + 1, Pane::Browser(browser));
+                    ix += 1;
+                } else {
+                    self.stacked.insert(id, false);
+                }
+            }
+            ix += 1;
+        }
     }
 }
 
