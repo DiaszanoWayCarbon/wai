@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const version = "0.2.0"
+const version = "0.2.1"
 
 var errNoToken = errors.New("No token yet: paste a service account token in Settings > 1Password")
 
@@ -84,17 +84,24 @@ func (e *ext) apply(s map[string]string) {
 			box.v, down = nil, fail(err)
 		}
 	}
+	e.mu.Lock()
+	e.box, e.down = box, down
+	e.mu.Unlock()
+	e.offer(vaults, note(err, token != ""))
+}
+
+// offer gives Settings the vaults for Agent vault, with the note under it.
+func (e *ext) offer(vaults []VaultInfo, note string) {
 	opts := []node{}
 	for _, v := range vaults {
 		opts = append(opts, node{"value": v.ID, "label": v.Title})
 	}
 	e.mu.Lock()
-	e.box, e.down = box, down
 	e.reqID++
 	id := e.reqID
 	e.mu.Unlock()
 	e.write(node{"jsonrpc": "2.0", "id": id, "method": "settings/options",
-		"params": node{"key": "vault", "options": opts, "note": note(err, token != "")}})
+		"params": node{"key": "vault", "options": opts, "note": note}})
 }
 
 // call runs a tool for the relay.
@@ -107,7 +114,14 @@ func (e *ext) call(tool string, args json.RawMessage) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	return box.call(ctx, tool, args)
+	out, err := box.call(ctx, tool, args)
+	if tool == "create_vault" && err == nil {
+		// The new vault shows up under Agent vault now, not on wai's next start.
+		if vaults, err := box.v.List(ctx); err == nil {
+			e.offer(vaults, "Connected")
+		}
+	}
+	return out, err
 }
 
 func (e *ext) write(v any) {

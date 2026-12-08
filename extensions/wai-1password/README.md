@@ -93,7 +93,7 @@ The note under **Agent vault** says `Connected`, `No token yet`, `Invalid token`
 
 #### 3. Give the agent its vault
 
-Start a new session: one started before the extension was enabled does not have the `vault` tools. Ask the agent to create its vault (for example "create your 1Password vault, named wai agent"), or pick an existing vault in **Agent vault**. When **Agent vault** is empty and the token sees exactly one vault, the agent uses that one, so a token that sees no other vault needs nothing more.
+Start a new session: one started before the extension was enabled does not have the `vault` tools. Ask the agent to create its vault (for example "create your 1Password vault, named wai agent"; it then shows up under **Agent vault**), or pick an existing vault in **Agent vault**. When **Agent vault** is empty and the token sees exactly one vault, the agent uses that one, so a token that sees no other vault needs nothing more.
 
 #### 4. Check
 

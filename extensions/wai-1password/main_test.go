@@ -111,3 +111,22 @@ func TestMCPListsVaultTools(t *testing.T) {
 		t.Errorf("tools %v", names)
 	}
 }
+
+// A vault the agent creates shows up under Agent vault at once, not on wai's next start.
+func TestCreateVaultRefreshesOptions(t *testing.T) {
+	e := newExt(nil, func(context.Context, string) (Vaults, error) { return &fakeVault{}, nil })
+	lines(t, e, `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"settings":{"token":"t"}}}`)
+	var out bytes.Buffer
+	e.out = &out
+	if _, err := e.call("create_vault", json.RawMessage(`{"name":"wai agent"}`)); err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out.Bytes(), &m); err != nil {
+		t.Fatalf("wrote %q: %v", out.String(), err)
+	}
+	opts, note := options(t, m)
+	if !reflect.DeepEqual(opts, []any{map[string]any{"value": "v1", "label": "wai agent"}}) || note != "Connected" {
+		t.Errorf("options %v note %q", opts, note)
+	}
+}

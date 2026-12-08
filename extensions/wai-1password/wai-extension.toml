@@ -1,6 +1,6 @@
 id = "wai-1password"
 name = "1Password"
-version = "0.2.0"
+version = "0.2.1"
 description = "Gives agents your 1Password Environments (names, never values) and a vault of their own for disposable dev and staging logins"
 permissions = ["process", "network"]
 api = "1.20"
