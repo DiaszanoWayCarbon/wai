@@ -1599,11 +1599,11 @@ impl Workspace {
         }
     }
 
-    /// Shows `session` in the focused pane (beside the editor pane, see `session_pane`), or with
-    /// `side` in a new pane while there are fewer than `MAX_PANES` (an empty focused pane is used
-    /// instead). A session already in a pane is focused there: one session is drawn once. A
-    /// session of an area shows that area (`show_area`) unless it is the shown one with the
-    /// session on screen; a session of no area, not `side`, goes alone (`show_alone`).
+    /// Shows `session` alone (`show_alone`), even when it is in an area or already in a pane: only
+    /// the area's row shows the area. With `side` it goes in a new pane while there are fewer than
+    /// `MAX_PANES` (an empty focused pane is used instead), else in the focused one (beside the
+    /// editor pane, see `session_pane`); a session already in a pane is focused there, and a
+    /// session of an area that is not shown shows that area (`show_area`).
     pub fn show(
         &mut self,
         session: Entity<ChatSession>,
@@ -1611,13 +1611,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !side {
+            return self.show_alone(Pane::Session(session), window, cx);
+        }
         let on_screen = self.panes.iter().any(|p| p.session() == Some(&session));
-        match self.area_of(&session.read(cx).id) {
-            Some(area) if !(self.shown_area == Some(area) && on_screen) => {
-                return self.show_area(area, Some(&session), window, cx);
-            }
-            None if !side && !on_screen => return self.show_alone(session, window, cx),
-            _ => {}
+        if let Some(area) = self.area_of(&session.read(cx).id)
+            && !(self.shown_area == Some(area) && on_screen)
+        {
+            return self.show_area(area, Some(&session), window, cx);
         }
         let ix = match self
             .panes
@@ -1627,7 +1628,7 @@ impl Workspace {
             Some(ix) => ix,
             None => {
                 let empty = matches!(self.panes[self.focused_pane], Pane::Empty(_));
-                let ix = if side && !empty && self.panes.len() < MAX_PANES {
+                let ix = if !empty && self.panes.len() < MAX_PANES {
                     self.panes.push(Pane::Empty(None));
                     self.panes.len() - 1
                 } else {
@@ -1637,39 +1638,20 @@ impl Workspace {
                 ix
             }
         };
-        if side {
-            self.adopt(&session, cx);
-        }
+        self.adopt(&session, cx);
         self.focus_pane(ix, window, cx);
         self.follow_session(window, cx);
         self.save_state(cx);
     }
 
-    /// Shows `draft` as `show` shows a session: a pane that already shows it takes the focus.
+    /// A click on `draft`'s row: it shows alone, as a session does (`show_alone`).
     pub(crate) fn show_draft(
         &mut self,
         draft: Entity<DraftView>,
-        side: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ix = match self.panes.iter().position(|p| p.draft() == Some(&draft)) {
-            Some(ix) => ix,
-            None => {
-                let empty = matches!(self.panes[self.focused_pane], Pane::Empty(_));
-                let ix = if side && !empty && self.panes.len() < MAX_PANES {
-                    self.panes.push(Pane::Empty(None));
-                    self.panes.len() - 1
-                } else {
-                    self.session_pane()
-                };
-                self.panes[ix] = Pane::Draft(draft);
-                ix
-            }
-        };
-        self.focus_pane(ix, window, cx);
-        self.follow_session(window, cx);
-        self.save_state(cx);
+        self.show_alone(Pane::Draft(draft), window, cx);
     }
 
     /// A draft row's ×: discards `draft`, after asking when it holds text or files.
@@ -2313,9 +2295,10 @@ impl Workspace {
         }
     }
 
-    /// Shows `view`, a main panel, in the pane that shows it, else in the session pane
-    /// (`session_pane`): a session there stays open in the sidebar. `focus`: the user opened it;
-    /// an extension's `panel/open` never takes the keyboard.
+    /// Shows `view`, a main panel. `focus`: the user clicked it, and it shows alone
+    /// (`show_alone`). An extension's `panel/open` never takes the keyboard: the panel goes in the
+    /// pane that shows it, else in the session pane (`session_pane`), and a session there stays
+    /// open in the sidebar.
     pub(crate) fn open_panel(
         &mut self,
         view: Entity<ExtPanel>,
@@ -2324,14 +2307,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.leave_wide(cx);
-        let shown = (self.panes.iter()).position(|p| matches!(p, Pane::Extension(v) if *v == view));
-        let ix = shown.unwrap_or_else(|| {
+        if focus {
+            return self.show_alone(Pane::Extension(view), window, cx);
+        }
+        if !(self.panes.iter()).any(|p| matches!(p, Pane::Extension(v) if *v == view)) {
             let ix = self.session_pane();
             self.panes[ix] = Pane::Extension(view);
-            ix
-        });
-        if focus {
-            self.focus_pane(ix, window, cx);
         }
         self.save_state(cx);
         cx.notify();

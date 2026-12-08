@@ -2707,7 +2707,8 @@ pub(crate) mod tests {
         assert!(found(1, cx), "the unknown icon keeps them");
     }
 
-    /// A main panel's rail button opens it as a pane, once: a second click focuses that pane.
+    /// A main panel's rail button opens it as a pane, once: a click while it is in a split shows
+    /// it alone.
     /// It is never a sidebar tab. A known icon replaces the initials; an unknown one leaves them.
     #[gpui_kit::test]
     fn main_panel_opens_as_a_pane(cx: &mut TestAppContext) {
@@ -2746,7 +2747,7 @@ pub(crate) mod tests {
         assert_eq!(panes_of(&workspace, &view, cx), 1);
         assert_eq!(
             workspace.read_with(cx, |w, _| (w.panes.len(), w.focused_pane)),
-            (2, 0)
+            (1, 0)
         );
     }
 

@@ -126,16 +126,12 @@ impl Workspace {
         self.save_state(cx);
     }
 
-    /// Shows `session`, in no area, alone in one pane (beside the editor pane, see `replace_panes`);
-    /// the shown area, if any, hides as its panes left it. Focuses it and follows it.
-    pub(crate) fn show_alone(
-        &mut self,
-        session: Entity<ChatSession>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// A click on a session, draft or main panel: `pane` alone on screen (beside the editor pane,
+    /// see `replace_panes`); the shown area, if any, hides as its panes left it. Focuses it and
+    /// follows its session.
+    pub(crate) fn show_alone(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
         self.hide_area(cx);
-        self.replace_panes(vec![Pane::Session(session)], cx);
+        self.replace_panes(vec![pane], cx);
         self.focus_pane(0, window, cx);
         self.follow_session(window, cx);
         self.save_state(cx);
@@ -491,24 +487,29 @@ mod tests {
         show(&w, &s[3], true, cx);
         assert_eq!(on_screen(&w, cx), some(&[&s[2], &s[3]]));
         w.read_with(cx, |w, _| assert_eq!(w.work_areas[0].panes, ids));
+        // A click on a session already in a split shows it alone too.
         show(&w, &s[2], false, cx);
-        assert_eq!(on_screen(&w, cx), some(&[&s[2], &s[3]]));
-        assert_eq!(w.read_with(cx, |w, _| w.focused_pane), 0);
+        assert_eq!(on_screen(&w, cx), some(&[&s[2]]));
         show_area(&w, 0, cx);
         show(&w, &s[2], false, cx);
         assert_eq!(on_screen(&w, cx), some(&[&s[2]]));
     }
 
+    /// A click on a session of an area, the shown one included, shows it alone; only the area's
+    /// row brings the area back, as it was left.
     #[gpui_kit::test]
-    fn clicking_a_session_of_another_area_shows_that_area(cx: &mut TestAppContext) {
+    fn clicking_a_session_of_an_area_shows_it_alone(cx: &mut TestAppContext) {
         let (w, cx, s) = with_areas(4, &[&[0, 1], &[2, 3]], cx);
         show_area(&w, 0, cx);
         show(&w, &s[3], false, cx);
+        assert_eq!(on_screen(&w, cx), some(&[&s[3]]));
+        assert_eq!(w.read_with(cx, |w, _| w.shown_area), None);
+        show_area(&w, 0, cx);
+        show(&w, &s[1], false, cx);
+        assert_eq!(on_screen(&w, cx), some(&[&s[1]]));
+        assert_eq!(area_panes(&w, 0, cx), ids(&[&s[0], &s[1]], cx));
+        show_area(&w, 1, cx);
         assert_eq!(on_screen(&w, cx), some(&[&s[2], &s[3]]));
-        w.read_with(cx, |w, _| {
-            assert_eq!(w.focused_pane, 1);
-            assert_eq!(w.shown_area, Some(1));
-        });
     }
 
     #[gpui_kit::test]

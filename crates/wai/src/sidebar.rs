@@ -1929,7 +1929,7 @@ impl Workspace {
                     .child(meta(None::<Div>, agent, cx))
                     .aria_label(title)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.show_draft(open.clone(), false, window, cx)
+                        this.show_draft(open.clone(), window, cx)
                     }))
                     .on_drag(dragged, DraggedSession::preview)
                     // Registers the id so tests can find and drag it.
@@ -2911,10 +2911,19 @@ pub(crate) mod tests {
         };
         assert_eq!(selected(0, cx), Some(true));
         assert_eq!(selected(1, cx), Some(false));
+        // A session's row shows it alone, even in an area; the area's row shows the area.
         press(open_row(2), cx);
         assert_eq!(on_screen(&workspace, cx), [Some(id(cx, 2))]);
-        assert_eq!(workspace.read_with(cx, |w, _| w.shown_area), Some(1));
-        assert_eq!(selected(1, cx), Some(true));
+        assert_eq!(workspace.read_with(cx, |w, _| w.shown_area), None);
+        assert_eq!(selected(0, cx), Some(false));
+        press(open_row(0), cx);
+        assert_eq!(on_screen(&workspace, cx), [Some(id(cx, 0))]);
+        press(work_area(0), cx);
+        assert_eq!(
+            on_screen(&workspace, cx),
+            [Some(id(cx, 0)), Some(id(cx, 1))]
+        );
+        assert_eq!(selected(0, cx), Some(true));
     }
 
     #[gpui_kit::test]

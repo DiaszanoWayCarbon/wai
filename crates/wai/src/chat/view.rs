@@ -2038,9 +2038,7 @@ mod tests {
         });
         assert!(shows("subagent-drawer", cx));
 
-        cx.update(|window, cx| {
-            workspace.update(cx, |w, cx| w.show_draft(draft, false, window, cx))
-        });
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.show_draft(draft, window, cx)));
         assert_eq!(agents_at(&session, cx), (None, None));
     }
 
