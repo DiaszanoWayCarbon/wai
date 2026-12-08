@@ -890,7 +890,7 @@ git tag v0.2.0 && git push origin v0.2.0
 The workflow:
 - fails unless the tag ends in `v<version>`, the manifest's version;
 - when `process.command` is a path (`bin/x`), builds the Go program in the extension's folder (its `go.mod` there) for the six platforms with `CGO_ENABLED=0`, one package each; otherwise it makes one `any` package;
-- packs the manifest, `README*`, `LICENSE*` and the program. Anything else the extension reads at run time must be embedded in the program (Go's `embed`), or you build the packages yourself (below);
+- packs the manifest, `README*`, `LICENSE*`, the program, the panels' `.svg` icons, the `contributes.themes` files, and the `contributes.icon_themes` files with the icons they name. Anything else the extension reads at run time must be embedded in the program (Go's `embed`), or you build the packages yourself (below);
 - publishes a GitHub release with the packages, `SHA256SUMS.txt` and `index-entry.toml`, the entry to paste into an index.
 
 **Another language, or extra files.** Build each platform's program, pack it by the rules above, and write the entry by hand:

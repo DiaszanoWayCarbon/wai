@@ -43,15 +43,23 @@ jobs:
         working-directory: ${{ inputs.path }}
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'EOF'
-          import re, tomllib
+          import json, os, re, tomllib
           m = tomllib.load(open("wai-extension.toml", "rb"))
           command = (m.get("process") or {}).get("command", "")
           print(f"id={m['id']}")
           print(f"version={m['version']}")
           print(f"command={command if '/' in command else ''}")
-          icons = [(p.get("icon") or "") for p in (m.get("contributes") or {}).get("panels", [])]
-          safe = lambda i: re.fullmatch(r"[A-Za-z0-9._/-]+", i) and i.endswith(".svg") and ".." not in i.split("/") and i[0] not in "/-"
-          print(f"icons={' '.join(i for i in icons if safe(i))}")
+          c = m.get("contributes") or {}
+          safe = lambda f: isinstance(f, str) and re.fullmatch(r"[A-Za-z0-9._/-]+", f) and f.endswith((".svg", ".json")) and ".." not in f.split("/") and f[0] not in "/-"
+          # The files wai reads from the folder: panel icons, theme sets, icon themes and their icons.
+          files = [p.get("icon") for p in c.get("panels", [])] + c.get("themes", []) + c.get("icon_themes", [])
+          for t in filter(safe, c.get("icon_themes", [])):
+              try:
+                  defs = json.load(open(t))["iconDefinitions"].values()
+                  files += [os.path.normpath(os.path.join(os.path.dirname(t), d["iconPath"])) for d in defs]
+              except Exception:
+                  continue  # wai skips an unreadable icon theme
+          print(f"files={' '.join(sorted(set(filter(safe, files))))}")
           EOF
       - name: Check the tag
         env:
@@ -72,7 +80,7 @@ jobs:
           ID: ${{ steps.manifest.outputs.id }}
           VERSION: ${{ steps.manifest.outputs.version }}
           COMMAND: ${{ steps.manifest.outputs.command }}
-          ICONS: ${{ steps.manifest.outputs.icons }}
+          FILES: ${{ steps.manifest.outputs.files }}
         run: |
           set -euo pipefail
           dist="$RUNNER_TEMP/dist"
@@ -85,7 +93,7 @@ jobs:
             for f in README* LICENSE*; do
               if [ -f "$f" ]; then cp "$f" "$stage/"; fi
             done
-            for f in $ICONS; do
+            for f in $FILES; do
               if [ ! -L "$f" ] && [ -f "$f" ] && [[ "$(realpath -- "$f")" == "$root"/* ]]; then
                 mkdir -p -- "$stage/$(dirname -- "$f")"
                 cp -- "$f" "$stage/$f"
