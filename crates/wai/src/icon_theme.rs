@@ -3,11 +3,13 @@
 //! `folderExpanded`, `fileExtensions`, `fileNames` and `folderNames` pick one by name.
 
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::{App, Global};
 use serde_json::Value;
+
+use crate::appearance::catalog::inside;
 
 /// An icon is an `.svg` of at most this many bytes, as a panel's icon is.
 const MAX_ICON: u64 = 32 * 1024;
@@ -23,23 +25,44 @@ pub(crate) struct IconTheme {
     folder_names_open: HashMap<String, PathBuf>,
 }
 
-/// The theme the Files and Search views draw, if an enabled extension brings one.
-#[derive(Default)]
-pub(crate) struct ActiveIcons(pub Option<Rc<IconTheme>>);
+/// The theme the Files and Search views draw, if an enabled extension brings one, and the
+/// (extension folder, file) it was read from.
+pub(crate) struct ActiveIcons {
+    from: Option<(PathBuf, PathBuf)>,
+    theme: Option<Rc<IconTheme>>,
+}
 
 impl Global for ActiveIcons {}
 
 impl ActiveIcons {
     pub fn get(cx: &App) -> Option<Rc<IconTheme>> {
-        cx.try_global::<Self>().and_then(|g| g.0.clone())
+        cx.try_global::<Self>().and_then(|g| g.theme.clone())
+    }
+
+    /// Makes `from`'s theme the active one, reading it only when it is not the one already
+    /// active. An invalid file is skipped: the views keep wai's own icons.
+    pub fn set(from: Option<(PathBuf, PathBuf)>, cx: &mut App) {
+        if cx.try_global::<Self>().is_some_and(|g| g.from == from) {
+            return;
+        }
+        let theme = (from.as_ref()).and_then(|(dir, file)| IconTheme::load(dir, file).ok());
+        cx.set_global(Self {
+            from,
+            theme: theme.map(Rc::new),
+        });
+        cx.refresh_windows();
     }
 }
 
 impl IconTheme {
-    /// Reads `file`, whose icons are relative to `dir` (the extension's folder). An icon that is
-    /// missing, escapes `dir`, is not an `.svg`, is a link or is too big is left out, so the
-    /// view falls back to wai's own icon for it.
+    /// Reads `file`, whose icons are relative to `dir` (the extension's folder). A file outside
+    /// `dir` is an error. An icon that is missing, escapes `dir`, is not an `.svg`, is a link or
+    /// is too big is left out, so the view falls back to wai's own icon for it.
     pub fn load(dir: &Path, file: &Path) -> Result<Self, String> {
+        let root = dir.to_string_lossy();
+        if !inside(&root, file) {
+            return Err("outside the extension folder".into());
+        }
         let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
         let json: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
         let defs = json
@@ -51,7 +74,7 @@ impl IconTheme {
         let mut icons: HashMap<&str, PathBuf> = HashMap::new();
         for (id, def) in defs {
             let path = def.get("iconPath").and_then(Value::as_str);
-            if let Some(path) = path.and_then(|p| safe_icon(dir, base, p)) {
+            if let Some(path) = path.and_then(|p| safe_icon(&root, base, p)) {
                 icons.insert(id, path);
             }
         }
@@ -107,21 +130,12 @@ impl IconTheme {
     }
 }
 
-/// `rel` (relative to `base`) as a path inside `dir`, when it is a regular, small `.svg`.
-fn safe_icon(dir: &Path, base: &Path, rel: &str) -> Option<PathBuf> {
-    let rel = Path::new(rel);
-    let plain = rel
-        .components()
-        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-    if !plain
-        || rel
-            .extension()
-            .is_none_or(|e| !e.eq_ignore_ascii_case("svg"))
-    {
-        return None;
-    }
+/// `rel` (relative to `base`) when it is a regular, small `.svg` inside `dir`, links resolved:
+/// a `..` that stays inside is fine, as VS Code themes in a `dist/` folder use.
+fn safe_icon(dir: &str, base: &Path, rel: &str) -> Option<PathBuf> {
     let path = base.join(rel);
-    if !path.starts_with(dir) {
+    let svg = (path.extension()).is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+    if !svg || !inside(dir, &path) {
         return None;
     }
     let meta = std::fs::symlink_metadata(&path).ok()?;
@@ -203,6 +217,37 @@ mod tests {
         for name in ["a.out", "a.gone", "a.txt"] {
             assert!(t.file_icon(name).unwrap().ends_with("i/file.svg"), "{name}");
         }
+    }
+
+    #[test]
+    fn an_icon_that_exists_outside_the_folder_is_left_out() {
+        let root = tempfile::tempdir().unwrap();
+        let (ext, out) = (root.path().join("ext"), root.path().join("out"));
+        std::fs::create_dir_all(ext.join("dist")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::create_dir_all(ext.join("icons")).unwrap();
+        std::fs::write(out.join("x.svg"), "<svg/>").unwrap();
+        std::fs::write(ext.join("icons/f.svg"), "<svg/>").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&out, ext.join("link")).unwrap();
+        let file = ext.join("dist/theme.json");
+        let json = r#"{"iconDefinitions": {"f": {"iconPath": "../icons/f.svg"},
+            "up": {"iconPath": "../../out/x.svg"}, "link": {"iconPath": "../link/x.svg"}},
+            "file": "f", "fileExtensions": {"up": "up", "link": "link"}}"#;
+        std::fs::write(&file, json).unwrap();
+        let t = IconTheme::load(&ext, &file).unwrap();
+        // A `..` that stays inside is kept, as VS Code themes in `dist/` use.
+        assert!(t.file_icon("a.zzz").unwrap().ends_with("icons/f.svg"));
+        for name in ["a.up", "a.link"] {
+            assert!(
+                t.file_icon(name).unwrap().ends_with("icons/f.svg"),
+                "{name}"
+            );
+        }
+        // The theme file itself must be inside too.
+        let outside = ext.join("../out/theme.json");
+        std::fs::write(&outside, json).unwrap();
+        assert!(IconTheme::load(&ext, &outside).is_err());
     }
 
     #[test]

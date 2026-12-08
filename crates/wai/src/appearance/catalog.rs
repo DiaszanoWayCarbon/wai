@@ -120,7 +120,7 @@ impl ThemeCatalog {
 }
 
 /// `extension_dir` is the folder of the extension that contributes `file`.
-fn inside(extension_dir: &str, file: &Path) -> bool {
+pub(crate) fn inside(extension_dir: &str, file: &Path) -> bool {
     let Ok(dir) = Path::new(extension_dir).canonicalize() else {
         return false;
     };

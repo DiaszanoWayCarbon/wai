@@ -46,7 +46,7 @@ use crate::ext_sessions::{self, Feed};
 use crate::extensions_view::{ExtensionsView, InstallPlugin, ToggleRail};
 use crate::files::{FileTree, OpenFile};
 use crate::git;
-use crate::icon_theme::{ActiveIcons, IconTheme};
+use crate::icon_theme::ActiveIcons;
 use crate::layout::{self, Slot, Zone};
 use crate::notify::{self, NotifyKind, should_notify};
 use crate::search_view::{OpenMatch, SearchView};
@@ -4118,11 +4118,7 @@ impl Workspace {
             host.sync(&list, cx);
         });
         self.sync_contributions(cx);
-        // An invalid icon theme file is skipped: the views keep wai's own icons.
-        let icons = (self.ext_host.read(cx).icon_theme_file())
-            .and_then(|(dir, file)| IconTheme::load(&dir, &file).ok());
-        cx.set_global(ActiveIcons(icons.map(std::rc::Rc::new)));
-        cx.refresh_windows();
+        ActiveIcons::set(self.ext_host.read(cx).icon_theme_file(), cx);
         let files = self.ext_host.read(cx).theme_files();
         if files != self.theme_files {
             self.theme_files = files;
