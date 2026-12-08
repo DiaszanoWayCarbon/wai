@@ -85,6 +85,14 @@ If 1Password.com shows no Developer section or no service accounts, your plan do
 
 Run it in a plain terminal, never in an agent's session: the agent reads its terminal's output, and the token would reach the model.
 
+**To give it a vault you already have** (a dev vault, say), grant it when you create the service account: its vault access cannot be added later. On 1Password.com, pick the vault in step 2; with the CLI, add `--vault`:
+
+```sh
+op service-account create "wai agent" --can-create-vaults --vault "Dev:read_items,write_items" --raw | pbcopy
+```
+
+1Password does not let a service account into your built-in Personal, Private or Employee vault, or the default Shared vault. The agent reads every login in the vaults it gets, so they must hold only disposable credentials. To swap an existing service account for a new one, paste the new token with **Replace**, then revoke the old one on 1Password.com (Developer > Directory, then the service account).
+
 #### 2. Paste the token
 
 In wai, Settings > 1Password > **Paste from clipboard**. wai keeps the token in the system's credential store (Keychain on macOS, Credential Manager on Windows; Linux has none, so the field is disabled there). Then copy something else, so the token does not stay on the clipboard.
