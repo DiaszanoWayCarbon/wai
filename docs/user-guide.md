@@ -349,7 +349,7 @@ Settings is a modal over the window, not a pane.
 - **Size:** 88% of the window each way, centered. The maximize button in the header grows it to the window and back; the size is not kept.
 - **Header:** `Settings`, then the context in muted text: `(<default agent> · <project>)`, or `(<project>)` with no default agent.
 - **Nav** (left, scrolls) in three groups, each row with its count on the right:
-  - **wai**: AI (agents), Appearance, Conversation, Terminal, Updates, Extensions (installed);
+  - **wai**: AI (agents), Appearance, Conversation, Terminal, Updates, Extensions (installed), then one page per enabled extension that has settings, with its icon and name;
   - **✳ Claude**: Plugins, MCP Servers, Skills, Instructions, Agents, Hooks (rows, once loaded);
   - **Other agents**: Codex, Copilot, Antigravity, each marked **Soon**.
 - **Content:** the page title (display font) and its description, with the page's actions on the right. Under them a search field, `Search <page>…`, filters that page only and is cleared on every page change.
@@ -370,6 +370,10 @@ Settings is a modal over the window, not a pane.
 - **Terminal:** **Shell**, a path; empty is the system default. It applies to terminals opened afterwards, and changing it asks `Run a new command?`.
 - **Updates:** **Automatic updates** (switch), **Version** (the installed version, its status and one button: **Check now**, **Restart now** or **Open release page**) and **Repository** (see [Updates](#updates)).
 - **Extensions:** extensions add panels, commands, agents and MCP servers to wai. They run with your permissions. Install from a folder or a git URL. The **Installed** group lists each one with its version badge, permissions, any problem, the Claude plugins it suggests (**Install in terminal**), an **Enabled** switch and **Uninstall**. The **Available** group lists what the extension indexes offer, with **Install** or **Update to <version>**, **Add index…** and **Refresh** (see [Extensions](#extensions)).
+- **An extension's page** (one per enabled extension that declares settings, such as **1Password**): "What this extension lets you set. Secrets go to the system's credential store, never to settings.toml." One row per setting, with its label and description. Search does not look inside these pages. Every change reaches the extension at once.
+  - **Text:** saved on Enter or when you leave the field; emptying it removes the value.
+  - **Choice:** a dropdown. Its list may come from the extension (the vaults a token can see, say), with a note under it such as `Connected`; before the extension sends one, it lists only the saved value and reads `Not available`. A saved value the list no longer has stays listed.
+  - **Secret:** never typed or shown on screen. **Paste from clipboard** saves what the clipboard holds, trimmed (an empty clipboard does nothing). Once saved, the row shows `••••••••` with **Replace** (paste again) and **Clear**. Secrets go to the macOS Keychain or the Windows Credential Manager, never to `settings.toml`; on Linux the buttons are disabled and the row says `No credential store on this system`. Uninstalling the extension deletes them.
 
 The search filters the current page's rows by label (agents by name). A broken `settings.toml` shows its error banner on every wai page and makes them read-only.
 

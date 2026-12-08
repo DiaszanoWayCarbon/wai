@@ -45,24 +45,66 @@ title = "Pull requests"
 | `name` | string | Shown in the extension list and the consent dialog |
 | `version` | string | Free form. wai shows it; it does not compare versions |
 | `description` | string, optional | Shown last in the consent dialog, cut to fit |
-| `api` | string, optional | The oldest extension API the extension needs, `major.minor` (`"1.4"`). Absent means 1.0. A wai with an older API refuses the extension: `<name> needs a newer wai (extension API <api>; this wai has 1.18)`. Set it to `"1.18"` when you use `pixels` `palette`, `pixels` in a `table` cell, a `progress` `tone` or a `scene` pattern larger than 32, to `"1.17"` when you use the `drawer` node, to `"1.16"` when you use `sessions/close` or rely on hidden background sessions, to `"1.15"` when you use an MCP server's `own_sessions`, to `"1.14"` when you use the `scene` node or the `panel/key` notification, to `"1.13"` when you use the `mentions` permission, to `"1.12"` when you use a `bubble` `url`, to `"1.11"` when you use `sessions/open` `background`, `sessions/show`, `tabs` `end` or the `switch` node, to `"1.10"` when you use the `listen` or `sessions:content` permission, `sessions/read`, `sessions/cancel`, `permission/answer` or `question/answer`, to `"1.9"` when you use a `sidebar-foot` panel or the `pixels` node, to `"1.8"` when you use a `plain` list, list item `icon`, `tone`, `selected`, `lead`, `note` or `indent`, a `text` `style`, a `column` `framed`, `title`, `badge`, `tone` or `collapsed`, `tabs` `style` or a tab `tone`, `select` `segmented`, `input` `icon`, `submit` or `clear`, `button` `icon_only`, `link` `icon` or `icon_only`, or the `bubble` node, to `"1.7"` when you use `events/emit`, an `events:<id>` permission or a panel's `frame`, to `"1.6"` when you use a `prompt` or `prompt-side` panel, `event/session_focused`, the `path` node, `wide`, `row.fill`, `column.width` or `card.selected`, to `"1.5"` when you use `tabs`, to `"1.4"` when you use `card`, and to `"1.3"` or later when you use `items` or the `bar` permission, so an older wai refuses the extension with that message instead of an unknown-field error. Anything not `major.minor` is an invalid manifest. wai 0.8 and older do not know the field and refuse the manifest |
+| `api` | string, optional | The oldest extension API the extension needs, `major.minor` (`"1.4"`). Absent means 1.0. A wai with an older API refuses the extension: `<name> needs a newer wai (extension API <api>; this wai has 1.20)`. Set it to `"1.20"` when you use `contributes.settings`, to `"1.18"` when you use `pixels` `palette`, `pixels` in a `table` cell, a `progress` `tone` or a `scene` pattern larger than 32, to `"1.17"` when you use the `drawer` node, to `"1.16"` when you use `sessions/close` or rely on hidden background sessions, to `"1.15"` when you use an MCP server's `own_sessions`, to `"1.14"` when you use the `scene` node or the `panel/key` notification, to `"1.13"` when you use the `mentions` permission, to `"1.12"` when you use a `bubble` `url`, to `"1.11"` when you use `sessions/open` `background`, `sessions/show`, `tabs` `end` or the `switch` node, to `"1.10"` when you use the `listen` or `sessions:content` permission, `sessions/read`, `sessions/cancel`, `permission/answer` or `question/answer`, to `"1.9"` when you use a `sidebar-foot` panel or the `pixels` node, to `"1.8"` when you use a `plain` list, list item `icon`, `tone`, `selected`, `lead`, `note` or `indent`, a `text` `style`, a `column` `framed`, `title`, `badge`, `tone` or `collapsed`, `tabs` `style` or a tab `tone`, `select` `segmented`, `input` `icon`, `submit` or `clear`, `button` `icon_only`, `link` `icon` or `icon_only`, or the `bubble` node, to `"1.7"` when you use `events/emit`, an `events:<id>` permission or a panel's `frame`, to `"1.6"` when you use a `prompt` or `prompt-side` panel, `event/session_focused`, the `path` node, `wide`, `row.fill`, `column.width` or `card.selected`, to `"1.5"` when you use `tabs`, to `"1.4"` when you use `card`, and to `"1.3"` or later when you use `items` or the `bar` permission, so an older wai refuses the extension with that message instead of an unknown-field error. Anything not `major.minor` is an invalid manifest. wai 0.8 and older do not know the field and refuse the manifest |
 | `permissions` | array of strings | See [Permissions](#permissions). An unknown permission is refused |
 | `process.command` | string | See [Commands and paths](#commands-and-paths). Needs `process` |
 | `process.args` | array of strings, optional | Arguments, passed as given (no shell) |
 | `contributes.templates` | array of tables | `name`, optional `agent`, optional `prompt`. Same as `templates.toml` in the [user guide](user-guide.md#templates) |
 | `contributes.commands` | array of tables | `id`, `title`, optional `prompt`. See [Contributions](#contributions) |
 | `contributes.agents` | array of tables | `name`, `command`. Needs `process` |
-| `contributes.mcp_servers` | array of tables | `name`, `command`, optional `args` (array), optional `env` (table of strings), optional `own_sessions` (bool, API 1.15): only the sessions your extension opens with `sessions/open` get this server, not the user's sessions, nor loads or forks; it needs `sessions:control`. Needs `process` |
+| `contributes.mcp_servers` | array of tables | `name`, `command`, optional `args` (array), optional `env` (table of strings), optional `own_sessions` (bool, API 1.15): only the sessions your extension opens with `sessions/open` get this server, not the user's sessions, nor loads or forks; it needs `sessions:control`. When the extension has a `[process]`, every one of its servers also gets `WAI_EXT_DATA` in its env (API 1.20). Needs `process` |
 | `contributes.claude_plugins` | array of strings | Claude Code plugin names to suggest |
 | `requires.claude_plugins` | array of tables | `name`, `marketplace` (`owner/repo` or an `https://` URL of letters, digits and `._~:/@%+=,-`). At most 5. API 1.5. Installed after consent, see [Installing and consent](#installing-and-consent) |
 | `requires.commands`, `requires.apps` | arrays of strings | API 1.19. Programs and apps the extension needs. wai looks each command up on PATH (`which`-style) and each app as `/Applications/<name>.app`, and shows **Found** (with the path) or **Missing** under Requirements on the extension's page in the manager. Nothing is blocked or installed. A command is a bare name of `A-Za-z0-9._+-`, an app name also takes spaces; at most 5 of each, 64 characters, no `/` |
 | `contributes.panels` | array of tables | `id`, `title`, optional `icon`, optional `location`, optional `width` (prompt panels only), optional `wide` (sidebar panels, API 1.6), optional `frame` (`prompt-side` panels, API 1.7). At most one each of `prompt`, `prompt-side` and `sidebar-foot` panel; `width`, `wide` and `frame` are rejected on `sidebar-foot`. See [Panels](#panels). Needs `panels` |
 | `contributes.items` | array of tables | `id`, `bar` (`"top"` or `"bottom"`), `title`. At most 3. See [Bar items](#bar-items). Needs `bar` |
 | `contributes.themes` | array of strings | Paths, relative to the extension's folder, of theme-set `.json` files (same format as `~/.config/wai/themes/*.json`, Zed theme files included, see the [user guide](user-guide.md#appearance)). They show in Settings > Appearance while the extension is enabled. A path that is missing, outside the folder or not a theme set is skipped with a notice |
+| `contributes.settings` | array of tables | API 1.20. What the user sets for the extension in Settings, see [Settings](#settings). Needs no permission |
 
 **Extra rules:**
 - A command without `prompt` must have a `[process]` to serve it.
 - An extension with no `[process]` has no program of its own. Its agents and MCP servers still run when a session needs them.
+
+### Settings
+
+API 1.20. Each `[[contributes.settings]]` is one field on the extension's own page in Settings (see the [user guide](user-guide.md#the-settings-screen)):
+
+```toml
+[[contributes.settings]]
+key = "token"
+type = "secret"
+label = "Service account token"
+description = "Read-only access to the vault below"   # optional
+
+[[contributes.settings]]
+key = "vault"
+type = "select"
+label = "Vault"
+options = "dynamic"                                   # or [{ value = "dev", label = "Dev" }]
+```
+
+| Field | Rules |
+|---|---|
+| `key` | `[a-z0-9_]+`, unique in the manifest |
+| `type` | `string` (a text field, saved on Enter or leaving it), `secret` (never shown, see below) or `select` |
+| `label` | Shown as the field's name |
+| `description` | Optional, shown under the field |
+| `options` | `select` only, and required there: a non-empty list of `{value, label}`, or `"dynamic"`, filled by `settings/options` at run time |
+
+A manifest is refused with one of:
+- `invalid setting key "<key>" (expected [a-z0-9_]+)`
+- `duplicate setting key "<key>"`
+- `setting "<key>": unknown type "<type>" (expected string, secret or select)`
+- `setting "<key>": options are for select only`
+- `setting "<key>": a select needs options`
+- `setting "<key>": options must be "dynamic" or a list of {value, label}`
+
+**Where values live.**
+- `string` and `select` values go to `settings.toml`, under `[extensions.settings.<id>]`.
+- `secret` values go to the system's credential store (the macOS Keychain, the Windows Credential Manager), service `wai`, account `<id>/<key>`. They never touch `settings.toml` or a log. On Linux there is no credential store yet: secret fields are disabled and say `No credential store on this system`, and there is no file fallback.
+- Uninstalling the extension deletes its secrets. Disabling keeps them.
+
+**How values reach you.** Only over stdin: `initialize` carries `settings`, and every change the user makes sends `event/settings_changed` with all of them again. Secrets come as plain strings; keys the user has not set are absent. A change made while the extension is not running reaches it in the next `initialize`.
 
 ### Commands and paths
 
@@ -94,13 +136,14 @@ Calls in both directions are checked against what the user **granted** at instal
 | `fs:<path>` | Nothing is enforced. It tells the user the extension uses `<path>`, which must be a relative path inside the extension's folder |
 | `events:<id>` | Receive `event/ext` from extension `<id>` (see [Events between extensions](#events-between-extensions)). `<id>` need not be installed. API 1.7 |
 
-`event/file_saved`, `command/run` and `initialize` need no permission.
+`event/file_saved`, `command/run`, `initialize`, `event/settings_changed` and `settings/options` need no permission.
 
 ## Installing and consent
 
 - **Sources.** Users install from a folder, from a git URL (`https://…` or `git@host:path`), or from an index's listing. wai copies the folder, clones the repository with depth 1, or downloads the listing's package for the user's platform and checks it against the SHA-256 the index pins, then unpacks it into a staging area and reads the manifest. A package whose manifest id is not its listing's id is refused.
 - **The consent dialog.** It lists every permission in plain words, then the warning `wai cannot restrict files or network access in this version; only install extensions you trust.`, the source, and the description.
   - A required Claude Code plugin is one more line: `Install Claude Code plugin <name> from <marketplace>`.
+  - An extension that declares settings adds one more line: `Keeps the settings you enter, secrets included, and gives them to this extension`.
   - Nothing is installed or run before **Install**.
   - Consent is all or nothing: the extension gets exactly what it asks for.
 - **Required Claude plugins.** After **Install** (and **Update**) commits the extension, wai runs, off the main thread, `claude plugin install <name> --marketplace <marketplace> --scope user --json` for each one.
@@ -160,7 +203,8 @@ When an enabled extension with `[process]` and the `process` permission starts (
 
 | Method | Kind | Params | Notes |
 |---|---|---|---|
-| `initialize` | request, id `0` | `{"protocol": 1, "api": "1.19", "wai_version": "1.2.3", "ext_id", "granted": [permissions], "project": "<folder>", "ext_dir": "<folder>", "data_dir": "<folder>"}` | Answer within **10 s** with any result (`{}` is fine), or the extension is marked `Failed`. An error answer also fails it (`initialize failed: <message>`) |
+| `initialize` | request, id `0` | `{"protocol": 1, "api": "1.20", "wai_version": "1.2.3", "ext_id", "granted": [permissions], "project": "<folder>", "ext_dir": "<folder>", "data_dir": "<folder>", "settings": {"<key>": "<value>"}}` | Answer within **10 s** with any result (`{}` is fine), or the extension is marked `Failed`. An error answer also fails it (`initialize failed: <message>`). `settings` (API 1.20) holds the user's values for your `contributes.settings`, secrets included; unset keys are absent |
+| `event/settings_changed` | notification | `{"settings": {"<key>": "<value>"}}` | API 1.20. The user changed one of your settings; `settings` is all of them, as in `initialize`. Needs no permission |
 | `command/run` | request | `{"id": "<command id>"}` | The user ran one of your commands without `prompt` from the palette. wai ignores the answer |
 | `panel/action` | request | `{"panel": "<panel id>", "action_id": "<id>", "values": {…}}` | A list item, card, table row, button or menu item was clicked (a button or menu item with a `confirm` only after the user confirms), or a `switch` changed. `action_id` is its `id`. `values` has every form field in the panel by id: inputs and paths as strings, selects as the chosen option (or `null`), checkboxes as booleans. Needs `panels`. A `bubble` sends one when it is gone: `action_id` is its `id`, and `values` is `{"bubble": "click"}` or `{"bubble": "timeout"}`. A `drawer` sends one when the user closes it: `action_id` is its `id` (API 1.17) |
 | `panel/key` | notification | `{"panel": "<panel id>", "scene": "<scene id>", "key": "<key name>", "repeat": bool}` | API 1.14. A key pressed while a `scene` in the panel has the keyboard focus (the user clicked it). `key` is wai's name for the key: `up`, `down`, `left`, `right`, letters in lower case, `space`, `enter`, `escape`, and so on; `repeat` is true while the key is held. Keys with ⌘ or Ctrl are never sent: they stay shortcuts. There is no answer; wai drops it when its queue to you is full. Needs `panels` |
@@ -178,7 +222,7 @@ When an enabled extension with `[process]` and the `process` permission starts (
 | `mention/message` | request | `{"id", "text", "agent", "session"}` | The user sent a prompt starting with your mention; `text` is the rest, trimmed, never empty; `agent`/`session` are the prompt box's session, `null` on a new-session draft; wai ignores the answer. Needs `mentions`. API 1.13 |
 
 - Paths are absolute, and on Windows they never carry the `\\?\` prefix.
-- Answer `initialize` before anything else. API 1.1 to 1.19 only add fields and methods; ignore the ones you do not know.
+- Answer `initialize` before anything else. API 1.1 to 1.20 only add fields and methods; ignore the ones you do not know.
 
 ### Extension → host
 
@@ -199,6 +243,7 @@ When an enabled extension with `[process]` and the `process` permission starts (
 | `panel/render` | `panels` | `{"panel": "<panel id>", "tree": {…}}` | `null` |
 | `panel/open` | `panels` | `{"panel": "<panel id>"}` | `null` once shown |
 | `item/update` | `bar` | `{"item": "<item id>", "text"?, "icon"?, "tooltip"?, "tone"?, "card"?}` | `null` |
+| `settings/options` | none | `{"key", "options": [{"value", "label"}], "note"?: string}` | `null`. API 1.20 |
 
 **`sessions/open`** starts a session with `agent`, or with the user's default agent.
 - **The prompt:** `prompt` is filled in and not sent, unless `send` is `true`.
@@ -215,6 +260,8 @@ When an enabled extension with `[process]` and the `process` permission starts (
 **`sessions/show`** (API 1.11) does what a click on the session's row in the open list does: it shows the session in the focused pane and focuses it. Any extension with `sessions:control` can show another extension's hidden session: `show` is not limited to the opener (`sessions/close` is). It counts with `panel/open`: at most one of the two per 2 s. If the session is not open, the error is `No session <agent> <session>`.
 
 **`sessions/close`** (API 1.16) closes a session you opened with `background` that is still hidden and idle, and answers `null`. Errors: `No session <agent> <session>`; `Session <agent> <session> was not opened by <ext>`; `Session <agent> <session> is not hidden` (it was shown); `Session <agent> <session> is busy` (a turn is running or waits on the user).
+
+**`settings/options`** (API 1.20) fills a `select` setting declared with `options = "dynamic"`: send it after `initialize` and after each `event/settings_changed`. `options` replaces the list (at most 1000); `note` shows under the field (say, `Connected` or why the list is empty). Until you send one, the field lists only the saved value and reads `Not available`. A saved value missing from your list stays listed. Errors: `"<key>" is not a dynamic select setting`, `more than 1000 options`.
 
 **`sessions/read`** returns a page of the session's transcript (see [Transcript items](#transcript-items)): `limit` items from index `from`. Without `from`, the last `limit` items. `limit` defaults to 200 and is at most 500. `total` is the transcript's length, so the page starts at `total` minus the number of items when you left out `from`. A session that is not open is an error, `No open session <agent> <session>`; so is it for `sessions/cancel`, `permission/answer` and `question/answer`.
 
@@ -607,6 +654,7 @@ Agents and MCP servers come only from enabled extensions that were granted `proc
 - **Pinned packages:** a package from an index downloads over https only (redirects too), at most 100 MB, and must match the SHA-256 the index lists. A user's own index cannot replace an id the official index lists, and a project cannot add an index.
 - **Bounded input:** message size, render rate, notification and session-open rates, panel tree size and text length are all capped, and panel trees are parsed off the UI thread. A broken or hostile panel shows as unsupported or `Panel too large`; it cannot crash wai.
 - **Clean stops:** an extension's whole process tree dies with it.
+- **Settings secrets** reach only the extension that declares them, only while it is enabled, and only over its stdin: never in argv, the environment, `settings.toml` or a log.
 - **Claude plugins** are never installed without the user's consent: a required plugin is named in the consent dialog and installed when the user presses Install; a suggested one is typed into the terminal for the user to run.
 
 **What v1 does not isolate:**
