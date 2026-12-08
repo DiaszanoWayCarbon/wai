@@ -215,6 +215,8 @@ pub(crate) struct BrowserPane {
     blank: bool,
     /// Loading, can go back, can go forward.
     nav: (bool, bool, bool),
+    /// The page's address; `None` while blank.
+    url: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -259,6 +261,7 @@ impl BrowserPane {
             devtools: None,
             blank: true,
             nav: (false, false, false),
+            url: None,
             _subscriptions: subscriptions,
         }
     }
@@ -303,6 +306,7 @@ impl BrowserPane {
     #[cfg_attr(not(browser), allow(dead_code))]
     fn on_address(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.blank = url == "about:blank";
+        self.url = (!self.blank).then(|| url.to_string());
         self.mouse.ring = None;
         if self.address.read(cx).focus_handle(cx).is_focused(window) {
             return;
@@ -324,6 +328,11 @@ impl BrowserPane {
             Page::Live(view) => window.focus(&view.read(cx).focus_handle(), cx),
             _ => window.blur(cx),
         }
+    }
+
+    /// Loads `url`, a link opened in wai.
+    pub(crate) fn open(&mut self, url: &str, cx: &mut Context<Self>) {
+        self.navigate(Nav::Load(url.into()), cx);
     }
 
     fn navigate(&self, nav: Nav, cx: &App) {
@@ -482,6 +491,19 @@ impl Render for BrowserPane {
                     .on_click(cx.listener(|this, _, _, cx| this.navigate(Nav::Reload, cx))),
             )
             .child(Input::new(&self.address).small().flex_1())
+            .child(
+                button(
+                    "browser-external",
+                    Lucide::ExternalLink,
+                    "Open in System Browser",
+                    self.url.is_some(),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(url) = &this.url {
+                        cx.open_url(url);
+                    }
+                })),
+            )
             .child(
                 button("browser-devtools", Lucide::CodeXml, "DevTools", live)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_devtools(window, cx))),

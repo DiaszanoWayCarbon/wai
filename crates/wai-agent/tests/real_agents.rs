@@ -31,6 +31,7 @@ fn check(id: &str) {
         let (agent, rx) = AgentHandle::spawn(AgentSpec {
             name: id.into(),
             command: builtin.command.into(),
+            env: Vec::new(),
         });
         loop {
             match rx.recv().await.expect("event channel closed") {

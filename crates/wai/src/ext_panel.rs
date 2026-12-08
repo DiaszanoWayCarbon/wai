@@ -904,7 +904,7 @@ impl ExtPanel {
                     && b.click(now)
                     && let Some(url) = &url
                 {
-                    cx.open_url(url);
+                    crate::links::open(url.to_string(), None, cx);
                 }
                 this.ensure_ticker(cx);
                 cx.notify();
@@ -1277,7 +1277,7 @@ impl ExtPanel {
                 .text_sm()
                 .on_link_click(|url, _, _, cx| {
                     if wai_ext::panel::web_url(url) {
-                        cx.open_url(url);
+                        crate::links::open(url.to_string(), None, cx);
                     }
                 })
                 .into_any_element(),
@@ -1902,7 +1902,7 @@ impl ExtPanel {
                 let (open, copy) = (href.clone(), copy.clone());
                 let click = cx.listener(move |this, _, _, cx| match (&copy, &open) {
                     (Some(text), _) => this.copy(key.clone(), text, cx),
-                    (None, Some(url)) => cx.open_url(url),
+                    (None, Some(url)) => crate::links::open(url.to_string(), None, cx),
                     (None, None) => {}
                 });
                 let label = match copied {

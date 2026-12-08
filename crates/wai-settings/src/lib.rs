@@ -75,6 +75,7 @@ pub struct Settings {
     pub updates: UpdateSettings,
     pub conversation: ConversationSettings,
     pub extensions: ExtensionSettings,
+    pub browser: BrowserSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -128,6 +129,20 @@ impl Default for UpdateSettings {
 pub struct ExtensionSettings {
     /// Index URLs read after the official one.
     pub indexes: Vec<String>,
+}
+
+/// Where links open, from the user's settings only (see `Settings::load`).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct BrowserSettings {
+    /// On by default: links open in a session's page, not the system browser.
+    pub open_links: bool,
+}
+
+impl Default for BrowserSettings {
+    fn default() -> Self {
+        Self { open_links: true }
+    }
 }
 
 /// How a chat shows, from the user's settings only (see `Settings::load`).
@@ -203,6 +218,7 @@ impl Default for Settings {
             updates: UpdateSettings::default(),
             conversation: ConversationSettings::default(),
             extensions: ExtensionSettings::default(),
+            browser: BrowserSettings::default(),
         }
     }
 }
@@ -290,7 +306,7 @@ impl Settings {
     /// Merges defaults, then `<user_dir>/settings.toml`, then `<project_dir>/.wai/settings.toml`.
     /// An error in the user's file fails the load. The project file may not set `agents` or
     /// `terminal` (R15: opening a cloned repository must not choose what wai runs), nor `updates`,
-    /// `models`, `conversation` or `extensions`; its `default_agent` counts only when the user already chose one, and names it,
+    /// `models`, `conversation`, `extensions` or `browser`; its `default_agent` counts only when the user already chose one, and names it,
     /// an agent in the user's own `[agents]`, or an extension agent (an id with a `/`). Those
     /// tables, or a project file that does not load, are left out; the returned notices say so.
     pub fn load(
@@ -360,6 +376,12 @@ impl Settings {
             if layer.remove("extensions").is_some() {
                 notices.push(format!(
                     "Ignored extensions settings from {}: only user settings can add extension indexes.",
+                    path.display()
+                ));
+            }
+            if layer.remove("browser").is_some() {
+                notices.push(format!(
+                    "Ignored browser settings from {}: only user settings can choose where links open.",
                     path.display()
                 ));
             }

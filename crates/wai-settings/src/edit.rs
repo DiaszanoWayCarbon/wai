@@ -27,6 +27,7 @@ pub enum Change {
     UpdatesCheck(bool),
     UpdatesRepo(Option<String>),
     Processing(Processing),
+    OpenLinks(bool),
     /// Appends an index URL to `[extensions] indexes`, unless it is there already.
     AddIndex(String),
 }
@@ -179,6 +180,9 @@ pub fn write_change(user_dir: &Path, change: &Change) -> Result<(), SettingsErro
                 Processing::Hidden => "hidden",
             };
             set(table(root, "conversation"), "processing", Some(value(name)));
+        }
+        Change::OpenLinks(on) => {
+            set(table(root, "browser"), "open_links", Some(value(*on)));
         }
         Change::AddIndex(url) => {
             let ext = table(root, "extensions");
@@ -333,6 +337,25 @@ mod tests {
         write_change(d.path(), &Change::Processing(Processing::Hidden)).unwrap();
         let (s, _) = Settings::load(d.path(), None).unwrap();
         assert_eq!(s.conversation.processing, Processing::Hidden);
+    }
+
+    #[test]
+    fn write_sets_where_links_open() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(Settings::load(d.path(), None).unwrap().0.browser.open_links);
+        write_change(d.path(), &Change::OpenLinks(false)).unwrap();
+        assert!(!Settings::load(d.path(), None).unwrap().0.browser.open_links);
+        // A project cannot send links elsewhere.
+        let project = d.path().join("project");
+        std::fs::create_dir_all(project.join(".wai")).unwrap();
+        std::fs::write(
+            project.join(".wai/settings.toml"),
+            "[browser]\nopen_links = true\n",
+        )
+        .unwrap();
+        let (s, notices) = Settings::load(d.path(), Some(&project)).unwrap();
+        assert!(!s.browser.open_links);
+        assert!(notices[0].starts_with("Ignored browser settings"));
     }
 
     #[test]

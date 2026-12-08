@@ -149,6 +149,7 @@ impl AgentRegistry {
         let (handle, events) = AgentHandle::spawn(AgentSpec {
             name: name.into(),
             command,
+            env: crate::links::env(cx),
         });
         let agent = name.to_string();
         let pump = cx.spawn(async move |this, cx| {

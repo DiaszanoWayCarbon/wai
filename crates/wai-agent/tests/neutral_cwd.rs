@@ -20,6 +20,7 @@ fn agent_process_cwd_is_neutral() {
     let (_handle, events) = AgentHandle::spawn(AgentSpec {
         name: "fake".into(),
         command,
+        env: Vec::new(),
     });
     smol::block_on(smol::future::or(
         async { while !matches!(events.recv().await, Ok(AgentEvent::Ready { .. })) {} },

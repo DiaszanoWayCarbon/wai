@@ -8484,6 +8484,7 @@ dependencies = [
  "hyper-util",
  "image",
  "notify-rust",
+ "open",
  "regex",
  "rustix",
  "serde",

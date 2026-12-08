@@ -26,6 +26,7 @@ mod files;
 mod git;
 mod instance;
 mod layout;
+mod links;
 mod log;
 mod marketplace;
 mod motion;
@@ -50,6 +51,13 @@ use anyhow::Context as _;
 use wai_settings::{AppState, Settings, config_dir, load_templates};
 
 fn main() -> anyhow::Result<()> {
+    // wai as `BROWSER` (links.rs): hand the link over and leave, before anything else runs.
+    let arg = std::env::args_os()
+        .nth(1)
+        .and_then(|a| a.into_string().ok());
+    if let Some(url) = arg.filter(|a| links::is_web(a)) {
+        return links::send_link(&url).context("cannot open the link");
+    }
     // Very first: it removes an environment variable, sound only while no other thread exists, and
     // may hand over to the copy moved out of /Applications.
     #[cfg(target_os = "macos")]

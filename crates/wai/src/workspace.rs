@@ -733,6 +733,11 @@ impl Workspace {
         old.terminal.shell = self.shell.clone();
         let chosen =
             new.default_agent.is_some() && new.default_agent != self.settings.default_agent;
+        if let Some(links) = cx.try_global::<crate::links::Links>()
+            && links.on != new.browser.open_links
+        {
+            cx.global_mut::<crate::links::Links>().on = new.browser.open_links;
+        }
         self.settings = new;
         self.enforce(cx);
         for notice in &notices {
@@ -2614,21 +2619,7 @@ impl Workspace {
             .find(|s| s.read(cx).browser_token == token)
             .cloned()
             .ok_or_else(|| "No session has this token".to_string())?;
-        let id = session.entity_id();
-        if self.browser_pane_of(&session).is_none() && !self.stacked.contains_key(&id) {
-            match (self.panes.iter()).position(|p| p.session() == Some(&session)) {
-                Some(beside) if self.browser_fits(beside) => {
-                    _ = self.show_browser(&session, beside, window, cx)
-                }
-                // Too narrow beside it: the page waits in a tab, the chat it works in stays.
-                Some(_) => {
-                    self.browser_of(&session, window, cx);
-                    self.stacked.insert(id, false);
-                    cx.notify();
-                }
-                None => _ = self.browser_of(&session, window, cx),
-            }
-        }
+        self.reveal_browser(&session, false, window, cx);
         let browser = self.browsers[&session.entity_id()].clone();
         if let Some(why) = browser.read(cx).unavailable() {
             return Err(why.to_string());
@@ -2643,6 +2634,101 @@ impl Workspace {
             });
         }
         Ok(upstream)
+    }
+
+    /// `session`'s browser, made if needed and shown beside the session when the session is in
+    /// a pane (a session in no pane takes none). Too narrow beside it, the page takes a tab in
+    /// the session's pane, in front when `front`.
+    fn reveal_browser(
+        &mut self,
+        session: &Entity<ChatSession>,
+        front: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = session.entity_id();
+        let pane = (self.panes.iter()).position(|p| p.session() == Some(session));
+        if self.browser_pane_of(session).is_some() {
+            return;
+        }
+        if self.stacked.contains_key(&id) {
+            if let Some(ix) = pane.filter(|_| front) {
+                self.show_stacked(ix, true, window, cx);
+            }
+            return;
+        }
+        match pane {
+            Some(beside) if self.browser_fits(beside) => {
+                _ = self.show_browser(session, beside, window, cx)
+            }
+            // Too narrow beside it: the page waits in a tab, the chat it works in stays.
+            Some(ix) => {
+                self.browser_of(session, window, cx);
+                self.stacked.insert(id, false);
+                match front {
+                    true => self.show_stacked(ix, true, window, cx),
+                    false => cx.notify(),
+                }
+            }
+            None => _ = self.browser_of(session, window, cx),
+        }
+    }
+
+    /// Starts the server `BROWSER` calls from agents and terminals reach (links.rs), before
+    /// they start. Without the browser in the build, links keep to the system browser.
+    pub fn serve_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::browser::BUILT {
+            return;
+        }
+        let (addr, links) = match crate::links::serve(crate::browser::token()) {
+            Ok(served) => served,
+            Err(e) => return eprintln!("wai: links cannot reach wai's browser: {e}"),
+        };
+        cx.set_global(crate::links::Links {
+            addr,
+            on: self.settings.browser.open_links,
+            workspace: cx.entity().downgrade(),
+            window: window.window_handle(),
+        });
+        cx.spawn(async move |this, cx| {
+            while let Ok(url) = links.recv().await {
+                if (this.update(cx, |_, cx| crate::links::open(url, None, cx))).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// A link opened in wai: in `session`'s page, else the focused session's, shown beside it.
+    /// False when no page can take it.
+    pub(crate) fn open_link(
+        &mut self,
+        url: &str,
+        session: Option<EntityId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let focused = match &self.panes[self.focused_pane] {
+            Pane::Browser(browser) => browser.read(cx).session.upgrade(),
+            pane => pane.session().cloned(),
+        };
+        let session = session
+            .and_then(|id| self.sessions.iter().find(|s| s.entity_id() == id).cloned())
+            .or(focused);
+        let Some(session) = session else {
+            return false;
+        };
+        let browser = self.browser_of(&session, window, cx);
+        if browser.read(cx).unavailable().is_some() {
+            return false;
+        }
+        browser.update(cx, |b, cx| b.open(url, cx));
+        // Settings and the extensions page cover the panes.
+        self.close_settings(window, cx);
+        self.leave_wide(cx);
+        self.reveal_browser(&session, true, window, cx);
+        true
     }
 
     /// `token`'s agent disconnected from its page.
@@ -4104,7 +4190,9 @@ impl Workspace {
                     Button::new(("empty-install", ix))
                         .label("How to Install")
                         .on_click(cx.listener(move |this, _, window, cx| match install {
-                            Some(url) if url.starts_with("https://") => cx.open_url(url),
+                            Some(url) if url.starts_with("https://") => {
+                                crate::links::open(url, None, cx)
+                            }
                             _ => this.open_settings(Section::Ai, None, window, cx),
                         })),
                     cx,
@@ -8923,6 +9011,31 @@ pub(crate) mod tests {
             show(&s1, cx);
             show(&s0, cx);
             assert_eq!(browser_in(&workspace, 1, cx), page);
+        }
+
+        /// Agents and terminals get `BROWSER` while links open in wai, and lose it with the
+        /// setting; a link no page can take goes to the system browser.
+        #[gpui_kit::test]
+        fn links_follow_the_setting(cx: &mut TestAppContext) {
+            let (workspace, cx) = with_sessions(1, cx);
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.serve_links(window, cx)));
+            let names = |cx: &mut VisualTestContext| {
+                cx.update(|_, cx| crate::links::env(cx).into_iter().map(|(n, _)| n))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(names(cx), ["BROWSER", "WAI_LINKS"]);
+            let opened = cx.update(|window, cx| {
+                workspace.update(cx, |w, cx| {
+                    w.open_link("https://example.com", None, window, cx)
+                })
+            });
+            assert!(!opened, "no CEF in tests: no page takes it");
+            let mut off = workspace.read_with(cx, |w, _| w.settings.clone());
+            off.browser.open_links = false;
+            cx.update(|window, cx| {
+                workspace.update(cx, |w, cx| w.apply_settings(off, Vec::new(), window, cx))
+            });
+            assert!(names(cx).is_empty());
         }
 
         #[gpui_kit::test]

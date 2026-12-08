@@ -3,14 +3,13 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, MoveDown, MoveUp};
-use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_agent::SubagentState;
 
 use super::model::{ChatItem, Said, Subagent, elapsed};
-use super::render::{output_box, tokens};
+use super::render::{markdown, output_box, tokens};
 use super::view::{ChatSession, sync_markdown};
 use crate::agents_view::{MAX_PLAN_ROWS, plan_row};
 use crate::appearance::fonts;
@@ -331,7 +330,7 @@ impl ChatSession {
                         body_rows.push(
                             div()
                                 .id(("subagent-text", k))
-                                .child(TextView::new(&md.state).style(fonts::chat_markdown(cx)))
+                                .child(markdown(&md.state, cx))
                                 // Registers the id so tests can find it.
                                 .test_support()
                                 .into_any_element(),
@@ -344,7 +343,7 @@ impl ChatSession {
                             output_box(cx)
                                 .id(("subagent-thought", k))
                                 .text_color(muted)
-                                .child(TextView::new(&md.state).style(fonts::chat_markdown(cx)))
+                                .child(markdown(&md.state, cx))
                                 .test_support()
                                 .into_any_element(),
                         );
@@ -365,7 +364,7 @@ impl ChatSession {
             .map(|md| {
                 div()
                     .id("subagent-answer")
-                    .child(TextView::new(&md.state).style(fonts::chat_markdown(cx)))
+                    .child(markdown(&md.state, cx))
                     // Registers the id so tests can find it.
                     .test_support()
             });

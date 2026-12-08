@@ -24,6 +24,7 @@ fn spawn() -> (AgentHandle, Receiver<AgentEvent>) {
     AgentHandle::spawn(AgentSpec {
         name: "claude".into(),
         command: COMMAND.into(),
+        env: Vec::new(),
     })
 }
 

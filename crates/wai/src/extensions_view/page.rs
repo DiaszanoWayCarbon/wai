@@ -329,7 +329,7 @@ fn link(id: &'static str, label: &'static str, url: String, cx: &App) -> Statefu
     .text_color(aurora::boreal(cx))
     .child(label)
     .child(Icon::new(Lucide::ExternalLink).with_size(px(11.)))
-    .on_click(move |_, _, cx| cx.open_url(&url))
+    .on_click(move |_, _, cx| crate::links::open(url.clone(), None, cx))
 }
 
 fn muted(text: &'static str, cx: &App) -> Div {

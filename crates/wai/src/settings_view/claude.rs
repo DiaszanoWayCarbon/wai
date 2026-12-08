@@ -411,7 +411,9 @@ impl SettingsView {
                 .text_color(cx.theme().link)
                 .cursor_pointer()
                 .child("Learn more about Claude Code plugins")
-                .on_click(|_, _, cx| cx.open_url("https://code.claude.com/docs/en/plugins"))
+                .on_click(|_, _, cx| {
+                    crate::links::open("https://code.claude.com/docs/en/plugins", None, cx)
+                })
                 .test_support()
         });
         let problems =

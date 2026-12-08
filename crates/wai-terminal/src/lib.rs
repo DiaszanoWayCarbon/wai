@@ -155,6 +155,7 @@ impl TerminalModel {
         shell: Option<&str>,
         cwd: &Path,
         size: GridSize,
+        env: &[(String, String)],
     ) -> anyhow::Result<(TerminalModel, async_channel::Receiver<TerminalEvent>)> {
         let pair = native_pty_system().openpty(pty_size(size))?;
         let shell = shell
@@ -165,6 +166,9 @@ impl TerminalModel {
         // cmd.exe refuses a `\\?\` cwd ("UNC paths are not supported").
         cmd.cwd(dunce::simplified(cwd));
         cmd.env("TERM", "xterm-256color");
+        for (name, value) in env {
+            cmd.env(name, value);
+        }
         let child = pair.slave.spawn_command(cmd)?;
         drop(pair.slave);
 
@@ -433,9 +437,13 @@ mod tests {
         tempfile::TempDir,
     ) {
         let dir = tempfile::tempdir().unwrap();
-        let (m, rx) =
-            TerminalModel::spawn(Some("/bin/sh"), dir.path(), GridSize { cols: 80, rows: 24 })
-                .unwrap();
+        let (m, rx) = TerminalModel::spawn(
+            Some("/bin/sh"),
+            dir.path(),
+            GridSize { cols: 80, rows: 24 },
+            &[],
+        )
+        .unwrap();
         (m, rx, dir)
     }
 

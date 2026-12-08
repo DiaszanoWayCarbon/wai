@@ -578,6 +578,7 @@ async fn connect(
     let agent = AcpAgent::new(
         AcpAgentConfig::new(found)
             .args(config.arguments().iter().cloned())
+            .envs(spec.env.iter().cloned())
             .envs(config.environment().clone()),
     );
     let updates = broker.clone();

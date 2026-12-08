@@ -10,6 +10,8 @@ pub struct AgentSpec {
     /// Split like a POSIX shell line on every platform (or a JSON `{"command", "args", "env"}`):
     /// build it with `quote`.
     pub command: String,
+    /// Set for the agent and what it runs; the command's own `env` wins.
+    pub env: Vec<(String, String)>,
 }
 
 /// `arg` single-quoted for `AgentSpec.command`: a Windows path keeps its backslashes, and a `'`

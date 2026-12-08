@@ -89,7 +89,12 @@ impl TerminalView {
 
     fn start(&mut self, cx: &mut Context<Self>) {
         self.set_title(None, cx);
-        let spawned = TerminalModel::spawn(self.shell.as_deref(), &self.cwd, self.size);
+        let spawned = TerminalModel::spawn(
+            self.shell.as_deref(),
+            &self.cwd,
+            self.size,
+            &crate::links::env(cx),
+        );
         let (model, events) = match spawned {
             Ok(spawned) => spawned,
             Err(e) => {

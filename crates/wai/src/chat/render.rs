@@ -6,7 +6,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::message_scroller::MessageScroller;
 use gpui_kit::component::select::SelectState;
-use gpui_kit::component::text::TextView;
+use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -22,6 +22,14 @@ use crate::aurora;
 use crate::workspace::{Dragged, DraggedSession};
 
 /// The balloon of a message you sent (`.me`): `vidro`, no border.
+/// Chat markdown: its links open through `links::open`, in this session's page.
+pub(super) fn markdown(state: &Entity<TextViewState>, cx: &Context<ChatSession>) -> TextView {
+    let session = cx.entity_id();
+    TextView::new(state)
+        .style(fonts::chat_markdown(cx))
+        .on_link_click(move |url, _, _, cx| crate::links::open(url.to_string(), Some(session), cx))
+}
+
 fn user_bubble(cx: &App) -> Div {
     div()
         .max_w(relative(0.78))
@@ -420,24 +428,22 @@ impl ChatSession {
                         text.unwrap_or_default().into()
                     });
                 let text = self.texts.get(&ix).map(|md| {
-                    TextView::new(&md.state)
-                        .style(fonts::chat_markdown(cx))
-                        .code_block_actions(move |block, _, cx| {
-                            h_flex()
-                                .gap_1()
-                                .children(block.lang().map(|lang| {
-                                    div()
-                                        .text_size(fonts::chat(cx, 12.))
-                                        .text_color(muted)
-                                        .child(lang.clone())
-                                }))
-                                .child(
-                                    Clipboard::new("copy-code")
-                                        .value(block.code())
-                                        .tooltip("Copy code")
-                                        .accessibility_label("Copy code"),
-                                )
-                        })
+                    markdown(&md.state, cx).code_block_actions(move |block, _, cx| {
+                        h_flex()
+                            .gap_1()
+                            .children(block.lang().map(|lang| {
+                                div()
+                                    .text_size(fonts::chat(cx, 12.))
+                                    .text_color(muted)
+                                    .child(lang.clone())
+                            }))
+                            .child(
+                                Clipboard::new("copy-code")
+                                    .value(block.code())
+                                    .tooltip("Copy code")
+                                    .accessibility_label("Copy code"),
+                            )
+                    })
                 });
                 let say = div().flex_1().min_w_0().py(px(4.)).children(text);
                 let say = say.text_color(aurora::tinta(cx));
@@ -475,7 +481,7 @@ impl ChatSession {
                         el.children(self.texts.get(&ix).map(|md| {
                             output_box(cx)
                                 .id(("thought-output", ix))
-                                .child(TextView::new(&md.state).style(fonts::chat_markdown(cx)))
+                                .child(markdown(&md.state, cx))
                                 // Registers the id so tests can find it.
                                 .test_support()
                         }))

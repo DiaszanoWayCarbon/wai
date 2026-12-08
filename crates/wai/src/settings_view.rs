@@ -39,6 +39,7 @@ pub enum Section {
     Appearance,
     Conversation,
     Terminal,
+    Browser,
     Updates,
     Extensions,
     Plugins,
@@ -59,6 +60,7 @@ impl Section {
             Section::Appearance => "Appearance",
             Section::Conversation => "Conversation",
             Section::Terminal => "Terminal",
+            Section::Browser => "Browser",
             Section::Updates => "Updates",
             Section::Extensions => "Extensions",
             Section::Plugins => "Plugins",
@@ -79,6 +81,7 @@ impl Section {
             Section::Appearance => "appearance",
             Section::Conversation => "conversation",
             Section::Terminal => "terminal",
+            Section::Browser => "browser",
             Section::Updates => "updates",
             Section::Extensions => "extensions",
             Section::Plugins => "plugins",
@@ -101,6 +104,9 @@ impl Section {
                 "What a conversation shows while the agent works. Permission cards, questions and file edits always show."
             }
             Section::Terminal => "The terminal under the panes.",
+            Section::Browser => {
+                "Where links open: from the chat, extensions, agents and terminals."
+            }
             Section::Updates => {
                 "wai checks for a new release each time it opens, downloads it in the background and installs it when you click Restart now."
             }
@@ -145,6 +151,7 @@ impl Section {
             Section::Appearance => (Pink, Lucide::Palette),
             Section::Conversation => (Blue, Lucide::MessageSquare),
             Section::Terminal => (Grey, Lucide::SquareTerminal),
+            Section::Browser => (Teal, Lucide::Globe),
             Section::Updates => (Green, Lucide::RefreshCw),
             Section::Extensions => (Orange, Lucide::Blocks),
             Section::Plugins => (Indigo, Lucide::Plug),
@@ -182,6 +189,7 @@ pub(crate) const NAV: &[(&str, &[Section])] = &[
             Section::Appearance,
             Section::Conversation,
             Section::Terminal,
+            Section::Browser,
             Section::Updates,
             Section::Extensions,
         ],
@@ -205,7 +213,7 @@ pub(crate) const NAV: &[(&str, &[Section])] = &[
 
 /// Every row with its section, the card it sits in (titled unless empty), its label and what it
 /// does: the search matches all three.
-const ROWS: [(Section, &str, &str, &str); 16] = [
+const ROWS: [(Section, &str, &str, &str); 17] = [
     (
         Section::Appearance,
         "Theme",
@@ -242,6 +250,12 @@ const ROWS: [(Section, &str, &str, &str); 16] = [
         "",
         "Shell",
         "Leave it empty for the system default.",
+    ),
+    (
+        Section::Browser,
+        "",
+        "Open links in wai",
+        "Links open in the session's page instead of the system browser. Agents and terminals started after a change follow it.",
     ),
     (
         Section::Updates,
@@ -1444,6 +1458,17 @@ impl SettingsView {
                     })),
                 cx,
             ),
+            "Open links in wai" => self.row(
+                "Open links in wai",
+                "settings-open-links",
+                Switch::new("settings-open-links-switch")
+                    .checked(self.data.settings.browser.open_links)
+                    .disabled(off)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        this.change(Change::OpenLinks(*on), cx)
+                    })),
+                cx,
+            ),
             "Version" => self.version_row(cx),
             "Diagnostics" => self.row(
                 "Diagnostics",
@@ -2409,7 +2434,15 @@ mod tests {
         let want: &[(&str, &[Section])] = &[
             (
                 "wai",
-                &[Ai, Appearance, Conversation, Terminal, Updates, Extensions],
+                &[
+                    Ai,
+                    Appearance,
+                    Conversation,
+                    Terminal,
+                    Browser,
+                    Updates,
+                    Extensions,
+                ],
             ),
             (
                 "Claude",
