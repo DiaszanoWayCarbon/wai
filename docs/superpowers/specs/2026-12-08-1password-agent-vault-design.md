@@ -1,6 +1,6 @@
 # 1Password agent vault — design
 
-Date: 2026-12-08. Status: approach A chosen by the owner, design under review.
+Date: 2026-12-08. Status: approved by the owner on 2026-12-08; plan in `docs/superpowers/plans/2026-12-08-1password-agent-vault.md`.
 
 ## Intent
 
@@ -75,7 +75,7 @@ options = "dynamic"        # or a static array of {value, label}
 - `string` and `select` values: the user settings layer, under `[extensions.settings.<ext-id>]`.
 - `secret` values: the OS credential store (Keychain on macOS, Credential Manager on Windows), service `wai`, account `<ext-id>/<key>`. Never in `settings.toml`. Uninstalling the extension deletes them.
 
-**Settings page.** One nav item per enabled extension that declares settings, under Extensions, titled with the extension's name and icon. Fields render with the existing Settings controls. A saved secret shows as masked with Replace and Clear, never the value.
+**Settings page.** One nav item per enabled extension that declares settings, under Extensions, titled with the extension's name and icon. Fields render with the existing Settings controls. A secret is never typed or shown on screen (gpui-kit has no masked input): it is saved with **Paste from clipboard**, then shows as `••••••••` with Replace (paste again) and Clear.
 
 **Protocol.**
 
@@ -83,13 +83,13 @@ options = "dynamic"        # or a static array of {value, label}
 |---|---|---|
 | `initialize` | host → ext | gains `settings: {key: value}` (secrets included, as strings; unset keys absent) |
 | `event/settings_changed` | host → ext, notification | `{settings: {...}}`, the full set, after any change |
-| `settings/options` | host → ext, request | `{key}` → `{options: [{value, label}], note?: string}`. Sent for `options = "dynamic"` selects when the section opens and after any change. `note` is one line shown under the field (status or error). No answer in 5 s: the select shows its current value only, with "Not available" |
+| `settings/options` | ext → host, request | `{key, options: [{value, label}], note?: string}` → `null`. Only for `options = "dynamic"` selects, at most 1000 options; the extension sends it after `initialize` and after each `event/settings_changed`. `note` is one line shown under the field (status or error). Until it arrives, the select shows its current value only, with "Not available". (Pushed by the extension because wai ignores the answers to its own requests today, as with `mentions/set`.) |
 
 Secrets travel only over the extension's stdin pipe, never argv or env.
 
 - An extension receives only the settings it declared, and only while it is enabled (it has the owner's consent). The consent dialog adds a line when the manifest declares settings: *Keeps the settings you enter, secrets included, and gives them to this extension*.
 - A change made while the extension is not running is saved and reaches it in the next `initialize`; `event/settings_changed` is sent only to a running process.
-- No credential store available (Linux without Secret Service): `secret` fields are disabled with "No credential store on this system". No file fallback.
+- No credential store available (Linux for now: wai uses Keychain on macOS and Credential Manager on Windows only): `secret` fields are disabled with "No credential store on this system". No file fallback.
 - An older wai refuses the 1.20 manifest with the existing "needs a newer wai" message; nothing more is needed in the index.
 
 **MCP servers.** Every MCP server of an extension with `[process]` gets `WAI_EXT_DATA` (today only `own_sessions` ones do), whether or not the process is running when the session starts, so it can find its process through a stable path in that folder.
@@ -132,8 +132,6 @@ Errors are plain sentences the agent can act on: "No vault: set one in Settings 
 
 ## Left to the builder
 
-- Credential store crate (`keyring` is the obvious one) and how a missing store degrades (Linux without Secret Service).
-- The socket mechanism on Windows.
-- How `Section` grows a dynamic per-extension variant.
-- MCP library choice for the Go server (wai-familiar's `mcp.go` is the precedent).
-- Caching vault/item lists in the process (rate limits) — only if S4 shows it is needed.
+Decided in the plan: `keyring` 3 on macOS/Windows, none on Linux; the socket is `vault.sock` opened relative to the data folder (macOS caps socket paths at 104 bytes; Go's AF_UNIX also works on Windows 10+), and a second process leaves a live owner alone and takes over once it exits; the Settings view keeps its `Section` enum and adds an optional extension page; the Go MCP server copies wai-familiar's `mcp.go`.
+
+Still open: caching vault/item lists in the process (rate limits) — only if S4 shows it is needed.
