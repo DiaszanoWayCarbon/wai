@@ -135,3 +135,14 @@ Errors are plain sentences the agent can act on: "No vault: set one in Settings 
 Decided in the plan: `keyring` 3 on macOS/Windows, none on Linux; the socket is `vault.sock` opened relative to the data folder (macOS caps socket paths at 104 bytes; Go's AF_UNIX also works on Windows 10+), and a second process leaves a live owner alone and takes over once it exits; the Settings view keeps its `Section` enum and adds an optional extension page; the Go MCP server copies wai-familiar's `mcp.go`.
 
 Still open: caching vault/item lists in the process (rate limits) — only if S4 shows it is needed.
+
+## S0 results
+
+Static check on 2026-12-08 (the live run with a real token is pending: the owner runs `/tmp/wai-1p-spike/spike` with `OP_SERVICE_ACCOUNT_TOKEN` set in their own terminal; it prints only ids, titles, URLs and `otp ok`).
+
+- SDK `github.com/1password/onepassword-sdk-go` v0.5.0. Service accounts need no cgo (cgo only for desktop-app integration). The binary is ~29 MB (the SDK embeds its core).
+- Client: `onepassword.NewClient(ctx, WithServiceAccountToken(t), WithIntegrationInfo(name, version))`; `client.Vaults()`, `client.Items()`.
+- Vaults: `List(ctx) ([]VaultOverview{ID, Title})`, `Create(ctx, VaultCreateParams{Title}) (Vault, error)`.
+- Items: `List(ctx, vaultID) ([]ItemOverview{ID, Title, Category, Websites})` (no username: one `Get` per item), `Get(ctx, vaultID, itemID) (Item, error)`, `Create(ctx, ItemCreateParams{Category: ItemCategoryLogin, VaultID, Title, Fields, Websites})`, `Put(ctx, Item)` (update a fetched item).
+- Login fields: `{ID: "username", FieldType: Text}`, `{ID: "password", FieldType: Concealed}`, TOTP `{FieldType: Totp, Value: <secret or otpauth URI>}`; the current code is `field.Details.OTP().Code`. Websites: `Website{URL, Label, AutofillBehavior}`.
+- Errors: `*RateLimitExceededError`, `*AuthExpiredError`; other failures (invalid token, network) are plain errors.
