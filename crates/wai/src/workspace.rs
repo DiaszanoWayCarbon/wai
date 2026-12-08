@@ -447,6 +447,11 @@ impl Workspace {
         window.set_window_title(&title(&project));
         let project = canonical(&project);
         let ext_host = cx.new(|_| ExtHost::new(project.clone()));
+        // A secret changed in any window: this window's extensions get it too.
+        let secrets = cx.observe_global::<crate::ext_host::ExtSecrets>(|this: &mut Self, cx| {
+            let values = this.settings.extensions.settings.clone();
+            (this.ext_host).update(cx, |h, cx| h.set_ext_settings(values, cx));
+        });
         // Its panels are sidebar tabs or panes: a shown tab that goes leaves the sessions shown, a
         // pane closes. Its agents and MCP servers follow the enabled extensions.
         let panels = cx.observe_in(&ext_host, window, |this: &mut Self, host, window, cx| {
@@ -599,6 +604,7 @@ impl Workspace {
             update_blocker: None,
             focus,
             _subscriptions: vec![
+                secrets,
                 appearance,
                 routing,
                 quit,
@@ -3970,6 +3976,8 @@ impl Workspace {
                 window.push_notification(campo::toast::warn(text, cx), cx);
                 return;
             }
+            // Every window's extensions follow (`observe_global` in `new`).
+            cx.update_global::<crate::ext_host::ExtSecrets, _>(|_, _| ());
         } else {
             let change = Change::ExtSetting {
                 ext: ext.as_str().into(),
@@ -6732,6 +6740,48 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(notify::sent(), []);
+    }
+
+    /// API 1.20: a secret pasted in one window reaches the extension every window runs.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn secret_change_reaches_every_window(cx: &mut TestAppContext) {
+        use crate::ext_host::tests::{bodies, install, log_path, logged, workspace_at};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let manifest = "id = \"vaults\"\nname = \"Vaults\"\nversion = \"1.0.0\"\n\
+            permissions = [\"process\"]\n[process]\ncommand = \"bin/run\"\n\
+            [[contributes.settings]]\nkey = \"token\"\ntype = \"secret\"\nlabel = \"Token\"\n";
+        install(tmp.path(), &config, manifest, "", "");
+        let (first, cx) = workspace_at(&config, fake_settings(""), cx);
+        let (_, second) = cx
+            .update(|_, cx| {
+                gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                    let project = std::env::temp_dir();
+                    cx.new(|cx| Workspace::new(project, fake_settings(""), None, false, window, cx))
+                })
+            })
+            .expect("open the second window");
+        second.update(cx, |w, cx| {
+            w.user_dir = config.clone();
+            w.start_extensions(cx);
+        });
+        let log = log_path(tmp.path(), "vaults");
+        logged(&log, "both windows' extensions", cx, |l| {
+            bodies(l, "initialize").len() == 2
+        });
+
+        let vaults = wai_ext::ExtId::new("vaults").unwrap();
+        first.update_in(cx, |w, window, cx| {
+            w.set_ext_setting(&vaults, "token", Some("t".into()), window, cx)
+        });
+        let lines = logged(&log, "both told", cx, |l| {
+            bodies(l, "event/settings_changed").len() == 2
+        });
+        for told in bodies(&lines, "event/settings_changed") {
+            assert_eq!(told["settings"], json!({"token": "t"}));
+        }
     }
 
     /// A state whose one session is hidden by `opener`, with `installed` extensions: launched.
