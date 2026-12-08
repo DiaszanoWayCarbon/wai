@@ -6166,6 +6166,41 @@ pub(crate) mod tests {
         assert!(status.right() < actions.left(), "{status:?} {actions:?}");
     }
 
+    /// A turn's timer stays clear of the context and cost beside it while the project name gives
+    /// way.
+    #[gpui_kit::test]
+    fn top_bar_timer_clears_the_usage(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings("--ask-permission"));
+        let session = start_now(&workspace, cx);
+        cx.simulate_input("edit");
+        cx.simulate_keystrokes("enter");
+        wait_until(cx, "needs you", |cx| {
+            session.read_with(cx, |s, _| s.model.state == TurnState::NeedsYou)
+        });
+        session.update(cx, |s, _| {
+            s.model.usage = Some(crate::chat::UsageInfo {
+                used: 196_000,
+                size: 200_000,
+                cost_usd: Some(0.15),
+            })
+        });
+        workspace.update(cx, |w, cx| {
+            w.project = std::env::temp_dir().join("x".repeat(60));
+            cx.notify();
+        });
+        for width in [1400., 1000., 800.] {
+            cx.simulate_resize(size(px(width), px(800.)));
+            cx.run_until_parked();
+            let timer = cx.debug_bounds("topbar-timer").expect("timer drawn");
+            let usage = cx.debug_bounds("topbar-usage").expect("usage drawn");
+            assert!(
+                timer.right() <= usage.left(),
+                "{width}: {timer:?} {usage:?}"
+            );
+        }
+    }
+
     /// Presses at `from` and moves 1 px: on the macOS title bar, a window move. The test
     /// window's `start_window_move` is `unimplemented!`, so a move panics.
     fn press_and_nudge(from: Point<Pixels>, cx: &mut VisualTestContext) {

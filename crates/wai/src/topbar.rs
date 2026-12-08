@@ -138,9 +138,10 @@ impl Workspace {
             .then_some(state)
             .flatten()
             .map(|(said, figure)| {
+                // Its own width: the project name gives way, the timer never slides under the usage.
                 h_flex()
-                    .flex_1()
-                    .min_w_0()
+                    .flex_grow(1.)
+                    .flex_shrink_0()
                     .h(px(34.))
                     .px(px(8.))
                     .gap(px(4.))
@@ -148,9 +149,13 @@ impl Workspace {
                         el.child(Spinner::new().xsmall().color(accent))
                     })
                     .child(div().min_w_0().truncate().child(said))
-                    .children(
-                        figure.map(|f| div().flex_none().text_color(aurora::nevoa(cx)).child(f)),
-                    )
+                    .children(figure.map(|f| {
+                        div()
+                            .flex_none()
+                            .text_color(aurora::nevoa(cx))
+                            .debug_selector(|| "topbar-timer".into())
+                            .child(f)
+                    }))
             });
         let items = self.bar_items(Bar::Top, cx);
         let drawn = (items.iter())
@@ -214,6 +219,7 @@ impl Workspace {
             .children(status)
             .children(usage.map(|(context, cost)| {
                 h_flex()
+                    .debug_selector(|| "topbar-usage".into())
                     .flex_none()
                     .gap(px(6.))
                     .pr(px(8.))
