@@ -2,7 +2,7 @@
 [tools]
 cmake = "4.5.1"
 ninja = "1.13.2"                  # CEF's cmake build (cef-dll-sys) needs it
-go = "1.22"# extensions/wai-rotinas: keep in sync with its go.mod
+go = "1.25"                       # the newest go.mod under extensions/ (wai-remoto)
 node = "22"   # crates/wai-browser/scripts/*.mjs, same as CI
 
 [env]
@@ -15,7 +15,8 @@ run = ["cargo fmt --all --check", "cargo clippy --workspace --all-targets -- -D 
 
 [tasks.test]
 description = "workspace tests, as CI"
-run = ["cargo build -p wai-agent --bin wai-fake-agent", "cargo test --workspace"]
+# 4 threads: a full parallel run can hang on macOS in a git read
+run = ["cargo build -p wai-agent --bin wai-fake-agent", "cargo test --workspace -- --test-threads=4"]
 
 [tasks.cef]
 description = "fetch the CEF build into CEF_PATH"
