@@ -460,6 +460,8 @@ impl Workspace {
             }
             this.close_gone_panels(&live, window, cx);
             this.sync_contributions(cx);
+            // A dynamic select's options came, or an extension stopped: its page follows.
+            this.sync_settings_view(cx);
             this.unhide_orphans(cx);
             let mentions = host.read(cx).mentions();
             if mentions != this.ext_mentions {
@@ -3727,6 +3729,7 @@ impl Workspace {
             update: self.update.clone(),
             update_blocker: self.update_blocker.clone(),
             themes_dir: self.user_dir.join("themes"),
+            ext_pages: (self.ext_host.read(cx)).setting_pages(crate::ext_host::secrets(cx)),
             agents: self.agent_rows(cx),
             project_default: wai_settings::project_default_agent(&self.project)
                 .filter(|p| Some(p) == self.settings.default_agent.as_ref()),
@@ -3892,6 +3895,9 @@ impl Workspace {
                 SettingsEvent::ToggleMcp { name, on } => {
                     this.toggle_mcp(name.clone(), *on, window, cx)
                 }
+                SettingsEvent::ExtSetting { ext, key, value } => {
+                    this.set_ext_setting(ext, key, value.clone(), window, cx)
+                }
             },
         )
         .detach();
@@ -3924,15 +3930,69 @@ impl Workspace {
                 self.edits.push(approval.clone());
                 self.ask_approval(vec![approval], window, cx);
             }
-            None => self.write_setting(&change, window, cx),
+            None => {
+                self.write_setting(&change, window, cx);
+            }
         }
     }
 
-    fn write_setting(&self, change: &Change, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(e) = write_change(&self.user_dir, change) {
+    /// Whether it was written.
+    fn write_setting(&self, change: &Change, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let written = write_change(&self.user_dir, change);
+        if let Err(e) = &written {
             let text = format!("Could not save settings: {e}");
             window.push_notification(campo::toast::warn(text, cx), cx);
         }
+        written.is_ok()
+    }
+
+    /// API 1.20: a secret goes to the credential store, any other declared key to settings.toml;
+    /// a key the enabled extension does not declare is dropped. The extension gets the new values.
+    fn set_ext_setting(
+        &mut self,
+        ext: &ExtId,
+        key: &str,
+        value: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(secret) = self.ext_host.read(cx).is_secret(ext, key) else {
+            return;
+        };
+        if secret {
+            let store = crate::ext_host::secrets(cx);
+            let done = match &value {
+                Some(v) => store.set(ext.as_str(), key, v),
+                None => store.delete(ext.as_str(), key),
+            };
+            if let Err(e) = done {
+                let text = format!("Could not save the secret: {e}");
+                window.push_notification(campo::toast::warn(text, cx), cx);
+                return;
+            }
+        } else {
+            let change = Change::ExtSetting {
+                ext: ext.as_str().into(),
+                key: key.into(),
+                value: value.clone(),
+            };
+            if !self.write_setting(&change, window, cx) {
+                return;
+            }
+            // The watcher reloads the file later; the extension and the page follow now.
+            let saved = &mut self.settings.extensions.settings;
+            let table = saved.entry(ext.as_str().into()).or_default();
+            match value {
+                Some(v) => table.insert(key.into(), v),
+                None => table.remove(key),
+            };
+            if table.is_empty() {
+                saved.remove(ext.as_str());
+            }
+        }
+        let values = self.settings.extensions.settings.clone();
+        (self.ext_host).update(cx, |h, cx| h.set_ext_settings(values, cx));
+        self.sync_settings_view(cx);
     }
 
     /// The settings screen follows `self.settings`. Its "Choose an AI" notice goes once one is

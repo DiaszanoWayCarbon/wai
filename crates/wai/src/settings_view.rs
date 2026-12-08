@@ -17,10 +17,11 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_ext::panel::{Pick, Tone};
-use wai_ext::{ExtId, SettingOption, SettingSpec};
+use wai_ext::{ExtId, SelectOptions, SettingKind, SettingOption, SettingSpec};
 use wai_settings::claude::{ClaudeData, Stamp};
 use wai_settings::{
     Change, FontKey, Processing, SeenModel, Settings, ThemeChoice, agent_label, builtin,
+    clean_secret,
 };
 
 use crate::appearance::catalog::ThemeCatalog;
@@ -458,10 +459,6 @@ fn warning(row: &AgentRow) -> Option<&'static str> {
 
 /// API 1.20: an enabled extension's settings page.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the settings page draws it (Task 5)")
-)]
 pub struct ExtPage {
     pub id: ExtId,
     pub name: String,
@@ -474,10 +471,6 @@ pub struct ExtPage {
 
 /// One declared setting. A secret's value is never here: `saved` says whether one is stored.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the settings page draws it (Task 5)")
-)]
 pub struct ExtField {
     pub spec: SettingSpec,
     /// The saved value of a string or select.
@@ -503,6 +496,8 @@ pub struct SettingsData {
     pub update_blocker: Option<String>,
     /// Where user theme files go: shown in Appearance.
     pub themes_dir: PathBuf,
+    /// API 1.20: a page per enabled extension that declares settings.
+    pub ext_pages: Vec<ExtPage>,
 }
 
 pub enum SettingsEvent {
@@ -532,6 +527,12 @@ pub enum SettingsEvent {
     ToggleMcp {
         name: String,
         on: bool,
+    },
+    /// An extension setting: `None` clears it. A secret goes to the credential store.
+    ExtSetting {
+        ext: ExtId,
+        key: String,
+        value: Option<String>,
     },
 }
 
@@ -623,6 +624,41 @@ fn model_choices(row: &AgentRow) -> Vec<ModelChoice> {
         .collect()
 }
 
+/// An option of an extension's select: its value, shown by its label.
+#[derive(Clone)]
+struct ExtChoice(SettingOption);
+
+impl SelectItem for ExtChoice {
+    type Value = String;
+
+    fn title(&self) -> SharedString {
+        self.0.label.clone().into()
+    }
+
+    fn value(&self) -> &String {
+        &self.0.value
+    }
+}
+
+/// A select's options and the note under it: the pushed ones, else the declared ones. The saved
+/// value is listed even when they lack it (a deleted vault still shows which one is set).
+fn ext_choices(field: &ExtField) -> (Vec<ExtChoice>, Option<String>) {
+    let (mut options, note) = match (&field.options, &field.spec.kind) {
+        (Some((options, note)), _) => (options.clone(), note.clone()),
+        (None, SettingKind::Select(SelectOptions::Static(options))) => (options.clone(), None),
+        (None, _) => (Vec::new(), Some("Not available".into())),
+    };
+    if let Some(value) = &field.value
+        && !options.iter().any(|o| &o.value == value)
+    {
+        options.push(SettingOption {
+            value: value.clone(),
+            label: value.clone(),
+        });
+    }
+    (options.into_iter().map(ExtChoice).collect(), note)
+}
+
 pub struct SettingsView {
     section: Section,
     /// Takes the focus when the view opens and on Esc; the page closes on Esc.
@@ -663,6 +699,13 @@ pub struct SettingsView {
     mcp_check: claude::McpCheck,
     /// Groups the user flipped from their default (open or closed), per page.
     toggled: HashSet<(Section, String)>,
+    /// The extension page shown instead of `section`.
+    ext_page: Option<ExtId>,
+    /// Per extension and key: its select or text field.
+    ext_selects: BTreeMap<(String, String), Entity<SelectState<Vec<ExtChoice>>>>,
+    ext_inputs: BTreeMap<(String, String), Entity<InputState>>,
+    /// The text fields of `ext_inputs` that hold edits not committed yet.
+    ext_editing: HashSet<(String, String)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -776,6 +819,10 @@ impl SettingsView {
             busy: false,
             mcp_check: Default::default(),
             toggled: HashSet::new(),
+            ext_page: None,
+            ext_selects: BTreeMap::new(),
+            ext_inputs: BTreeMap::new(),
+            ext_editing: HashSet::new(),
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -792,6 +839,7 @@ impl SettingsView {
     /// Shows `section`'s page with an empty search.
     pub fn show(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
         self.section = section;
+        self.ext_page = None;
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         cx.notify();
     }
@@ -1085,6 +1133,111 @@ impl SettingsView {
         {
             let text = row.command.clone();
             (self.command).update(cx, |i, cx| i.set_value(text, window, cx));
+        }
+        self.sync_ext(window, cx);
+    }
+
+    /// Says an extension setting changed, unless the file is broken (as `change`).
+    fn ext_change(
+        &mut self,
+        ext: ExtId,
+        key: String,
+        value: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.data.error.is_none() {
+            cx.emit(SettingsEvent::ExtSetting { ext, key, value });
+        }
+    }
+
+    /// The saved value of a string or select.
+    fn ext_value(&self, ext: &ExtId, key: &str) -> Option<String> {
+        let page = self.data.ext_pages.iter().find(|p| &p.id == ext)?;
+        let field = page.fields.iter().find(|f| f.spec.key == key)?;
+        field.value.clone()
+    }
+
+    fn commit_ext(&mut self, ext: &ExtId, key: &str, cx: &mut Context<Self>) {
+        let at = (ext.as_str().to_string(), key.to_string());
+        if !self.ext_editing.remove(&at) {
+            return;
+        }
+        let Some(input) = self.ext_inputs.get(&at) else {
+            return;
+        };
+        let text = input.read(cx).value().trim().to_string();
+        let value = (!text.is_empty()).then_some(text);
+        if value != self.ext_value(ext, key) {
+            self.ext_change(ext.clone(), key.to_string(), value, cx);
+        }
+    }
+
+    /// Each select and text field of the extension pages shows the saved value; they are made
+    /// the first time a page lists them.
+    fn sync_ext(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for page in self.data.ext_pages.clone() {
+            for field in &page.fields {
+                let at = (page.id.as_str().to_string(), field.spec.key.clone());
+                let (ext, key) = (page.id.clone(), field.spec.key.clone());
+                let value = field.value.clone().unwrap_or_default();
+                match field.spec.kind {
+                    SettingKind::Select(_) => {
+                        let (items, _) = ext_choices(field);
+                        let select = match self.ext_selects.get(&at) {
+                            Some(select) => select.clone(),
+                            None => {
+                                let select =
+                                    cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+                                self._subscriptions.push(cx.subscribe(
+                                    &select,
+                                    move |this, _, event: &SelectEvent<Vec<ExtChoice>>, cx| {
+                                        let SelectEvent::Confirm(Some(v)) = event else {
+                                            return;
+                                        };
+                                        if this.ext_value(&ext, &key).as_ref() != Some(v) {
+                                            let (ext, key) = (ext.clone(), key.clone());
+                                            this.ext_change(ext, key, Some(v.clone()), cx);
+                                        }
+                                    },
+                                ));
+                                self.ext_selects.insert(at, select.clone());
+                                select
+                            }
+                        };
+                        select.update(cx, |s, cx| {
+                            s.set_items(items, window, cx);
+                            s.set_selected_value(&value, window, cx);
+                        });
+                    }
+                    SettingKind::String => {
+                        let input = match self.ext_inputs.get(&at) {
+                            Some(input) => input.clone(),
+                            None => {
+                                let input = cx.new(|cx| InputState::new(window, cx));
+                                let mark = at.clone();
+                                self._subscriptions.push(cx.subscribe(
+                                    &input,
+                                    move |this, _, event: &InputEvent, cx| match event {
+                                        InputEvent::Change => {
+                                            this.ext_editing.insert(mark.clone());
+                                        }
+                                        InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                                            this.commit_ext(&ext, &key, cx)
+                                        }
+                                        _ => {}
+                                    },
+                                ));
+                                self.ext_inputs.insert(at.clone(), input.clone());
+                                input
+                            }
+                        };
+                        if !self.ext_editing.contains(&at) {
+                            input.update(cx, |i, cx| i.set_value(value, window, cx));
+                        }
+                    }
+                    SettingKind::Secret => {}
+                }
+            }
         }
     }
 
@@ -1778,6 +1931,161 @@ impl SettingsView {
             .test_support()
             .into_any_element()
     }
+
+    /// An extension page's nav row: its first panel's icon (else the Extensions tile) and name.
+    fn ext_nav_item(&self, page: &ExtPage, selected: bool, cx: &mut Context<Self>) -> AnyElement {
+        let (on, boreal, hover) = (
+            aurora::on_boreal(cx),
+            aurora::boreal(cx),
+            cx.theme().list_hover,
+        );
+        let tile = match &page.icon {
+            Some(PanelIcon::Lucide(icon)) => campo::tile(campo::Tile::Orange, *icon, cx),
+            // As `campo::tile`, with the extension's own glyph.
+            Some(PanelIcon::Svg(path)) => div()
+                .flex_none()
+                .size(px(24.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .bg(campo::Tile::Orange.color(cx))
+                .child(
+                    svg()
+                        .external_path(path.clone())
+                        .size(px(14.))
+                        .text_color(aurora::noite(cx)),
+                ),
+            None => campo::tile(campo::Tile::Orange, Lucide::Blocks, cx),
+        };
+        let id = page.id.clone();
+        h_flex()
+            .id(ElementId::Name(
+                format!("settings-nav-ext-{}", page.id.as_str()).into(),
+            ))
+            .aria_label(page.name.clone())
+            .h(px(32.))
+            .px(px(8.))
+            .gap_2()
+            .items_center()
+            .rounded(px(8.))
+            .cursor_pointer()
+            .text_size(fonts::ui(cx, 13.))
+            .text_color(if selected { on } else { aurora::tinta(cx) })
+            .when(selected, |el| el.bg(boreal))
+            .when(!selected, |el| el.hover(move |el| el.bg(hover)))
+            .child(tile)
+            .child(div().flex_1().min_w_0().child(page.name.clone()))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.ext_page = Some(id.clone());
+                this.search.update(cx, |s, cx| s.set_value("", window, cx));
+                cx.notify();
+            }))
+            .test_support()
+            .into_any_element()
+    }
+
+    /// An extension's page: a row per declared setting. A secret is never on screen: Paste puts
+    /// the clipboard's text in the credential store, and a saved one shows as a mask.
+    fn ext_page_body(&self, page: &ExtPage, cx: &mut Context<Self>) -> Div {
+        let off = self.data.error.is_some();
+        let muted = cx.theme().muted_foreground;
+        let rows = page.fields.iter().map(|f| {
+            let spec = &f.spec;
+            let id = format!("settings-ext-{}-{}", page.id.as_str(), spec.key);
+            let (control, note) = match &spec.kind {
+                SettingKind::Select(_) => {
+                    let at = (page.id.as_str().to_string(), spec.key.clone());
+                    let control = (self.ext_selects.get(&at)).map(|s| {
+                        field(popup(Select::new(s).small().disabled(off), cx)).into_any_element()
+                    });
+                    (control, ext_choices(f).1)
+                }
+                SettingKind::String => {
+                    let at = (page.id.as_str().to_string(), spec.key.clone());
+                    let control = (self.ext_inputs.get(&at)).map(|i| {
+                        field(campo::field(Input::new(i).small().disabled(off), false, cx))
+                            .into_any_element()
+                    });
+                    (control, None)
+                }
+                SettingKind::Secret => {
+                    let off = off || !page.store;
+                    let paste = |label: &str, button: &str, cx: &mut Context<Self>| {
+                        let (ext, key) = (page.id.clone(), spec.key.clone());
+                        pill_button(
+                            Button::new(SharedString::from(format!("{id}-{button}"))),
+                            cx,
+                        )
+                        .small()
+                        .label(label.to_string())
+                        .disabled(off)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let text = cx.read_from_clipboard().and_then(|c| c.text());
+                            if let Some(value) = text.as_deref().and_then(clean_secret) {
+                                this.ext_change(ext.clone(), key.clone(), Some(value), cx);
+                            }
+                        }))
+                    };
+                    let control = match f.saved {
+                        false => h_flex().child(paste("Paste from clipboard", "paste", cx)),
+                        true => {
+                            let (ext, key) = (page.id.clone(), spec.key.clone());
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .id(ElementId::Name(format!("{id}-mask").into()))
+                                        .aria_label("Saved")
+                                        .text_color(muted)
+                                        .child("••••••••")
+                                        .test_support(),
+                                )
+                                .child(paste("Replace", "replace", cx))
+                                .child(
+                                    pill_button(
+                                        Button::new(SharedString::from(format!("{id}-clear"))),
+                                        cx,
+                                    )
+                                    .small()
+                                    .label("Clear")
+                                    .disabled(off)
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.ext_change(ext.clone(), key.clone(), None, cx)
+                                        },
+                                    )),
+                                )
+                        }
+                    };
+                    let note = (!page.store).then(|| "No credential store on this system".into());
+                    (Some(control.into_any_element()), note)
+                }
+            };
+            let note = note.map(|note: String| {
+                div()
+                    .id(ElementId::Name(format!("{id}-note").into()))
+                    .aria_label(note.clone())
+                    .text_size(fonts::ui(cx, 12.))
+                    .text_color(muted)
+                    .child(note)
+                    .test_support()
+            });
+            let hint = spec.description.clone().map(SharedString::from);
+            let left = v_flex()
+                .gap(px(2.))
+                .child(named(spec.label.clone(), hint, "", cx))
+                .children(note);
+            div().child(
+                setting(left, div().children(control))
+                    .id(ElementId::Name(id.into()))
+                    .test_support(),
+            )
+        });
+        let rows: Vec<_> = rows.collect();
+        titled("", card(rows, cx), None, cx)
+    }
 }
 
 /// Whether the AI page's file row answers a lowercase `query`.
@@ -1810,6 +2118,11 @@ impl Render for SettingsView {
             true => self.section,
             false => found.first().map_or(self.section, |(s, _)| *s),
         };
+        // An extension's page, shown instead of the section; not searched.
+        let ext_shown = (self.ext_page.as_ref())
+            .filter(|_| !searching)
+            .and_then(|id| self.data.ext_pages.iter().find(|p| &p.id == id))
+            .cloned();
         let mut nav = Vec::new();
         for (label, sections) in NAV {
             let mut items = Vec::new();
@@ -1822,7 +2135,14 @@ impl Render for SettingsView {
                     // ponytail: counts show only while searching; the page lists its own rows.
                     false => None,
                 };
-                items.push(self.nav_item(s, s == section, count, cx));
+                let selected = s == section && ext_shown.is_none();
+                items.push(self.nav_item(s, selected, count, cx));
+                if s == Section::Extensions && !searching {
+                    for page in self.data.ext_pages.clone() {
+                        let selected = ext_shown.as_ref().is_some_and(|p| p.id == page.id);
+                        items.push(self.ext_nav_item(&page, selected, cx));
+                    }
+                }
             }
             if items.is_empty() {
                 continue;
@@ -1864,9 +2184,12 @@ impl Render for SettingsView {
                 "Showing matches for \u{201c}{}\u{201d} across all pages.",
                 query
             ),
+            false if ext_shown.is_some() => "What this extension lets you set. Secrets go to \
+                the system's credential store, never to settings.toml."
+                .to_string(),
             false => section.description().to_string(),
         };
-        let actions = (!searching)
+        let actions = (!searching && ext_shown.is_none())
             .then(|| self.claude_actions(section, cx))
             .flatten();
         let lead = h_flex()
@@ -1908,10 +2231,16 @@ impl Render for SettingsView {
                         .child(self.page(s, &query, cx))
                 })
                 .collect(),
-            false => vec![self.page(section, "", cx)],
+            false => match &ext_shown {
+                Some(page) => vec![self.ext_page_body(page, cx)],
+                None => vec![self.page(section, "", cx)],
+            },
         };
         let title = match (searching, total) {
-            (false, _) => section.title().to_string(),
+            (false, _) => match &ext_shown {
+                Some(page) => page.name.clone(),
+                None => section.title().to_string(),
+            },
             (true, 1) => "1 setting matches".to_string(),
             (true, n) => format!("{n} settings match"),
         };
@@ -2079,7 +2408,10 @@ mod tests {
     use gpui_kit::component::ActiveTheme as _;
     use gpui_kit::component::select::{SelectDelegate, SelectState};
     use gpui_kit::component::{IndexPath, ThemeMode};
-    use gpui_kit::{point, px};
+    use gpui_kit::{ClipboardItem, point, px};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use wai_ext::SettingOption;
 
     fn settings_ws(
         cx: &mut TestAppContext,
@@ -2108,6 +2440,7 @@ mod tests {
             update: crate::update::UpdateStatus::Idle,
             update_blocker: None,
             themes_dir: Default::default(),
+            ext_pages: Vec::new(),
         }
     }
 
@@ -2982,5 +3315,240 @@ mod tests {
         let input = settings.read_with(cx, |v, _| v.font_inputs[1].clone());
         assert_eq!(input.read_with(cx, |i, _| i.value().to_string()), "18");
         assert_eq!(ui_size(cx).0, 18.);
+    }
+
+    // API 1.20: an extension's own page.
+
+    const VAULTS: &str = "id = \"wai-1password\"\nname = \"1Password\"\nversion = \"0.2.0\"\n\
+        [[contributes.settings]]\nkey = \"vault\"\ntype = \"select\"\nlabel = \"Vault\"\n\
+        options = \"dynamic\"\n\
+        [[contributes.settings]]\nkey = \"account\"\ntype = \"string\"\nlabel = \"Account\"\n\
+        [[contributes.settings]]\nkey = \"token\"\ntype = \"secret\"\nlabel = \"Token\"\n";
+
+    fn ext_field(key: &str, value: Option<&str>, saved: bool) -> super::ExtField {
+        let manifest = wai_ext::parse_manifest(VAULTS, std::path::Path::new("/x")).unwrap();
+        let spec = manifest
+            .contributes
+            .settings
+            .into_iter()
+            .find(|s| s.key == key);
+        super::ExtField {
+            spec: spec.unwrap(),
+            value: value.map(Into::into),
+            saved,
+            options: None,
+        }
+    }
+
+    fn ext_page(fields: Vec<super::ExtField>, store: bool) -> super::ExtPage {
+        super::ExtPage {
+            id: wai_ext::ExtId::new("wai-1password").unwrap(),
+            name: "1Password".into(),
+            icon: None,
+            fields,
+            store,
+        }
+    }
+
+    /// The settings screen showing `pages` (not the host's: none is installed).
+    fn ext_open(
+        pages: Vec<super::ExtPage>,
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<Workspace>,
+        &mut VisualTestContext,
+        Entity<SettingsView>,
+    ) {
+        let (workspace, cx, _dir) = settings_ws(cx);
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(Section::Ai, None, window, cx)
+        });
+        let view = view(&workspace, cx);
+        let mut shown = data(None);
+        shown.ext_pages = pages;
+        view.update(cx, |v, cx| v.set(shown, cx));
+        cx.run_until_parked();
+        (workspace, cx, view)
+    }
+
+    /// The settings screen of a workspace whose host has the 1Password extension enabled.
+    fn ext_ws(
+        cx: &mut TestAppContext,
+    ) -> (Entity<Workspace>, &mut VisualTestContext, tempfile::TempDir) {
+        let (workspace, cx, dir) = settings_ws(cx);
+        let installed = wai_ext::Installed {
+            manifest: wai_ext::parse_manifest(VAULTS, dir.path()).unwrap(),
+            dir: dir.path().join("ext"),
+            data: dir.path().join("data"),
+            enabled: true,
+            granted: Vec::new(),
+        };
+        workspace.update(cx, |w, cx| {
+            (w.ext_host).update(cx, |h, cx| h.sync(&[installed], cx))
+        });
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(Section::Ai, None, window, cx)
+        });
+        cx.run_until_parked();
+        (workspace, cx, dir)
+    }
+
+    fn snapshot(id: &str, cx: &mut VisualTestContext) -> Option<gpui_kit::test::ElementSnapshot> {
+        let id = gpui_kit::ElementId::Name(id.to_string().into());
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find(id)
+        })
+    }
+
+    /// Key and value of each `ExtSetting` event seen.
+    type ExtEvents = Rc<RefCell<Vec<(String, Option<String>)>>>;
+
+    /// The `ExtSetting` events `view` emits from now on.
+    fn ext_events(view: &Entity<SettingsView>, cx: &mut VisualTestContext) -> ExtEvents {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let sink = seen.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(view, move |_, event: &super::SettingsEvent, _| {
+                if let super::SettingsEvent::ExtSetting { key, value, .. } = event {
+                    sink.borrow_mut().push((key.clone(), value.clone()));
+                }
+            })
+            .detach()
+        });
+        seen
+    }
+
+    #[gpui_kit::test]
+    fn ext_page_listed_after_extensions(cx: &mut TestAppContext) {
+        let page = ext_page(vec![ext_field("vault", None, false)], true);
+        let (_ws, cx, view) = ext_open(vec![page], cx);
+        let item = snapshot("settings-nav-ext-wai-1password", cx).expect("the page's nav item");
+        assert_eq!(item.label(), Some("1Password"));
+        let y = |id, cx: &mut VisualTestContext| snapshot(id, cx).unwrap().bounds().origin.y;
+        let (before, after) = (
+            y("settings-nav-extensions", cx),
+            y("settings-nav-plugins", cx),
+        );
+        let at = item.bounds().origin.y;
+        assert!(before < at && at < after, "{before:?} {at:?} {after:?}");
+
+        click("settings-nav-ext-wai-1password", cx);
+        assert!(snapshot("settings-ext-wai-1password-vault", cx).is_some());
+        click("settings-nav-terminal", cx);
+        assert!(snapshot("settings-ext-wai-1password-vault", cx).is_none());
+
+        view.update(cx, |v, cx| v.set(data(None), cx));
+        assert!(snapshot("settings-nav-ext-wai-1password", cx).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn secret_field_shows_mask_only(cx: &mut TestAppContext) {
+        let page = ext_page(vec![ext_field("token", None, true)], true);
+        let (_ws, cx, view) = ext_open(vec![page], cx);
+        click("settings-nav-ext-wai-1password", cx);
+        let events = ext_events(&view, cx);
+        let mask = snapshot("settings-ext-wai-1password-token-mask", cx).expect("the mask");
+        assert_eq!(mask.label(), Some("Saved"));
+        assert!(snapshot("settings-ext-wai-1password-token-replace", cx).is_some());
+        assert!(snapshot("settings-ext-wai-1password-token-paste", cx).is_none());
+
+        click("settings-ext-wai-1password-token-clear", cx);
+        assert_eq!(*events.borrow(), [("token".to_string(), None)]);
+    }
+
+    #[gpui_kit::test]
+    fn paste_saves_trimmed_secret(cx: &mut TestAppContext) {
+        let (_ws, cx, dir) = ext_ws(cx);
+        click("settings-nav-ext-wai-1password", cx);
+        cx.write_to_clipboard(ClipboardItem::new_string(" ops_x\n".into()));
+        click("settings-ext-wai-1password-token-paste", cx);
+        cx.update(|_, cx| {
+            let saved = crate::ext_host::secrets(cx).get("wai-1password", "token");
+            assert_eq!(saved.as_deref(), Some("ops_x"));
+        });
+        let text = std::fs::read_to_string(dir.path().join("settings.toml")).unwrap_or_default();
+        assert!(!text.contains("token") && !text.contains("ops_x"), "{text}");
+        assert!(snapshot("settings-ext-wai-1password-token-mask", cx).is_some());
+    }
+
+    #[gpui_kit::test]
+    fn dynamic_select_keeps_unknown_value(cx: &mut TestAppContext) {
+        let mut vault = ext_field("vault", Some("v9"), true);
+        let dev = SettingOption {
+            value: "1".into(),
+            label: "Dev".into(),
+        };
+        vault.options = Some((vec![dev], Some("Connected".into())));
+        let titles = |field: &super::ExtField| {
+            let (items, note) = super::ext_choices(field);
+            let titles: Vec<String> = items.iter().map(|i| i.title().to_string()).collect();
+            (titles, note)
+        };
+        assert_eq!(
+            titles(&vault),
+            (vec!["Dev".into(), "v9".into()], Some("Connected".into()))
+        );
+        let unsent = ext_field("vault", Some("v9"), true);
+        assert_eq!(
+            titles(&unsent),
+            (vec!["v9".into()], Some("Not available".into()))
+        );
+
+        let (_ws, cx, view) = ext_open(vec![ext_page(vec![vault], true)], cx);
+        click("settings-nav-ext-wai-1password", cx);
+        let key = ("wai-1password".to_string(), "vault".to_string());
+        let select = view.read_with(cx, |v, _| v.ext_selects[&key].clone());
+        let picked = select.read_with(cx, |s, _| s.selected_value().cloned());
+        assert_eq!(picked.as_deref(), Some("v9"));
+        let note = snapshot("settings-ext-wai-1password-vault-note", cx).expect("the note");
+        assert_eq!(note.label(), Some("Connected"));
+    }
+
+    #[gpui_kit::test]
+    fn no_store_disables_secret(cx: &mut TestAppContext) {
+        let page = ext_page(vec![ext_field("token", None, false)], false);
+        let (_ws, cx, _view) = ext_open(vec![page], cx);
+        click("settings-nav-ext-wai-1password", cx);
+        let paste = snapshot("settings-ext-wai-1password-token-paste", cx).expect("Paste");
+        assert_eq!(paste.disabled(), Some(true));
+        let note = snapshot("settings-ext-wai-1password-token-note", cx).expect("the note");
+        assert_eq!(note.label(), Some("No credential store on this system"));
+    }
+
+    #[gpui_kit::test]
+    fn select_change_reaches_extension(cx: &mut TestAppContext) {
+        let (workspace, cx, dir) = ext_ws(cx);
+        click("settings-nav-ext-wai-1password", cx);
+        let view = view(&workspace, cx);
+        let key = ("wai-1password".to_string(), "vault".to_string());
+        let select = view.read_with(cx, |v, _| v.ext_selects[&key].clone());
+        select.update(cx, |_, cx| {
+            cx.emit(SelectEvent::Confirm(Some("1".to_string())))
+        });
+        cx.run_until_parked();
+        let text = std::fs::read_to_string(dir.path().join("settings.toml")).unwrap();
+        assert_eq!(text, "[extensions.settings.wai-1password]\nvault = \"1\"\n");
+        let given = workspace.read_with(cx, |w, cx| w.ext_host.read(cx).values.clone());
+        assert_eq!(given["wai-1password"]["vault"], "1");
+    }
+
+    /// A string field is said on Enter, trimmed.
+    #[gpui_kit::test]
+    fn string_field_saves_on_enter(cx: &mut TestAppContext) {
+        let page = ext_page(vec![ext_field("account", None, false)], true);
+        let (_ws, cx, view) = ext_open(vec![page], cx);
+        click("settings-nav-ext-wai-1password", cx);
+        let events = ext_events(&view, cx);
+        let key = ("wai-1password".to_string(), "account".to_string());
+        let input = view.read_with(cx, |v, _| v.ext_inputs[&key].clone());
+        input.update_in(cx, |s, window, cx| s.focus(window, cx));
+        cx.simulate_input(" me ");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(
+            *events.borrow(),
+            [("account".to_string(), Some("me".to_string()))]
+        );
     }
 }

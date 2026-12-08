@@ -232,7 +232,7 @@ pub struct ExtHost {
     /// The enabled extensions, in the order of the list `sync` got: their contributions.
     enabled: Vec<Installed>,
     /// `[extensions.settings]`: extension id → key → value (secrets are in `secrets`).
-    values: BTreeMap<String, BTreeMap<String, String>>,
+    pub(crate) values: BTreeMap<String, BTreeMap<String, String>>,
     /// The last `event/session_focused`, sent again to an extension that starts. Set while the
     /// workspace renders, so not through an update.
     focused: RefCell<Option<(Option<String>, Option<String>)>>,
@@ -631,10 +631,6 @@ impl ExtHost {
 
     /// One page per enabled extension that declares settings, in the list's order. A secret's
     /// value never leaves the store: its field says only whether one is saved.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the settings page draws it (Task 5)")
-    )]
     pub fn setting_pages(&self, secrets: &Secrets) -> Vec<ExtPage> {
         let declaring =
             (self.enabled.iter()).filter(|i| !i.manifest.contributes.settings.is_empty());
@@ -668,6 +664,13 @@ impl ExtHost {
             }
         });
         pages.collect()
+    }
+
+    /// Whether enabled extension `ext` declares `key` a secret; `None` when it does not declare it.
+    pub fn is_secret(&self, ext: &ExtId, key: &str) -> Option<bool> {
+        let i = self.enabled.iter().find(|i| &i.manifest.id == ext)?;
+        let spec = (i.manifest.contributes.settings.iter()).find(|s| s.key == key)?;
+        Some(spec.kind == SettingKind::Secret)
     }
 
     pub fn status(&self, id: &ExtId) -> Option<&ExtStatus> {
