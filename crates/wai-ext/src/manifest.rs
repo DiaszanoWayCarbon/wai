@@ -105,6 +105,8 @@ pub struct Contributes {
     pub panels: Vec<PanelSpec>,
     pub items: Vec<ItemSpec>,
     pub themes: Vec<String>,
+    /// API 1.21: VS Code icon-theme `.json` files, for the file icons in Files and Search.
+    pub icon_themes: Vec<String>,
     /// API 1.20: what the owner sets in Settings > <extension>.
     pub settings: Vec<SettingSpec>,
 }
@@ -170,7 +172,7 @@ pub struct McpServerSpec {
 
 /// The extension API this wai speaks: `initialize` sends it, and a manifest's `api` may not be
 /// newer.
-pub const API: &str = "1.20";
+pub const API: &str = "1.21";
 
 pub const MAX_ITEMS: usize = 3;
 
@@ -406,6 +408,8 @@ struct RawContributes {
     items: Vec<ItemSpec>,
     #[serde(default)]
     themes: Vec<String>,
+    #[serde(default)]
+    icon_themes: Vec<String>,
     #[serde(default)]
     settings: Vec<RawSetting>,
 }
@@ -761,6 +765,7 @@ pub fn parse_manifest(text: &str, _ext_dir: &Path) -> Result<Manifest, ManifestE
             panels: c.panels,
             items: c.items,
             themes: c.themes,
+            icon_themes: c.icon_themes,
             settings,
         },
     })

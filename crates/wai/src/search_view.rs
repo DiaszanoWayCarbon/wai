@@ -14,7 +14,7 @@ use gpui_kit::*;
 use wai_project::{MAX_MATCHES, Match, SearchHandle, SearchQuery, search_in};
 
 use crate::appearance::fonts;
-use crate::files::file_icon;
+use crate::files::file_mark;
 use crate::workspace::folder_name;
 use crate::{aurora, campo, sidebar};
 
@@ -267,11 +267,7 @@ impl SearchView {
                     .id(("search-file", ix))
                     .pl(px(8.))
                     .child(Icon::new(chevron).with_size(px(12.)).text_color(muted))
-                    .child(
-                        Icon::new(file_icon(&name))
-                            .with_size(px(14.))
-                            .text_color(muted),
-                    )
+                    .child(file_mark(&name, muted, cx))
                     .child(
                         h_flex()
                             .flex_1()

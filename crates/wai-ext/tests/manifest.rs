@@ -30,6 +30,7 @@ fn parses_full_manifest() {
     assert_eq!(c.panels[0].id, "main");
     assert_eq!(c.claude_plugins, ["plug-a"]);
     assert_eq!(c.themes, ["themes/dark.json"]);
+    assert_eq!(c.icon_themes, ["icons/material.json"]);
     assert_eq!(
         m.requires.claude_plugins,
         [RequiredPlugin {
@@ -430,17 +431,18 @@ fn api_versions() {
     assert!(with_api("\"1.18\"", "").is_ok());
     assert!(with_api("\"1.19\"", "").is_ok());
     assert!(with_api("\"1.20\"", "").is_ok());
-    let newer = with_api("\"1.21\"", "").unwrap_err();
+    assert!(with_api("\"1.21\"", "").is_ok());
+    let newer = with_api("\"1.22\"", "").unwrap_err();
     assert_eq!(
         newer.to_string(),
-        "Go Tools needs a newer wai (extension API 1.21; this wai has 1.20)"
+        "Go Tools needs a newer wai (extension API 1.22; this wai has 1.21)"
     );
     // Even when the newer API's fields would fail the strict parse.
     assert_eq!(
         with_api("\"2.0\"", "\nfuture = true\n")
             .unwrap_err()
             .to_string(),
-        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.20)"
+        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.21)"
     );
     // Numeric, not lexical: 1.100 is newer than 1.20, and 1.9 older.
     assert!(matches!(
@@ -675,13 +677,13 @@ fn mentions_permission_parses() {
 }
 
 #[test]
-fn api_is_1_20() {
-    assert_eq!(API, "1.20");
+fn api_is_1_21() {
+    assert_eq!(API, "1.21");
     let with_api = |api: &str| parse(&format!("api = \"{api}\"\n{FULL}"));
-    assert!(with_api("1.20").is_ok());
+    assert!(with_api("1.21").is_ok());
     assert_eq!(
-        with_api("1.21").unwrap_err().to_string(),
-        "Go Tools needs a newer wai (extension API 1.21; this wai has 1.20)"
+        with_api("1.22").unwrap_err().to_string(),
+        "Go Tools needs a newer wai (extension API 1.22; this wai has 1.21)"
     );
 }
 

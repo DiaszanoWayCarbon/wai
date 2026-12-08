@@ -11,6 +11,7 @@ args = ["--stdio"]
 [contributes]
 claude_plugins = ["plug-a"]
 themes = ["themes/dark.json"]
+icon_themes = ["icons/material.json"]
 
 [[contributes.templates]]
 name = "Review"
