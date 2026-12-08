@@ -17,6 +17,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_ext::panel::{Pick, Tone};
+use wai_ext::{ExtId, SettingOption, SettingSpec};
 use wai_settings::claude::{ClaudeData, Stamp};
 use wai_settings::{
     Change, FontKey, Processing, SeenModel, Settings, ThemeChoice, agent_label, builtin,
@@ -26,6 +27,7 @@ use crate::appearance::catalog::ThemeCatalog;
 use crate::appearance::{Fonts, fonts};
 use crate::aurora;
 use crate::campo;
+use crate::ext_host::PanelIcon;
 use crate::extensions_view::ExtensionsView;
 use crate::path_field::{self, PathField};
 use crate::sidebar;
@@ -452,6 +454,37 @@ pub struct AgentRow {
 
 fn warning(row: &AgentRow) -> Option<&'static str> {
     (row.id == "copilot").then_some("Copilot may edit files and run commands without asking.")
+}
+
+/// API 1.20: an enabled extension's settings page.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the settings page draws it (Task 5)")
+)]
+pub struct ExtPage {
+    pub id: ExtId,
+    pub name: String,
+    /// Its first panel's icon, when it has one.
+    pub icon: Option<PanelIcon>,
+    pub fields: Vec<ExtField>,
+    /// Whether this system has a credential store: secrets can be saved.
+    pub store: bool,
+}
+
+/// One declared setting. A secret's value is never here: `saved` says whether one is stored.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the settings page draws it (Task 5)")
+)]
+pub struct ExtField {
+    pub spec: SettingSpec,
+    /// The saved value of a string or select.
+    pub value: Option<String>,
+    pub saved: bool,
+    /// A dynamic select's options and note, once the running extension sent them.
+    pub options: Option<(Vec<SettingOption>, Option<String>)>,
 }
 
 pub struct SettingsData {

@@ -18,16 +18,18 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::*;
+use serde_json::Value;
 use wai_agent::McpServer;
 use wai_ext::panel::{ItemState, clamp};
 use wai_ext::{
     Bar, CommandSpec, ExtEvent, ExtHandle, ExtId, HostEvent, Installed, McpServerSpec, Mention,
-    PanelLocation, PanelSpec, Permission,
+    PanelLocation, PanelSpec, Permission, SettingKind, SettingOption,
 };
-use wai_settings::{AgentConfig, Template};
+use wai_settings::{AgentConfig, Secrets, Template};
 
 use crate::ext_panel::{ExtPanel, PanelAction, PanelKey, lucide};
 use crate::notify;
+use crate::settings_view::{ExtField, ExtPage};
 
 /// Events applied per wake of an extension's pump: a flooding one cannot hold the UI thread.
 const MAX_BATCH: usize = 256;
@@ -149,13 +151,51 @@ impl ExtStatus {
     }
 }
 
+/// API 1.20: a server of an extension with a process finds that process's data folder.
 fn mcp_server(i: &Installed, m: &McpServerSpec) -> McpServer {
+    let mut env = m.env.clone();
+    if i.manifest.process.is_some() {
+        env.push(("WAI_EXT_DATA".into(), i.data.to_string_lossy().into_owned()));
+    }
     McpServer {
         name: m.name.clone(),
         command: i.program(&m.command),
         args: m.args.clone(),
-        env: m.env.clone(),
+        env,
     }
+}
+
+/// The OS credential store, where extensions' secret settings live; an in-memory one in tests.
+pub struct ExtSecrets(pub Secrets);
+
+impl Global for ExtSecrets {}
+
+/// The app's credential store; none before `app::init`.
+pub fn secrets(cx: &App) -> &Secrets {
+    static NONE: std::sync::LazyLock<Secrets> = std::sync::LazyLock::new(Secrets::missing);
+    cx.try_global::<ExtSecrets>().map_or(&NONE, |s| &s.0)
+}
+
+/// What extension `i` gets in `initialize` and `event/settings_changed`: its declared keys that
+/// have a value, the secrets from `secrets`. Never logged.
+fn settings_of(
+    i: &Installed,
+    values: &BTreeMap<String, BTreeMap<String, String>>,
+    secrets: &Secrets,
+) -> Value {
+    let ext = i.manifest.id.as_str();
+    let saved = values.get(ext);
+    let mut out = serde_json::Map::new();
+    for spec in &i.manifest.contributes.settings {
+        let value = match spec.kind {
+            SettingKind::Secret => secrets.get(ext, &spec.key),
+            _ => saved.and_then(|s| s.get(&spec.key)).cloned(),
+        };
+        if let Some(value) = value.filter(|v| !v.is_empty()) {
+            out.insert(spec.key.clone(), Value::String(value));
+        }
+    }
+    Value::Object(out)
 }
 
 struct Running {
@@ -175,6 +215,11 @@ struct Running {
     items: HashMap<String, ItemState>,
     /// What it last registered (`mentions/set`); empty again for a fresh process.
     mentions: Vec<Mention>,
+    /// The settings it was last given. Never logged.
+    settings: Value,
+    /// Each dynamic select's options and note (`settings/options`); empty again for a fresh
+    /// process.
+    options: HashMap<String, (Vec<SettingOption>, Option<String>)>,
     _pump: Task<()>,
 }
 
@@ -186,6 +231,8 @@ pub struct ExtHost {
     panels: Vec<Panel>,
     /// The enabled extensions, in the order of the list `sync` got: their contributions.
     enabled: Vec<Installed>,
+    /// `[extensions.settings]`: extension id → key → value (secrets are in `secrets`).
+    values: BTreeMap<String, BTreeMap<String, String>>,
     /// The last `event/session_focused`, sent again to an extension that starts. Set while the
     /// workspace renders, so not through an update.
     focused: RefCell<Option<(Option<String>, Option<String>)>>,
@@ -204,6 +251,7 @@ impl ExtHost {
             running: HashMap::new(),
             panels: Vec::new(),
             enabled: Vec::new(),
+            values: BTreeMap::new(),
             focused: RefCell::new(None),
             #[cfg(test)]
             sent: RefCell::default(),
@@ -491,8 +539,6 @@ impl ExtHost {
         let own = (i.manifest.contributes.mcp_servers.iter()).filter(|m| m.own_sessions);
         own.map(|m| {
             let mut server = mcp_server(i, m);
-            let data = i.data.to_string_lossy().into_owned();
-            server.env.push(("WAI_EXT_DATA".into(), data));
             let instance = running.handle.instance().to_owned();
             server.env.push(("WAI_EXT_INSTANCE".into(), instance));
             server
@@ -564,12 +610,73 @@ impl ExtHost {
         }
     }
 
+    /// API 1.20: the saved values changed, or a secret did. Each running extension whose
+    /// settings differ from what it was last given gets `event/settings_changed`.
+    pub fn set_ext_settings(
+        &mut self,
+        values: BTreeMap<String, BTreeMap<String, String>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.values = values;
+        let secrets = secrets(cx);
+        for running in self.running.values_mut() {
+            let settings = settings_of(&running.installed, &self.values, secrets);
+            if settings != running.settings {
+                running.handle.set_settings(settings.clone());
+                running.settings = settings;
+            }
+        }
+        cx.notify();
+    }
+
+    /// One page per enabled extension that declares settings, in the list's order. A secret's
+    /// value never leaves the store: its field says only whether one is saved.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the settings page draws it (Task 5)")
+    )]
+    pub fn setting_pages(&self, secrets: &Secrets) -> Vec<ExtPage> {
+        let declaring =
+            (self.enabled.iter()).filter(|i| !i.manifest.contributes.settings.is_empty());
+        let pages = declaring.map(|i| {
+            let ext = &i.manifest.id;
+            let saved = self.values.get(ext.as_str());
+            let running = self.running.get(ext).filter(|r| r.status.live());
+            let fields = (i.manifest.contributes.settings.iter()).map(|spec| {
+                let secret = spec.kind == SettingKind::Secret;
+                let value = (!secret)
+                    .then(|| saved.and_then(|s| s.get(&spec.key)).cloned())
+                    .flatten();
+                ExtField {
+                    spec: spec.clone(),
+                    saved: if secret {
+                        secrets.get(ext.as_str(), &spec.key).is_some()
+                    } else {
+                        value.is_some()
+                    },
+                    value,
+                    options: running.and_then(|r| r.options.get(&spec.key)).cloned(),
+                }
+            });
+            ExtPage {
+                id: ext.clone(),
+                name: i.manifest.name.clone(),
+                icon: (i.manifest.contributes.panels.iter())
+                    .find_map(|spec| panel_icon(spec, &i.dir)),
+                fields: fields.collect(),
+                store: secrets.available(),
+            }
+        });
+        pages.collect()
+    }
+
     pub fn status(&self, id: &ExtId) -> Option<&ExtStatus> {
         self.running.get(id).map(|r| &r.status)
     }
 
     fn start(&mut self, installed: Installed, cx: &mut Context<Self>) {
-        let (handle, events) = ExtHandle::spawn(&installed, &self.project, serde_json::json!({}));
+        let settings = settings_of(&installed, &self.values, secrets(cx));
+        let (handle, events) = ExtHandle::spawn(&installed, &self.project, settings.clone());
         if let Some(event) = self.focus_event() {
             handle.notify_event(event);
         }
@@ -601,6 +708,8 @@ impl ExtHost {
             emitted: None,
             items: HashMap::new(),
             mentions: Vec::new(),
+            settings,
+            options: HashMap::new(),
             _pump: pump,
         };
         self.running.insert(id, running);
@@ -669,7 +778,15 @@ impl ExtHost {
                 return;
             }
             ExtEvent::Notify { title, body } => return self.notify(id, &title, &body),
-            ExtEvent::SettingsOptions { .. } => return,
+            ExtEvent::SettingsOptions { key, options, note } => {
+                if let Some(running) = self.running.get_mut(id).filter(|r| r.status.live())
+                    && running.options.get(&key) != Some(&(options.clone(), note.clone()))
+                {
+                    running.options.insert(key, (options, note));
+                    cx.notify();
+                }
+                return;
+            }
             ExtEvent::OpenSession { reply, .. } if !self.may_open(id) => {
                 return reply.send(Err(TOO_MANY_OPENS.into()));
             }
@@ -696,6 +813,7 @@ impl ExtHost {
                 self.panels.retain(|p| p.ext != *id);
                 running.items.clear();
                 running.mentions.clear();
+                running.options.clear();
             }
             running.status = status;
             cx.notify();
@@ -1425,6 +1543,49 @@ pub(crate) mod tests {
         let data = config.join("extension-data").join("opener");
         assert_eq!(env.get("WAI_EXT_DATA").map(PathBuf::from), Some(data));
         assert!(env.get("WAI_EXT_INSTANCE").is_some_and(|i| !i.is_empty()));
+    }
+
+    /// API 1.20: an extension starts with its saved settings, and the options it sends for a
+    /// dynamic select show on its settings page.
+    #[gpui_kit::test]
+    fn options_cached_from_extension(cx: &mut TestAppContext) {
+        use wai_ext::SettingOption;
+        use wai_settings::Secrets;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let manifest = "id = \"vaults\"\nname = \"Vaults\"\nversion = \"1.0.0\"\n\
+            permissions = [\"process\"]\n[process]\ncommand = \"bin/run\"\n\
+            [[contributes.settings]]\nkey = \"vault\"\ntype = \"select\"\nlabel = \"Vault\"\n\
+            options = \"dynamic\"\n";
+        let calls = r#"--call 'settings/options {"key": "vault", "options": [{"value": "1", "label": "Dev"}], "note": "Connected"}'"#;
+        install(tmp.path(), &config, manifest, calls, "");
+        let mut settings = fake_settings("");
+        let saved = [("vault".to_string(), "1".to_string())].into();
+        settings.extensions.settings.insert("vaults".into(), saved);
+        let (workspace, cx) = workspace_at(&config, settings, cx);
+        let log = log_path(tmp.path(), "vaults");
+
+        let lines = logged(&log, "initialize", cx, |l| {
+            !bodies(l, "initialize").is_empty()
+        });
+        let init = &bodies(&lines, "initialize")[0];
+        assert_eq!(init["params"]["settings"], json!({"vault": "1"}));
+
+        let field = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| {
+                let pages = w.ext_host.read(cx).setting_pages(&Secrets::memory());
+                pages[0].fields[0].clone()
+            })
+        };
+        wait_until(cx, "the options", |cx| field(cx).options.is_some());
+        let field = field(cx);
+        assert_eq!(field.value.as_deref(), Some("1"));
+        let dev = SettingOption {
+            value: "1".into(),
+            label: "Dev".into(),
+        };
+        assert_eq!(field.options, Some((vec![dev], Some("Connected".into()))));
     }
 
     /// Without `sessions:control`, `sessions/open` is denied in wai-ext and opens nothing.
@@ -3144,5 +3305,80 @@ mod limits {
         assert_eq!(first.len(), MAX_BATCH);
         assert_eq!(first.last(), Some(&255));
         assert_eq!(rx.len(), 1_000 - MAX_BATCH);
+    }
+}
+
+#[cfg(test)]
+mod ext_settings {
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    use serde_json::json;
+    use wai_ext::{Installed, Permission, parse_manifest};
+    use wai_settings::Secrets;
+
+    use super::{ExtHost, settings_of};
+
+    const VAULTS: &str = "id = \"vaults\"\nname = \"Vaults\"\nversion = \"1.0.0\"\n\
+        permissions = [\"process\"]\n[process]\ncommand = \"bin/run\"\n\
+        [[contributes.mcp_servers]]\nname = \"vaults\"\ncommand = \"bin/mcp\"\n\
+        [[contributes.settings]]\nkey = \"vault\"\ntype = \"select\"\nlabel = \"Vault\"\n\
+        options = \"dynamic\"\n\
+        [[contributes.settings]]\nkey = \"account\"\ntype = \"string\"\nlabel = \"Account\"\n\
+        [[contributes.settings]]\nkey = \"token\"\ntype = \"secret\"\nlabel = \"Token\"\n";
+
+    fn installed(manifest: &str) -> Installed {
+        let manifest = parse_manifest(manifest, Path::new("/x")).unwrap();
+        let dir = Path::new("/ext").join(manifest.id.as_str());
+        Installed {
+            data: Path::new("/data").join(manifest.id.as_str()),
+            manifest,
+            dir,
+            enabled: true,
+            granted: vec![Permission::Process],
+        }
+    }
+
+    /// API 1.20: every MCP server of an extension with a process finds its data folder; an
+    /// MCP-only extension has none to find.
+    #[test]
+    fn process_extension_mcp_servers_get_data_dir() {
+        let mcp_only = "id = \"plain\"\nname = \"Plain\"\nversion = \"1.0.0\"\n\
+            permissions = [\"process\"]\n\
+            [[contributes.mcp_servers]]\nname = \"plain\"\ncommand = \"bin/mcp\"\n";
+        let mut host = ExtHost::new("/p".into());
+        host.enabled = vec![installed(VAULTS), installed(mcp_only)];
+        let servers = host.mcp_servers();
+        let data = |name: &str| {
+            let server = servers.iter().find(|s| s.name == name).unwrap();
+            (server.env.iter())
+                .find(|(k, _)| k == "WAI_EXT_DATA")
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(data("vaults").as_deref(), Some("/data/vaults"));
+        assert_eq!(data("plain"), None);
+    }
+
+    /// Only declared keys go to the extension; a secret comes from the credential store; unset
+    /// and empty keys are left out.
+    #[test]
+    fn settings_of_takes_declared_keys_only() {
+        let i = installed(VAULTS);
+        let values = BTreeMap::from([(
+            "vaults".to_string(),
+            BTreeMap::from([
+                ("vault".to_string(), "v".to_string()),
+                ("account".to_string(), String::new()),
+                ("x".to_string(), "y".to_string()),
+            ]),
+        )]);
+        let secrets = Secrets::memory();
+        assert_eq!(settings_of(&i, &values, &secrets), json!({"vault": "v"}));
+        secrets.set("vaults", "token", "t").unwrap();
+        secrets.set("other", "vault", "w").unwrap();
+        assert_eq!(
+            settings_of(&i, &values, &secrets),
+            json!({"vault": "v", "token": "t"})
+        );
     }
 }

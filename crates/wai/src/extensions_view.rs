@@ -19,7 +19,9 @@ use gpui_kit::*;
 // consent dialog.
 use wai_ext::index::{Listing, index_url};
 use wai_ext::panel::clamp;
-use wai_ext::{ExtId, ExtStore, Installed, Permission, RequiredPlugin, Source, Staged};
+use wai_ext::{
+    ExtId, ExtStore, Installed, Permission, RequiredPlugin, SettingKind, Source, Staged,
+};
 use wai_settings::{Change, Settings, write_change};
 
 use crate::campo;
@@ -325,6 +327,11 @@ impl ExtensionsView {
             lines.push(format!(
                 "Install Claude Code plugin {name} from {marketplace}"
             ));
+        }
+        if !m.contributes.settings.is_empty() {
+            let keeps = "Keeps the settings you enter, secrets included, and gives them to this \
+                extension";
+            lines.push(keeps.into());
         }
         let pending = Pending(Some(staged), cx.background_executor().clone());
         let pending = Rc::new(RefCell::new(pending));
@@ -688,10 +695,26 @@ impl ExtensionsView {
 
     fn uninstall(&mut self, id: &ExtId, window: &mut Window, cx: &mut Context<Self>) {
         self.host.update(cx, |host, cx| host.stop(id, cx));
+        let installed = self.store.list().into_iter().find(|i| i.manifest.id == *id);
         match self.store.uninstall(id) {
-            Ok(trash) => cx
-                .background_spawn(async move { std::fs::remove_dir_all(trash).ok() })
-                .detach(),
+            Ok(trash) => {
+                // Its secrets go with it; a stale one would reach a later install of the same id.
+                let settings = installed.map(|i| i.manifest.contributes.settings);
+                let secrets = crate::ext_host::secrets(cx);
+                for spec in settings.unwrap_or_default() {
+                    if spec.kind == SettingKind::Secret
+                        && let Err(e) = secrets.delete(id.as_str(), &spec.key)
+                    {
+                        eprintln!(
+                            "wai: could not delete {} secret {}: {e}",
+                            id.as_str(),
+                            spec.key
+                        );
+                    }
+                }
+                cx.background_spawn(async move { std::fs::remove_dir_all(trash).ok() })
+                    .detach()
+            }
             Err(e) => {
                 let notice = format!("Could not uninstall {}: {e}", id.as_str());
                 window.push_notification(campo::toast::fail(notice, cx).autohide(false), cx);
@@ -963,6 +986,38 @@ pub(crate) mod tests {
     #[gpui_kit::test]
     fn consent_lists_sessions_content(cx: &mut TestAppContext) {
         consent_says("sessions:content", "Read your sessions' conversations", cx);
+    }
+
+    const KEEPS: &str =
+        "consent: Keeps the settings you enter, secrets included, and gives them to this extension";
+
+    /// API 1.20: an extension that declares settings says it keeps them, secrets included.
+    #[gpui_kit::test]
+    fn consent_says_settings(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let manifest = format!(
+            "{MANIFEST}[[contributes.settings]]\nkey = \"token\"\ntype = \"secret\"\n\
+            label = \"Token\"\n"
+        );
+        let with = sample_with(&tmp.path().join("with"), &manifest);
+        let without = sample(&tmp.path().join("without"));
+        let (workspace, cx) = workspace(&tmp.path().join("config"), cx);
+        let view =
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.show_extensions(window, cx)));
+
+        review(&view, &without, cx);
+        assert!(consent(cx), "no consent dialog");
+        cx.update(|window, cx| window.render_frame(cx));
+        assert!(cx.debug_bounds(KEEPS).is_none(), "no settings, no line");
+        click("consent-cancel", cx);
+
+        review(&view, &with, cx);
+        assert!(consent(cx), "no consent dialog");
+        cx.update(|window, cx| window.render_frame(cx));
+        assert!(
+            cx.debug_bounds(KEEPS).is_some(),
+            "the dialog lacks {KEEPS:?}"
+        );
     }
 
     /// `wai-fake-ext`, next to the test binary's `deps/` (`cargo test --workspace` builds it).
@@ -1675,6 +1730,33 @@ pub(crate) mod tests {
             assert!(shows(&format!("ext-permission: {line}"), cx), "{line}");
         }
         assert!(shows(&format!("ext-permission: {LIMITATION}"), cx));
+    }
+
+    /// API 1.20: uninstalling an extension deletes the secrets it declared, and only those.
+    #[gpui_kit::test]
+    fn uninstall_forgets_secrets(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let manifest = "id = \"wai-1password\"\nname = \"1Password\"\nversion = \"0.2.0\"\n\
+            [[contributes.settings]]\nkey = \"token\"\ntype = \"secret\"\nlabel = \"Token\"\n";
+        install_all(&config, tmp.path(), &[manifest]);
+        let (_, _, cx) = shown(&config, cx);
+        cx.update(|_, cx| {
+            let secrets = crate::ext_host::secrets(cx);
+            secrets.set("wai-1password", "token", "ops_x").unwrap();
+            secrets.set("wai-1password", "other", "kept").unwrap();
+        });
+
+        click(("ext-uninstall", 0usize), cx);
+        click("uninstall-confirm", cx);
+        cx.update(|_, cx| {
+            let secrets = crate::ext_host::secrets(cx);
+            assert_eq!(secrets.get("wai-1password", "token"), None);
+            assert_eq!(
+                secrets.get("wai-1password", "other").as_deref(),
+                Some("kept")
+            );
+        });
     }
 
     /// Review Focus 1: uninstalling the selected one shows the first installed.

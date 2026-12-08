@@ -739,6 +739,9 @@ impl Workspace {
             cx.global_mut::<crate::links::Links>().on = new.browser.open_links;
         }
         self.settings = new;
+        let values = self.settings.extensions.settings.clone();
+        self.ext_host
+            .update(cx, |h, cx| h.set_ext_settings(values, cx));
         self.enforce(cx);
         for notice in &notices {
             if !self.load_notices.contains(notice) {
@@ -4040,7 +4043,11 @@ impl Workspace {
             Some(view) => view.read(cx).store().list(),
             None => wai_ext::ExtStore::open(&self.user_dir).list(),
         };
-        self.ext_host.update(cx, |host, cx| host.sync(&list, cx));
+        let values = self.settings.extensions.settings.clone();
+        self.ext_host.update(cx, |host, cx| {
+            host.set_ext_settings(values, cx);
+            host.sync(&list, cx);
+        });
         self.sync_contributions(cx);
         let files = self.ext_host.read(cx).theme_files();
         if files != self.theme_files {

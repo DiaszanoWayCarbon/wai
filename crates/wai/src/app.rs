@@ -47,6 +47,13 @@ pub struct FocusPane(pub usize);
 /// Everything a window needs before it opens: components, theme, caret blink, keymap.
 pub fn init(settings: &Settings, cx: &mut App) {
     gpui_kit::init(cx);
+    // Tests never touch the real Keychain.
+    let secrets = if cfg!(test) {
+        wai_settings::Secrets::memory()
+    } else {
+        wai_settings::Secrets::os()
+    };
+    cx.set_global(crate::ext_host::ExtSecrets(secrets));
     crate::appearance::apply(settings, None, &[], None, cx);
     // Toasts sit above the status bar at the right, clear of the toolbar and the inspector's top.
     Theme::update(cx, |theme| {
