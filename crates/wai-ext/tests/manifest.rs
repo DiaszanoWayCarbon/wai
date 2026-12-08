@@ -409,21 +409,22 @@ fn api_versions() {
     assert!(with_api("\"1.17\"", "").is_ok());
     assert!(with_api("\"1.18\"", "").is_ok());
     assert!(with_api("\"1.19\"", "").is_ok());
-    let newer = with_api("\"1.20\"", "").unwrap_err();
+    assert!(with_api("\"1.20\"", "").is_ok());
+    let newer = with_api("\"1.21\"", "").unwrap_err();
     assert_eq!(
         newer.to_string(),
-        "Go Tools needs a newer wai (extension API 1.20; this wai has 1.19)"
+        "Go Tools needs a newer wai (extension API 1.21; this wai has 1.20)"
     );
     // Even when the newer API's fields would fail the strict parse.
     assert_eq!(
         with_api("\"2.0\"", "\nfuture = true\n")
             .unwrap_err()
             .to_string(),
-        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.19)"
+        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.20)"
     );
-    // Numeric, not lexical: 1.20 is newer than 1.12, and 1.9 older.
+    // Numeric, not lexical: 1.100 is newer than 1.20, and 1.9 older.
     assert!(matches!(
-        with_api("\"1.20\"", ""),
+        with_api("\"1.100\"", ""),
         Err(ManifestError::TooOld { .. })
     ));
     assert!(with_api("\"1.9\"", "").is_ok());
@@ -654,13 +655,121 @@ fn mentions_permission_parses() {
 }
 
 #[test]
-fn api_is_1_19() {
-    assert_eq!(API, "1.19");
+fn api_is_1_20() {
+    assert_eq!(API, "1.20");
     let with_api = |api: &str| parse(&format!("api = \"{api}\"\n{FULL}"));
-    assert!(with_api("1.19").is_ok());
+    assert!(with_api("1.20").is_ok());
     assert_eq!(
-        with_api("1.20").unwrap_err().to_string(),
-        "Go Tools needs a newer wai (extension API 1.20; this wai has 1.19)"
+        with_api("1.21").unwrap_err().to_string(),
+        "Go Tools needs a newer wai (extension API 1.21; this wai has 1.20)"
+    );
+}
+
+fn settings(body: &str) -> Result<Manifest, ManifestError> {
+    parse(&format!(
+        "id = \"x\"\nname = \"X\"\nversion = \"1\"\n{body}"
+    ))
+}
+
+fn setting_error(body: &str) -> String {
+    settings(body).expect_err("an invalid setting").to_string()
+}
+
+#[test]
+fn settings_parse() {
+    let m = settings(
+        r#"
+[[contributes.settings]]
+key = "token"
+type = "secret"
+label = "Service account token"
+description = "From 1Password."
+
+[[contributes.settings]]
+key = "vault"
+type = "select"
+label = "Agent vault"
+options = "dynamic"
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        m.contributes.settings,
+        vec![
+            SettingSpec {
+                key: "token".into(),
+                kind: SettingKind::Secret,
+                label: "Service account token".into(),
+                description: Some("From 1Password.".into()),
+            },
+            SettingSpec {
+                key: "vault".into(),
+                kind: SettingKind::Select(SelectOptions::Dynamic),
+                label: "Agent vault".into(),
+                description: None,
+            },
+        ]
+    );
+    assert_eq!(m.dynamic_selects().collect::<Vec<_>>(), ["vault"]);
+}
+
+#[test]
+fn settings_static_options() {
+    let m = settings(
+        "[[contributes.settings]]\nkey = \"mode\"\ntype = \"select\"\nlabel = \"Mode\"\n\
+         options = [{ value = \"a\", label = \"A\" }]\n",
+    )
+    .unwrap();
+    let option = SettingOption {
+        value: "a".into(),
+        label: "A".into(),
+    };
+    assert_eq!(
+        m.contributes.settings[0].kind,
+        SettingKind::Select(SelectOptions::Static(vec![option]))
+    );
+    assert_eq!(m.dynamic_selects().count(), 0);
+}
+
+fn one(key: &str, kind: &str, extra: &str) -> String {
+    format!("[[contributes.settings]]\nkey = {key:?}\ntype = {kind:?}\nlabel = \"L\"\n{extra}")
+}
+
+#[test]
+fn settings_bad_key_rejected() {
+    for key in ["Token", "", "a-b"] {
+        let e = setting_error(&one(key, "string", ""));
+        assert!(e.contains("invalid setting key"), "{key:?}: {e}");
+    }
+}
+
+#[test]
+fn settings_duplicate_key_rejected() {
+    let body = one("token", "secret", "") + &one("token", "string", "");
+    assert!(setting_error(&body).contains("duplicate setting key \"token\""));
+}
+
+#[test]
+fn settings_unknown_type_rejected() {
+    let e = setting_error(&one("n", "number", ""));
+    assert!(
+        e.contains("unknown type \"number\" (expected string, secret or select)"),
+        "{e}"
+    );
+}
+
+#[test]
+fn settings_options_only_on_select() {
+    let e = setting_error(&one("s", "string", "options = \"dynamic\"\n"));
+    assert!(e.contains("options are for select only"), "{e}");
+    for extra in ["", "options = []\n"] {
+        let e = setting_error(&one("s", "select", extra));
+        assert!(e.contains("a select needs options"), "{extra:?}: {e}");
+    }
+    let e = setting_error(&one("s", "select", "options = \"other\"\n"));
+    assert!(
+        e.contains("options must be \"dynamic\" or a list of {value, label}"),
+        "{e}"
     );
 }
 

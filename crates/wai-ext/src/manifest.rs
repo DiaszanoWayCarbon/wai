@@ -1,6 +1,6 @@
 //! `wai-extension.toml`: the model and its validation. Pure data, no I/O.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use wai_settings::Template;
@@ -39,6 +39,15 @@ pub struct Manifest {
     pub process: Option<ProcessSpec>,
     pub permissions: Vec<Permission>,
     pub requires: Requires,
+}
+
+impl Manifest {
+    /// The keys of the selects whose options the extension sends (`options = "dynamic"`).
+    pub fn dynamic_selects(&self) -> impl Iterator<Item = &str> {
+        (self.contributes.settings.iter())
+            .filter(|s| s.kind == SettingKind::Select(SelectOptions::Dynamic))
+            .map(|s| s.key.as_str())
+    }
 }
 
 /// Claude Code plugins the extension needs, installed on consent.
@@ -96,6 +105,39 @@ pub struct Contributes {
     pub panels: Vec<PanelSpec>,
     pub items: Vec<ItemSpec>,
     pub themes: Vec<String>,
+    /// API 1.20: what the owner sets in Settings > <extension>.
+    pub settings: Vec<SettingSpec>,
+}
+
+/// `key` is `[a-z0-9_]+`, unique in the manifest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingSpec {
+    pub key: String,
+    pub kind: SettingKind,
+    pub label: String,
+    pub description: Option<String>,
+}
+
+/// A `Secret` lives in the OS credential store, never in settings.toml.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SettingKind {
+    String,
+    Secret,
+    Select(SelectOptions),
+}
+
+/// `Dynamic`: the extension sends them with `settings/options`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SelectOptions {
+    Dynamic,
+    Static(Vec<SettingOption>),
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingOption {
+    pub value: String,
+    pub label: String,
 }
 
 /// Without a `prompt`, the command is served by the extension process.
@@ -128,7 +170,7 @@ pub struct McpServerSpec {
 
 /// The extension API this wai speaks: `initialize` sends it, and a manifest's `api` may not be
 /// newer.
-pub const API: &str = "1.19";
+pub const API: &str = "1.20";
 
 pub const MAX_ITEMS: usize = 3;
 
@@ -364,6 +406,55 @@ struct RawContributes {
     items: Vec<ItemSpec>,
     #[serde(default)]
     themes: Vec<String>,
+    #[serde(default)]
+    settings: Vec<RawSetting>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSetting {
+    key: String,
+    #[serde(rename = "type")]
+    kind: String,
+    label: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    options: Option<toml::Value>,
+}
+
+fn setting(raw: RawSetting) -> Result<SettingSpec, ManifestError> {
+    let key = raw.key;
+    let bad = |what: String| ManifestError::Unknown(format!("setting {key:?}: {what}"));
+    let kind = match (raw.kind.as_str(), raw.options) {
+        ("string" | "secret", Some(_)) => return Err(bad("options are for select only".into())),
+        ("string", None) => SettingKind::String,
+        ("secret", None) => SettingKind::Secret,
+        ("select", None) => return Err(bad("a select needs options".into())),
+        ("select", Some(toml::Value::String(s))) if s == "dynamic" => {
+            SettingKind::Select(SelectOptions::Dynamic)
+        }
+        ("select", Some(options)) => {
+            let list = Vec::<SettingOption>::deserialize(options).map_err(|_| {
+                bad("options must be \"dynamic\" or a list of {value, label}".into())
+            })?;
+            if list.is_empty() {
+                return Err(bad("a select needs options".into()));
+            }
+            SettingKind::Select(SelectOptions::Static(list))
+        }
+        (other, _) => {
+            return Err(bad(format!(
+                "unknown type {other:?} (expected string, secret or select)"
+            )));
+        }
+    };
+    Ok(SettingSpec {
+        key,
+        kind,
+        label: raw.label,
+        description: raw.description,
+    })
 }
 
 #[derive(Deserialize)]
@@ -608,6 +699,27 @@ pub fn parse_manifest(text: &str, _ext_dir: &Path) -> Result<Manifest, ManifestE
             need(Permission::SessionsControl)?;
         }
     }
+    let mut settings: Vec<SettingSpec> = Vec::new();
+    for raw in c.settings {
+        let valid = |k: &str| {
+            !k.is_empty()
+                && k.bytes()
+                    .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+        };
+        if !valid(&raw.key) {
+            return Err(ManifestError::Unknown(format!(
+                "invalid setting key {:?} (expected [a-z0-9_]+)",
+                raw.key
+            )));
+        }
+        if settings.iter().any(|s| s.key == raw.key) {
+            return Err(ManifestError::Unknown(format!(
+                "duplicate setting key {:?}",
+                raw.key
+            )));
+        }
+        settings.push(setting(raw)?);
+    }
 
     Ok(Manifest {
         api: raw.api.as_deref().and_then(api_version),
@@ -649,6 +761,7 @@ pub fn parse_manifest(text: &str, _ext_dir: &Path) -> Result<Manifest, ManifestE
             panels: c.panels,
             items: c.items,
             themes: c.themes,
+            settings,
         },
     })
 }
