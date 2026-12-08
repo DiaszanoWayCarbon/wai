@@ -151,13 +151,33 @@ sha256 = "62ed188d47f7fae2e757be8d79490a25d1a4555c55da629790d53011665f574c"
 [[extensions]]
 id = "wai-1password"
 name = "1Password"
-version = "0.1.0"
-description = "Gives agents your 1Password Environments through the desktop app's MCP server; agents see secret names, never values"
+version = "0.2.0"
+description = "Gives agents your 1Password Environments (names, never values) and a vault of their own for disposable dev and staging logins"
 repository = "https://github.com/Guilbritto/wai"
 
-[extensions.packages.any]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.1.0/wai-1password-0.1.0-any.tar.gz"
-sha256 = "ce25546ed059f5762b938a4c2abdcdc9d2a6e3985561cd6b688ba7266c372391"
+[extensions.packages.darwin-arm64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.0/wai-1password-0.2.0-darwin-arm64.tar.gz"
+sha256 = "f517c69194d4251721ab0ac5d2998e5a364fedf8a14517bee727677b49a473e3"
+
+[extensions.packages.darwin-x64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.0/wai-1password-0.2.0-darwin-x64.tar.gz"
+sha256 = "239729413e7f8a1ca660cee80749d90803ef2c9d0600593cd057697585087b96"
+
+[extensions.packages.linux-arm64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.0/wai-1password-0.2.0-linux-arm64.tar.gz"
+sha256 = "8a80cc2833bd1b6ab1ff67c41bc6cab865e823159677d1eb89dff910c657fe50"
+
+[extensions.packages.linux-x64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.0/wai-1password-0.2.0-linux-x64.tar.gz"
+sha256 = "577329a41aa0c874b8335724f7f32f27da0c96165cab6a416d71160c80b9021d"
+
+[extensions.packages.windows-arm64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.0/wai-1password-0.2.0-windows-arm64.tar.gz"
+sha256 = "22aeec18149d85ca8796683643b8bbde244302b90b5cddfe4309916d5d7127d5"
+
+[extensions.packages.windows-x64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.0/wai-1password-0.2.0-windows-x64.tar.gz"
+sha256 = "eaf4a9a3577022c44c255c5d5a4a029086cfce24aeaeb1c17f2e8da806575bce"
 
 [[extensions]]
 id = "wai-remoto"
