@@ -339,8 +339,8 @@ impl Scope {
             listing: HashSet::new(),
             rings: HashSet::new(),
             pointers: Vec::new(),
-            // Far above the agent's own counter.
-            next_own_id: 1 << 40,
+            // Far above the agent's own counter, and inside i32: Chromium refuses larger ids.
+            next_own_id: 1 << 30,
         }
     }
 
@@ -634,6 +634,10 @@ mod tests {
         assert_eq!(to_browser[1]["method"], "Target.detachFromTarget");
         assert_eq!(to_browser[1]["params"]["sessionId"], "H");
         for own in &to_browser {
+            assert!(
+                own["id"].as_i64().is_some_and(|id| id <= i32::MAX.into()),
+                "Chromium refuses ids past i32: {own}"
+            );
             let reply = json!({"id": own["id"], "result": {}, "sessionId": own["sessionId"]});
             assert_eq!(s.browser_sent(reply), (None, vec![]));
         }
