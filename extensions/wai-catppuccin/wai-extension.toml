@@ -1,0 +1,7 @@
+id = "wai-catppuccin"
+name = "Catppuccin"
+version = "0.1.0"
+description = "The Catppuccin themes: Latte, Frappé, Macchiato and Mocha"
+
+[contributes]
+themes = ["themes/catppuccin.json"]
