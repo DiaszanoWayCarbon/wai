@@ -30,6 +30,12 @@ pub enum Change {
     OpenLinks(bool),
     /// Appends an index URL to `[extensions] indexes`, unless it is there already.
     AddIndex(String),
+    /// `[extensions.settings.<ext>] <key>`; `None` removes it, and tables left empty go too.
+    ExtSetting {
+        ext: String,
+        key: String,
+        value: Option<String>,
+    },
 }
 
 /// The area of the settings a font key belongs to.
@@ -194,6 +200,21 @@ pub fn write_change(user_dir: &Path, change: &Change) -> Result<(), SettingsErro
                 list.push(url.as_str());
             }
         }
+        Change::ExtSetting { ext, key, value: v } => {
+            let exts = table(root, "extensions");
+            let settings = table(exts, "settings");
+            let mine = table(settings, ext);
+            set(mine, key, v.as_deref().map(value));
+            if mine.is_empty() {
+                settings.remove(ext);
+            }
+            if settings.is_empty() {
+                exts.remove("settings");
+            }
+            if exts.is_empty() {
+                root.remove("extensions");
+            }
+        }
     }
     std::fs::create_dir_all(user_dir).map_err(io)?;
     let tmp = user_dir.join("settings.toml.tmp");
@@ -254,6 +275,24 @@ mod tests {
         write_change(d.path(), &Change::Shell(None)).unwrap();
         let (s, _) = Settings::load(d.path(), None).unwrap();
         assert!(!s.models.contains_key("codex") && s.terminal.shell.is_none());
+    }
+
+    #[test]
+    fn ext_setting_write_and_remove() {
+        let d = tempfile::tempdir().unwrap();
+        let change = |value: Option<&str>| Change::ExtSetting {
+            ext: "wai-1password".into(),
+            key: "vault".into(),
+            value: value.map(String::from),
+        };
+        write_change(d.path(), &change(Some("abc"))).unwrap();
+        let (s, _) = Settings::load(d.path(), None).unwrap();
+        assert_eq!(s.extensions.settings["wai-1password"]["vault"], "abc");
+        write_change(d.path(), &change(None)).unwrap();
+        let text = std::fs::read_to_string(d.path().join("settings.toml")).unwrap();
+        let doc: toml::Table = toml::from_str(&text).unwrap();
+        let settings = doc.get("extensions").and_then(|e| e.get("settings"));
+        assert!(settings.is_none(), "{text}");
     }
 
     #[test]

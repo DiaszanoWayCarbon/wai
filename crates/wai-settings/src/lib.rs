@@ -7,8 +7,10 @@ mod approve;
 pub mod claude;
 mod edit;
 pub mod fonts;
+mod secrets;
 pub use approve::{Approval, is_approved, seed_approved, unapproved};
 pub use edit::{Change, FontKey, write_change};
+pub use secrets::{Secrets, clean_secret};
 
 /// An agent wai knows how to start, with the hints Settings shows when it is not ready.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +131,8 @@ impl Default for UpdateSettings {
 pub struct ExtensionSettings {
     /// Index URLs read after the official one.
     pub indexes: Vec<String>,
+    /// What extensions declared and the user set: ext id → key → value. Secrets are not here.
+    pub settings: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// Where links open, from the user's settings only (see `Settings::load`).
@@ -882,6 +886,18 @@ mod tests {
             )]
         );
         assert!(Settings::default().extensions.indexes.is_empty());
+    }
+
+    #[test]
+    fn ext_settings_load() {
+        let u = tempfile::tempdir().unwrap();
+        write(
+            u.path(),
+            "settings.toml",
+            "[extensions.settings.wai-1password]\nvault = \"abc\"\n",
+        );
+        let (s, _) = Settings::load(u.path(), None).unwrap();
+        assert_eq!(s.extensions.settings["wai-1password"]["vault"], "abc");
     }
 
     #[test]
