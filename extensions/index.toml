@@ -151,33 +151,33 @@ sha256 = "62ed188d47f7fae2e757be8d79490a25d1a4555c55da629790d53011665f574c"
 [[extensions]]
 id = "wai-1password"
 name = "1Password"
-version = "0.2.0"
+version = "0.2.1"
 description = "Gives agents your 1Password Environments (names, never values) and a vault of their own for disposable dev and staging logins"
 repository = "https://github.com/Guilbritto/wai"
 
 [extensions.packages.darwin-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.0/wai-1password-0.2.0-darwin-arm64.tar.gz"
-sha256 = "f517c69194d4251721ab0ac5d2998e5a364fedf8a14517bee727677b49a473e3"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.1/wai-1password-0.2.1-darwin-arm64.tar.gz"
+sha256 = "a59b18c96519b3dbb7910a321cc55b81f53e5ef954c816f0a20b8c276725962a"
 
 [extensions.packages.darwin-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.0/wai-1password-0.2.0-darwin-x64.tar.gz"
-sha256 = "239729413e7f8a1ca660cee80749d90803ef2c9d0600593cd057697585087b96"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.1/wai-1password-0.2.1-darwin-x64.tar.gz"
+sha256 = "88c8fcb584426cf679cd9787637b9e6d7e485e1bec567548319958deabaa5348"
 
 [extensions.packages.linux-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.0/wai-1password-0.2.0-linux-arm64.tar.gz"
-sha256 = "8a80cc2833bd1b6ab1ff67c41bc6cab865e823159677d1eb89dff910c657fe50"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.1/wai-1password-0.2.1-linux-arm64.tar.gz"
+sha256 = "c941917a0cf508e5c3af4478336b071f92713bcaf32fe71d67f6bdcfbe4941a7"
 
 [extensions.packages.linux-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.0/wai-1password-0.2.0-linux-x64.tar.gz"
-sha256 = "577329a41aa0c874b8335724f7f32f27da0c96165cab6a416d71160c80b9021d"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.1/wai-1password-0.2.1-linux-x64.tar.gz"
+sha256 = "fd5ef51bc667178c4d9ea58e2e8247ecb6305326ff00f2b07bc3959fea82d60a"
 
 [extensions.packages.windows-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.0/wai-1password-0.2.0-windows-arm64.tar.gz"
-sha256 = "22aeec18149d85ca8796683643b8bbde244302b90b5cddfe4309916d5d7127d5"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.1/wai-1password-0.2.1-windows-arm64.tar.gz"
+sha256 = "a7e5e1524cc8feb6a05498918073456500e341954b49f8e8345d79aca6553877"
 
 [extensions.packages.windows-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.0/wai-1password-0.2.0-windows-x64.tar.gz"
-sha256 = "eaf4a9a3577022c44c255c5d5a4a029086cfce24aeaeb1c17f2e8da806575bce"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.2.1/wai-1password-0.2.1-windows-x64.tar.gz"
+sha256 = "0c2e443cba712fc0e14818395537ba94578333b7c9a05477c17836b5b5029b09"
 
 [[extensions]]
 id = "wai-remoto"
