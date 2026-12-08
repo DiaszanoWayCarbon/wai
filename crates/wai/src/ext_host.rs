@@ -569,7 +569,7 @@ impl ExtHost {
     }
 
     fn start(&mut self, installed: Installed, cx: &mut Context<Self>) {
-        let (handle, events) = ExtHandle::spawn(&installed, &self.project);
+        let (handle, events) = ExtHandle::spawn(&installed, &self.project, serde_json::json!({}));
         if let Some(event) = self.focus_event() {
             handle.notify_event(event);
         }
@@ -669,6 +669,7 @@ impl ExtHost {
                 return;
             }
             ExtEvent::Notify { title, body } => return self.notify(id, &title, &body),
+            ExtEvent::SettingsOptions { .. } => return,
             ExtEvent::OpenSession { reply, .. } if !self.may_open(id) => {
                 return reply.send(Err(TOO_MANY_OPENS.into()));
             }

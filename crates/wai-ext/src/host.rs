@@ -20,11 +20,13 @@ use serde_json::{Value, json};
 
 use crate::panel::{self, ItemState, Node, TooLarge};
 use crate::rpc::{self, Incoming, Line, RpcError};
-use crate::{ExtId, Installed, Permission};
+use crate::{ExtId, Installed, Permission, SettingOption};
 
 pub const MAX_MESSAGE: usize = 4 << 20;
 /// An event's `data`, serialized.
 pub const MAX_EVENT_DATA: usize = 16 * 1024;
+/// A dynamic select's options in one `settings/options` call.
+pub const MAX_SETTING_OPTIONS: usize = 1000;
 pub const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Restarts after a crash, per handle; the next crash is `Crashed`.
 pub const MAX_RESTARTS: u32 = 3;
@@ -51,6 +53,12 @@ pub enum ExtEvent {
     /// `initialize` answered: after the start and after each restart.
     Ready {
         id: ExtId,
+    },
+    /// `settings/options` (API 1.20): a dynamic select's options and its one-line note.
+    SettingsOptions {
+        key: String,
+        options: Vec<SettingOption>,
+        note: Option<String>,
     },
     /// The tree is parsed on the extension's thread, never on wai's main thread.
     Render {
@@ -370,6 +378,8 @@ pub(crate) enum Command {
 struct Shared {
     stopped: bool,
     child: Option<Process>,
+    /// What every `initialize` carries; never logged (secrets included).
+    settings: Value,
 }
 
 /// The extension's process and, on Windows (no process groups there), the job it runs in:
@@ -476,10 +486,17 @@ impl ExtHandle {
     /// Starts the extension's process on its own thread, from wai's cwd (R18: the config dir,
     /// never the extension's folder, which it gets as `WAI_EXT_DIR` and in `initialize`). Events
     /// arrive on the receiver, which closes once the extension is gone.
-    pub fn spawn(installed: &Installed, project: &Path) -> (ExtHandle, Receiver<ExtEvent>) {
+    pub fn spawn(
+        installed: &Installed,
+        project: &Path,
+        settings: Value,
+    ) -> (ExtHandle, Receiver<ExtEvent>) {
         let (commands, command_rx) = async_channel::unbounded();
         let (events, event_rx) = async_channel::unbounded();
-        let shared = Arc::new(Mutex::new(Shared::default()));
+        let shared = Arc::new(Mutex::new(Shared {
+            settings,
+            ..Shared::default()
+        }));
         let instance = next_instance();
         let handle = ExtHandle {
             granted: installed.granted.clone(),
@@ -503,6 +520,19 @@ impl ExtHandle {
             }
         }
         (handle, event_rx)
+    }
+
+    /// Kept for every later `initialize`; a running process also gets `event/settings_changed`.
+    pub fn set_settings(&self, settings: Value) {
+        let mut shared = lock(&self.shared);
+        shared.settings = settings.clone();
+        if shared.child.is_some() {
+            self.send(
+                "event/settings_changed",
+                json!({"settings": settings}),
+                false,
+            );
+        }
     }
 
     /// This process's `WAI_EXT_INSTANCE`: unique per spawn in this wai, kept across restarts.
@@ -594,6 +624,7 @@ struct Ext {
     granted: Vec<Permission>,
     panels: Vec<String>,
     items: Vec<String>,
+    dynamic_selects: Vec<String>,
     init: Value,
 }
 
@@ -620,6 +651,7 @@ impl Ext {
             granted: installed.granted.clone(),
             panels: m.contributes.panels.iter().map(|p| p.id.clone()).collect(),
             items: m.contributes.items.iter().map(|i| i.id.clone()).collect(),
+            dynamic_selects: m.dynamic_selects().map(String::from).collect(),
             init: json!({
                 "protocol": 1,
                 "api": crate::API,
@@ -840,6 +872,22 @@ impl Ext {
                 }
                 Call::Done(ExtEvent::Mentions { names: p.names })
             }
+            "settings/options" => {
+                let p: OptionsParams = params_of(params)?;
+                if !self.dynamic_selects.contains(&p.key) {
+                    let error = format!("{:?} is not a dynamic select setting", p.key);
+                    return Err(RpcError::new(rpc::INVALID_PARAMS, error));
+                }
+                if p.options.len() > MAX_SETTING_OPTIONS {
+                    let error = format!("more than {MAX_SETTING_OPTIONS} options");
+                    return Err(RpcError::new(rpc::INVALID_PARAMS, error));
+                }
+                Call::Done(ExtEvent::SettingsOptions {
+                    key: p.key,
+                    options: p.options,
+                    note: p.note,
+                })
+            }
             "events/emit" => {
                 let p: EmitParams = params_of(params)?;
                 if !valid_event_name(&p.name) {
@@ -972,6 +1020,13 @@ struct MentionsParams {
 }
 
 #[derive(Deserialize)]
+struct OptionsParams {
+    key: String,
+    options: Vec<SettingOption>,
+    note: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct EmitParams {
     name: String,
     #[serde(default)]
@@ -1101,8 +1156,11 @@ async fn supervise(
             Err(error) => return emit(ExtEvent::Failed { id, error }),
         };
         let mut renders = Renders::default();
+        let mut init = ext.init.clone();
+        init["settings"] = lock(&shared).settings.clone();
         let end = session(
             &ext,
+            init,
             &pipes,
             generation,
             &mut renders,
@@ -1141,8 +1199,10 @@ async fn supervise(
 }
 
 /// One process's life: `initialize`, then calls both ways until it exits, fails or is stopped.
+#[allow(clippy::too_many_arguments)]
 async fn session(
     ext: &Ext,
+    init: Value,
     pipes: &Pipes,
     generation: u64,
     renders: &mut Renders,
@@ -1169,7 +1229,7 @@ async fn session(
     let init_deadline = Instant::now() + INITIALIZE_TIMEOUT;
     let mut ready = false;
     let mut next_id = INIT_ID + 1;
-    write(rpc::call(Some(INIT_ID), "initialize", ext.init.clone()));
+    write(rpc::call(Some(INIT_ID), "initialize", init));
     loop {
         let now = Instant::now();
         if !ready && now >= init_deadline {

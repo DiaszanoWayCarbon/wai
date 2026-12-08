@@ -40,6 +40,20 @@ fn installed(dir: &Path, args: &[&str], granted: Vec<Permission>) -> Installed {
                 bar: Bar::Bottom,
                 title: "PRs".into(),
             }],
+            settings: vec![
+                SettingSpec {
+                    key: "vault".into(),
+                    kind: SettingKind::Select(SelectOptions::Dynamic),
+                    label: "Vault".into(),
+                    description: None,
+                },
+                SettingSpec {
+                    key: "token".into(),
+                    kind: SettingKind::Secret,
+                    label: "Token".into(),
+                    description: None,
+                },
+            ],
             ..Default::default()
         },
         process: Some(ProcessSpec {
@@ -113,7 +127,7 @@ fn initialize_roundtrip() {
     let data = tmp.path().join("data");
     ext.data = data.clone();
     run(Duration::from_secs(10), async {
-        let (handle, rx) = ExtHandle::spawn(&ext, Path::new("/some/project"));
+        let (handle, rx) = ExtHandle::spawn(&ext, Path::new("/some/project"), json!({}));
         let first = rx.recv().await.unwrap();
         assert!(
             matches!(&first, ExtEvent::Ready { id } if id.as_str() == "fake"),
@@ -133,6 +147,7 @@ fn initialize_roundtrip() {
                 "project": "/some/project",
                 "ext_dir": dir,
                 "data_dir": data.to_str().unwrap(),
+                "settings": {},
             })
         );
         assert_eq!(init["env_ext_dir"], dir);
@@ -169,8 +184,8 @@ fn instances_differ() {
     std::fs::create_dir_all(&dir).unwrap();
     let ext = installed(&dir, &[], vec![Permission::Process]);
     run(Duration::from_secs(10), async {
-        let (a, _ra) = ExtHandle::spawn(&ext, Path::new("/p"));
-        let (b, _rb) = ExtHandle::spawn(&ext, Path::new("/p"));
+        let (a, _ra) = ExtHandle::spawn(&ext, Path::new("/p"), json!({}));
+        let (b, _rb) = ExtHandle::spawn(&ext, Path::new("/p"), json!({}));
         let pid = format!("{}-", std::process::id());
         assert!(a.instance().starts_with(&pid), "{}", a.instance());
         assert!(b.instance().starts_with(&pid), "{}", b.instance());
@@ -189,7 +204,7 @@ fn granted_call_gets_reply() {
     ];
     let ext = installed(tmp.path(), &["--call", "sessions/list"], granted);
     run(Duration::from_secs(10), async {
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let events = until(&rx, |e| matches!(e, ExtEvent::ListSessions { .. })).await;
         let Some(ExtEvent::ListSessions { reply }) = events.into_iter().last() else {
             unreachable!()
@@ -217,7 +232,7 @@ fn panel_open_needs_a_known_panel() {
     let granted = vec![Permission::Process, Permission::Notify, Permission::Panels];
     let ext = installed(tmp.path(), &args, granted);
     run(Duration::from_secs(10), async {
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let events = until(&rx, |e| matches!(e, ExtEvent::OpenPanel { .. })).await;
         // The first call's error may come back before or after the second reaches wai.
         let mut replies: Vec<Value> = (events.iter())
@@ -268,7 +283,7 @@ fn ungranted_call_denied() {
         vec![Permission::Process, Permission::Notify],
     );
     run(Duration::from_secs(10), async {
-        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let mut errors = HashMap::new();
         let events = until(&rx, |e| {
             if let ExtEvent::Notify { title, body } = e
@@ -325,7 +340,7 @@ fn panel_key_notification() {
     let granted = vec![Permission::Process, Permission::Notify, Permission::Panels];
     let ext = installed(tmp.path(), &[], granted);
     run(Duration::from_secs(10), async {
-        let (handle, rx) = ExtHandle::spawn(&ext, Path::new("/p"));
+        let (handle, rx) = ExtHandle::spawn(&ext, Path::new("/p"), json!({}));
         handle.panel_key("office", "map", "up", true);
         assert_eq!(
             reported(&rx, "panel/key").await,
@@ -344,7 +359,7 @@ fn panel_key_needs_panels() {
         vec![Permission::Process, Permission::Notify],
     );
     run(Duration::from_secs(10), async {
-        let (handle, rx) = ExtHandle::spawn(&ext, Path::new("/p"));
+        let (handle, rx) = ExtHandle::spawn(&ext, Path::new("/p"), json!({}));
         handle.panel_key("office", "map", "up", false);
         handle.run_command("probe");
         let events = until(&rx, |e| title(e) == Some("command/run")).await;
@@ -390,7 +405,7 @@ fn notify_denied_without_permission() {
         ],
         vec![Permission::Process],
     );
-    let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+    let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
     let lines = logged(&log, |lines| lines.iter().any(|l| l["title"] == "reply"));
     let reply: Value = lines
         .iter()
@@ -429,7 +444,7 @@ fn flood_is_coalesced() {
     );
     run(Duration::from_secs(10), async {
         let start = Instant::now();
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let events = until(
             &rx,
             |e| matches!(e, ExtEvent::Render { tree, .. } if *tree == Ok(text("19999"))),
@@ -467,7 +482,7 @@ fn item_update_reaches_the_host() {
         vec![Permission::Process, Permission::Bar],
     );
     run(Duration::from_secs(10), async {
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let events = until(&rx, |e| matches!(e, ExtEvent::Item { .. })).await;
         let Some(ExtEvent::Item { item, state }) = events.last() else {
             unreachable!()
@@ -502,7 +517,7 @@ fn item_update_needs_a_known_item() {
         vec![Permission::Process, Permission::Notify, Permission::Bar],
     );
     run(Duration::from_secs(10), async {
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let events = until(&rx, |e| matches!(e, ExtEvent::Item { .. })).await;
         let Some(ExtEvent::Item { item, state }) = events.last() else {
             unreachable!()
@@ -540,7 +555,7 @@ fn item_flood_is_coalesced() {
     );
     run(Duration::from_secs(10), async {
         let start = Instant::now();
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let events = until(
             &rx,
             |e| matches!(e, ExtEvent::Item { state, .. } if state.text.as_deref() == Some("19999")),
@@ -568,7 +583,7 @@ fn item_action_needs_bar() {
         vec![Permission::Process, Permission::Notify],
     );
     run(Duration::from_secs(10), async {
-        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         reported(&rx, "initialize").await;
         handle.item_action("prs");
         handle.run_command("x");
@@ -588,7 +603,7 @@ fn last_render_survives_exit() {
         vec![Permission::Process, Permission::Panels],
     );
     run(Duration::from_secs(10), async {
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let mut last_trees = Vec::new();
         let mut tree = None;
         while let Ok(event) = rx.recv().await {
@@ -614,7 +629,7 @@ fn oversized_message_rejected() {
         vec![Permission::Process, Permission::Notify],
     );
     run(Duration::from_secs(10), async {
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let events = until(&rx, |e| title(e) == Some("reply")).await;
         let titles: Vec<_> = events.iter().filter_map(title).collect();
         assert_eq!(titles, ["initialize", "after", "reply"]);
@@ -641,7 +656,7 @@ fn initialize_timeout_marks_failed() {
     );
     run(Duration::from_secs(20), async {
         let start = Instant::now();
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let event = rx.recv().await.unwrap();
         assert!(
             matches!(&event, ExtEvent::Failed { id, error }
@@ -661,7 +676,7 @@ fn crash_loop_stops_after_three() {
     let ext = installed(tmp.path(), &["--crash"], vec![Permission::Process]);
     // a hang guard on four process starts, not a speed limit
     run(Duration::from_secs(30), async {
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let mut events = Vec::new();
         while let Ok(event) = rx.recv().await {
             events.push(event);
@@ -696,7 +711,7 @@ fn shutdown_kills_process() {
         vec![Permission::Process],
     );
     run(Duration::from_secs(10), async {
-        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         until(&rx, |e| matches!(e, ExtEvent::Ready { .. })).await;
 
         handle.shutdown();
@@ -746,7 +761,7 @@ fn emit_reaches_the_host() {
         vec![Permission::Process, Permission::Notify],
     );
     run(Duration::from_secs(10), async {
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let (events, replies) = until_replies(&rx, 2).await;
         assert_eq!(
             emitted(&events),
@@ -787,7 +802,7 @@ fn emit_checks_name_and_size() {
             &args,
             vec![Permission::Process, Permission::Notify],
         );
-        ExtHandle::spawn(&ext, tmp.path())
+        ExtHandle::spawn(&ext, tmp.path(), json!({}))
     };
     run(Duration::from_secs(10), async {
         let (_handle, rx) = spawn(&calls);
@@ -833,7 +848,7 @@ fn emit_notification_with_bad_name_is_dropped() {
         vec![Permission::Process, Permission::Notify],
     );
     run(Duration::from_secs(10), async {
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let (events, replies) = until_replies(&rx, 1).await;
         assert_eq!(emitted(&events), [("good", &Value::Null)]);
         assert_eq!(replies[&1]["result"], Value::Null);
@@ -851,7 +866,7 @@ fn ext_event_needs_its_permission() {
     ];
     let ext = installed(tmp.path(), &[], granted);
     run(Duration::from_secs(10), async {
-        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         reported(&rx, "initialize").await;
         let ext_event = |source: ExtId| HostEvent::Ext {
             source,
@@ -955,7 +970,7 @@ fn content_events_reach_content_extension() {
     ];
     let ext = installed(tmp.path(), &[], granted);
     run(Duration::from_secs(10), async {
-        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         reported(&rx, "initialize").await;
         for (event, method, params) in content_events() {
             handle.notify_event(event);
@@ -986,7 +1001,7 @@ fn content_events_skip_read_only_extension() {
     ];
     let ext = installed(tmp.path(), &[], granted);
     run(Duration::from_secs(10), async {
-        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         reported(&rx, "initialize").await;
         for (event, ..) in content_events() {
             handle.notify_event(event);
@@ -1040,7 +1055,7 @@ fn content_and_control_methods_need_permissions() {
             Permission::SessionsControl,
         ];
         let ext = installed(&tmp.path().join("a"), &args[..2], granted);
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let (events, replies) = until_replies(&rx, 1).await;
         assert_eq!(replies[&1]["error"], denied("sessions:content"));
         only_ready_and_reports(&events);
@@ -1053,7 +1068,7 @@ fn content_and_control_methods_need_permissions() {
             Permission::SessionsContent,
         ];
         let ext = installed(&tmp.path().join("b"), &args[2..], granted);
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let (events, replies) = until_replies(&rx, 3).await;
         for id in 1..=3 {
             assert_eq!(replies[&id]["error"], denied("sessions:control"), "{id}");
@@ -1080,7 +1095,7 @@ fn content_and_control_methods_reach_wai() {
     ];
     let ext = installed(tmp.path(), &args, granted);
     run(Duration::from_secs(10), async {
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let (mut calls, mut replies) = (Vec::new(), HashMap::new());
         while calls.len() < 6 || replies.len() < 6 {
             match rx.recv().await.expect("event channel closed") {
@@ -1169,7 +1184,7 @@ fn mentions_set_reaches_the_host() {
     ];
     let ext = installed(tmp.path(), &args, granted);
     run(Duration::from_secs(10), async {
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let events = until(&rx, |e| matches!(e, ExtEvent::Mentions { .. })).await;
         let Some(ExtEvent::Mentions { names }) = events.into_iter().last() else {
             unreachable!()
@@ -1188,7 +1203,7 @@ fn mentions_set_reaches_the_host() {
         vec![Permission::Process, Permission::Notify],
     );
     run(Duration::from_secs(10), async {
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         assert!(reported(&rx, "reply").await["error"].is_object());
     });
 }
@@ -1210,7 +1225,7 @@ fn mentions_set_refuses_bad_names() {
     ];
     let ext = installed(tmp.path(), &args, granted);
     run(Duration::from_secs(10), async {
-        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         let events = until(&rx, |e| matches!(e, ExtEvent::Mentions { .. })).await;
         let Some(ExtEvent::Mentions { names }) = events.iter().last() else {
             unreachable!()
@@ -1246,7 +1261,7 @@ fn mention_message_needs_the_permission() {
     ];
     let ext = installed(tmp.path(), &[], granted);
     run(Duration::from_secs(10), async {
-        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         reported(&rx, "initialize").await;
         handle.mention_message("pet", "oi", Some("claude"), Some("s1"));
         assert_eq!(
@@ -1266,7 +1281,7 @@ fn mention_message_needs_the_permission() {
         vec![Permission::Process, Permission::Notify],
     );
     run(Duration::from_secs(10), async {
-        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path());
+        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
         reported(&rx, "initialize").await;
         handle.mention_message("pet", "oi", None, None);
         handle.run_command("x");
@@ -1286,7 +1301,7 @@ fn api_1_19_nodes_arrive_and_the_sheet_closes() {
     let granted = vec![Permission::Process, Permission::Notify, Permission::Panels];
     let ext = installed(tmp.path(), &["--api119"], granted);
     run(Duration::from_secs(10), async {
-        let (handle, rx) = ExtHandle::spawn(&ext, Path::new("/p"));
+        let (handle, rx) = ExtHandle::spawn(&ext, Path::new("/p"), json!({}));
         let events = until(&rx, |e| matches!(e, ExtEvent::Render { .. })).await;
         let Some(ExtEvent::Render { tree: Ok(tree), .. }) = events.last() else {
             panic!("no tree")
@@ -1328,5 +1343,130 @@ fn api_1_19_nodes_arrive_and_the_sheet_closes() {
         let mut sheets = 0;
         tree.walk(&mut |n| sheets += matches!(n, Node::Sheet { .. }) as usize);
         assert_eq!(sheets, 0);
+    });
+}
+
+#[test]
+fn initialize_carries_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ext = installed(
+        tmp.path(),
+        &[],
+        vec![Permission::Process, Permission::Notify],
+    );
+    run(Duration::from_secs(10), async {
+        let settings = json!({"token": "t", "vault": "v"});
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), settings.clone());
+        assert_eq!(
+            reported(&rx, "initialize").await["params"]["settings"],
+            settings
+        );
+    });
+}
+
+#[test]
+fn settings_changed_reaches_running_ext() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ext = installed(
+        tmp.path(),
+        &[],
+        vec![Permission::Process, Permission::Notify],
+    );
+    run(Duration::from_secs(10), async {
+        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
+        until(&rx, |e| matches!(e, ExtEvent::Ready { .. })).await;
+        handle.set_settings(json!({"vault": "w"}));
+        assert_eq!(
+            reported(&rx, "event/settings_changed").await,
+            json!({"settings": {"vault": "w"}})
+        );
+    });
+}
+
+/// A restarted process gets the settings set while the first one ran.
+#[test]
+fn restart_uses_latest_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let granted = vec![Permission::Process, Permission::Notify];
+    let ext = installed(tmp.path(), &["--crash"], granted);
+    run(Duration::from_secs(10), async {
+        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({"vault": "v"}));
+        let first = reported(&rx, "initialize").await;
+        assert_eq!(first["params"]["settings"], json!({"vault": "v"}));
+        handle.set_settings(json!({"vault": "w"}));
+        // A restart racing `set_settings` may still carry the old value; a later one cannot.
+        loop {
+            let next = reported(&rx, "initialize").await;
+            if next["params"]["settings"] == json!({"vault": "w"}) {
+                break;
+            }
+            assert_eq!(next["params"]["settings"], json!({"vault": "v"}));
+        }
+    });
+}
+
+#[test]
+fn settings_options_reaches_host() {
+    let tmp = tempfile::tempdir().unwrap();
+    let call = r#"settings/options {"key":"vault","options":[{"value":"1","label":"Dev"}],"note":"Connected"}"#;
+    let granted = vec![Permission::Process, Permission::Notify];
+    let ext = installed(tmp.path(), &["--call", call], granted);
+    run(Duration::from_secs(10), async {
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
+        let events = until(&rx, |e| matches!(e, ExtEvent::SettingsOptions { .. })).await;
+        let Some(ExtEvent::SettingsOptions { key, options, note }) = events.into_iter().last()
+        else {
+            unreachable!()
+        };
+        assert_eq!(key, "vault");
+        let dev = SettingOption {
+            value: "1".into(),
+            label: "Dev".into(),
+        };
+        assert_eq!(options, vec![dev]);
+        assert_eq!(note.as_deref(), Some("Connected"));
+        let reply = reported(&rx, "reply").await;
+        assert_eq!(reply["result"], Value::Null, "{reply}");
+        assert!(reply.get("error").is_none(), "{reply}");
+    });
+}
+
+#[test]
+fn settings_options_needs_a_dynamic_select() {
+    let tmp = tempfile::tempdir().unwrap();
+    let many: Vec<Value> = (0..1001)
+        .map(|i| json!({"value": i.to_string(), "label": i.to_string()}))
+        .collect();
+    let many = format!(
+        "settings/options {}",
+        json!({"key": "vault", "options": many})
+    );
+    let calls = [
+        r#"settings/options {"key":"nope","options":[]}"#,
+        r#"settings/options {"key":"token","options":[]}"#,
+        many.as_str(),
+    ];
+    let args: Vec<&str> = calls.iter().flat_map(|c| ["--call", c]).collect();
+    let ext = installed(
+        tmp.path(),
+        &args,
+        vec![Permission::Process, Permission::Notify],
+    );
+    run(Duration::from_secs(10), async {
+        let (_handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
+        let (events, replies) = until_replies(&rx, 3).await;
+        let error = |id: u64| {
+            let e = &replies[&id]["error"];
+            assert_eq!(e["code"], -32602, "{e}"); // invalid params
+            e["message"].as_str().unwrap().to_string()
+        };
+        assert_eq!(error(1), r#""nope" is not a dynamic select setting"#);
+        assert_eq!(error(2), r#""token" is not a dynamic select setting"#);
+        assert_eq!(error(3), "more than 1000 options");
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, ExtEvent::SettingsOptions { .. }))
+        );
     });
 }

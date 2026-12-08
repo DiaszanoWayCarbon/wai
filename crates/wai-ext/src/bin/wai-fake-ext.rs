@@ -10,7 +10,8 @@
 //! - `--pid-file <path>`: write the process id there at start.
 //! - `--spawn-sleep <path>`: start `sleep 600` (unix) and write its process id there.
 //! - `--no-init`: never answer `initialize`.
-//! - `--crash`: right after answering `initialize`, print `fake ext crashed` to stderr, exit 3.
+//! - `--crash`: right after answering and reporting `initialize`, print `fake ext crashed` to
+//!   stderr, exit 3.
 //! - `--flood <n>`: after `initialize`, send n `panel/render` notifications for panel `main`,
 //!   with text trees `0` to `n - 1`.
 //! - `--flood-items <n>`: after `initialize`, send n `item/update` notifications for item `prs`,
@@ -170,10 +171,6 @@ fn main() {
             Some("initialize") if flag("--no-init") => {}
             Some("initialize") => {
                 send(json!({"jsonrpc": "2.0", "id": msg["id"], "result": {"panels": []}}));
-                if flag("--crash") {
-                    eprintln!("fake ext crashed");
-                    std::process::exit(3);
-                }
                 let init = json!({
                     "params": msg["params"],
                     "env_ext_dir": std::env::var("WAI_EXT_DIR").ok(),
@@ -182,6 +179,10 @@ fn main() {
                     "cwd": std::env::current_dir().ok(),
                 });
                 report("initialize", init.to_string());
+                if flag("--crash") {
+                    eprintln!("fake ext crashed");
+                    std::process::exit(3);
+                }
                 if let Some(n) = value("--flood") {
                     for n in 0..n.parse::<u64>().unwrap() {
                         send(render(json!({"type": "text", "text": n.to_string()})));
