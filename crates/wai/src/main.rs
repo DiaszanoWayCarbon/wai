@@ -24,6 +24,7 @@ mod ext_sessions;
 mod extensions_view;
 mod files;
 mod git;
+mod icon_theme;
 mod instance;
 mod layout;
 mod links;

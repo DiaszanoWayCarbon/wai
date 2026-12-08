@@ -478,6 +478,14 @@ impl ExtHost {
         files.collect()
     }
 
+    /// The first enabled extension's icon theme as (extension folder, file): one is active.
+    pub fn icon_theme_file(&self) -> Option<(PathBuf, PathBuf)> {
+        self.enabled.iter().find_map(|i| {
+            let file = i.manifest.contributes.icon_themes.first()?;
+            Some((i.dir.clone(), i.dir.join(file)))
+        })
+    }
+
     pub fn templates(&self) -> impl Iterator<Item = &Template> {
         (self.enabled.iter()).flat_map(|i| &i.manifest.contributes.templates)
     }
@@ -3194,7 +3202,8 @@ pub(crate) mod tests {
 
     fn themed(dir: &std::path::Path, enabled: bool) -> wai_ext::Installed {
         let manifest = "id = \"looks\"\nname = \"Looks\"\nversion = \"1.0.0\"\n\
-            [contributes]\nthemes = [\"themes/one.json\", \"two.json\"]\n";
+            [contributes]\nthemes = [\"themes/one.json\", \"two.json\"]\n\
+            icon_themes = [\"icons/a.json\", \"b.json\"]\n";
         wai_ext::Installed {
             manifest: wai_ext::parse_manifest(manifest, dir).unwrap(),
             dir: dir.into(),
@@ -3218,6 +3227,18 @@ pub(crate) mod tests {
                 ("/ext/looks".to_string(), dir.join("two.json")),
             ]
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_first_enabled_icon_theme_is_the_active_one(cx: &mut TestAppContext) {
+        let dir = std::path::Path::new("/ext/looks");
+        let host =
+            cx.update(|cx| gpui_kit::AppContext::new(cx, |_| super::ExtHost::new("/p".into())));
+        host.update(cx, |h, cx| h.sync(&[themed(dir, false)], cx));
+        assert!(host.read_with(cx, |h, _| h.icon_theme_file().is_none()));
+        host.update(cx, |h, cx| h.sync(&[themed(dir, true)], cx));
+        let file = host.read_with(cx, |h, _| h.icon_theme_file());
+        assert_eq!(file, Some((dir.into(), dir.join("icons/a.json"))));
     }
 
     #[gpui_kit::test]

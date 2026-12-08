@@ -12,6 +12,7 @@ use gpui_kit::*;
 use wai_project::{Entry, FsChange, list_dir};
 
 use crate::appearance::fonts;
+use crate::icon_theme::ActiveIcons;
 use crate::{aurora, sidebar};
 
 /// A file clicked in the tree; the workspace opens it.
@@ -231,18 +232,11 @@ impl FileTree {
             let chevron = Icon::new(chevron)
                 .with_size(px(12.))
                 .text_color(theme.muted_foreground);
-            let folder = Icon::new(folder)
-                .with_size(px(14.))
-                .text_color(aurora::ceu(cx));
-            (chevron.into_any_element(), folder.into_any_element())
+            let folder = folder_mark(&entry.name, self.expanded.contains(&path), folder, cx);
+            (chevron.into_any_element(), folder)
         } else {
-            let mark = Icon::new(file_icon(&entry.name))
-                .with_size(px(14.))
-                .text_color(theme.muted_foreground);
-            (
-                div().w(px(12.)).flex_none().into_any_element(),
-                mark.into_any_element(),
-            )
+            let mark = file_mark(&entry.name, theme.muted_foreground, cx);
+            (div().w(px(12.)).flex_none().into_any_element(), mark)
         };
         let letter = self.git.get(&path).copied();
         sidebar::row(open, cx)
@@ -283,6 +277,37 @@ impl FileTree {
                 }
             }))
             .test_support()
+    }
+}
+
+/// The mark before a file's name: the icon theme's icon when an extension brings one, else
+/// the Lucide icon of `file_icon`.
+pub(crate) fn file_mark(name: &str, muted: Hsla, cx: &App) -> AnyElement {
+    let themed = ActiveIcons::get(cx);
+    match themed.as_ref().and_then(|t| t.file_icon(name)) {
+        Some(path) => img(path.to_path_buf())
+            .size(px(14.))
+            .flex_none()
+            .into_any_element(),
+        None => Icon::new(file_icon(name))
+            .with_size(px(14.))
+            .text_color(muted)
+            .into_any_element(),
+    }
+}
+
+/// The mark before a folder's name: the icon theme's, else `fallback` in the accent colour.
+fn folder_mark(name: &str, open: bool, fallback: Lucide, cx: &App) -> AnyElement {
+    let themed = ActiveIcons::get(cx);
+    match themed.as_ref().and_then(|t| t.folder_icon(name, open)) {
+        Some(path) => img(path.to_path_buf())
+            .size(px(14.))
+            .flex_none()
+            .into_any_element(),
+        None => Icon::new(fallback)
+            .with_size(px(14.))
+            .text_color(aurora::ceu(cx))
+            .into_any_element(),
     }
 }
 
