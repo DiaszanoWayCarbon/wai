@@ -3358,7 +3358,8 @@ mod ext_settings {
                 .find(|(k, _)| k == "WAI_EXT_DATA")
                 .map(|(_, v)| v.clone())
         };
-        assert_eq!(data("vaults").as_deref(), Some("/data/vaults"));
+        let vaults = Path::new("/data").join("vaults");
+        assert_eq!(data("vaults").as_deref(), vaults.to_str());
         assert_eq!(data("plain"), None);
     }
 

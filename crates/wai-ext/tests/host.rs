@@ -1432,6 +1432,7 @@ fn settings_options_reaches_host() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "1001 options overflow the 32K Windows command line")]
 fn settings_options_needs_a_dynamic_select() {
     let tmp = tempfile::tempdir().unwrap();
     let many: Vec<Value> = (0..1001)
