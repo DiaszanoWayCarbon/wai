@@ -1,0 +1,26 @@
+# Rust is pinned by rust-toolchain.toml (rustup); mise does not manage it.
+[tools]
+cmake = "4.5.1"
+ninja = "1.13.2"                  # CEF's cmake build (cef-dll-sys) needs it
+go = "1.22"# extensions/wai-rotinas: keep in sync with its go.mod
+node = "22"   # crates/wai-browser/scripts/*.mjs, same as CI
+
+[env]
+# The embedded Chromium every build of wai links against.
+CEF_PATH = "{{ env.HOME }}/.local/share/cef"
+
+[tasks.check]
+description = "fmt + clippy, as CI"
+run = ["cargo fmt --all --check", "cargo clippy --workspace --all-targets -- -D warnings"]
+
+[tasks.test]
+description = "workspace tests, as CI"
+run = ["cargo build -p wai-agent --bin wai-fake-agent", "cargo test --workspace"]
+
+[tasks.cef]
+description = "fetch the CEF build into CEF_PATH"
+run = "crates/wai-browser/scripts/cef-dev.sh fetch"
+
+[tasks.package]
+description = "build target/release/wai.app (several minutes); needs: cargo install cargo-packager --version 0.11.8 --locked"
+run = ["crates/wai-browser/scripts/cef-dev.sh release", "CI=true cargo packager --release"]
