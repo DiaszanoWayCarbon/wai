@@ -13,7 +13,8 @@ enum Store {
     Missing,
 }
 
-/// The values are never logged; each is read from the store once per run, then cached.
+/// The values are never logged; each is read from the store once per run, then cached, a
+/// refusal (locked, access denied) included.
 pub struct Secrets {
     store: Store,
     /// `<ext>/<key>` → its value, `None` when the store has none.
@@ -56,23 +57,34 @@ impl Secrets {
 
     pub fn get(&self, ext: &str, key: &str) -> Option<String> {
         let account = format!("{ext}/{key}");
+        self.cached(&account, || {
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            if self.store == Store::Os {
+                let read = keyring::Entry::new("wai", &account).and_then(|e| e.get_password());
+                return match read {
+                    Ok(value) => Ok(Some(value)),
+                    Err(keyring::Error::NoEntry) => Ok(None),
+                    Err(_) => Err(()),
+                };
+            }
+            Ok(None)
+        })
+    }
+
+    /// `account`'s value from the cache, else from `read` (`Err`: the store would not say).
+    fn cached(
+        &self,
+        account: &str,
+        read: impl FnOnce() -> Result<Option<String>, ()>,
+    ) -> Option<String> {
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(known) = cache.get(&account) {
+        if let Some(known) = cache.get(account) {
             return known.clone();
         }
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        if self.store == Store::Os {
-            let read = keyring::Entry::new("wai", &account).and_then(|e| e.get_password());
-            let value = match read {
-                Ok(value) => Some(value),
-                Err(keyring::Error::NoEntry) => None,
-                // ponytail: not cached, so a locked Keychain is asked again next time.
-                Err(_) => return None,
-            };
-            cache.insert(account, value.clone());
-            return value;
-        }
-        None
+        // ponytail: a refusal reads as none until the next run or a new paste, never re-asked.
+        let value = read().unwrap_or(None);
+        cache.insert(account.to_string(), value.clone());
+        value
     }
 
     pub fn set(&self, ext: &str, key: &str, value: &str) -> Result<(), String> {
@@ -119,6 +131,21 @@ pub fn clean_secret(value: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A store that would not say (locked, access denied) is not asked again on every read: the
+    /// Settings page and each extension's settings read the secret on the main thread.
+    #[test]
+    fn refused_read_is_asked_once() {
+        let s = Secrets::memory();
+        let asked = std::cell::Cell::new(0);
+        let refuse = || {
+            asked.set(asked.get() + 1);
+            Err(())
+        };
+        assert_eq!(s.cached("e/k", refuse), None);
+        assert_eq!(s.cached("e/k", refuse), None);
+        assert_eq!(asked.get(), 1);
+    }
 
     #[test]
     fn memory_secrets_roundtrip() {
