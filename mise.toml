@@ -1,9 +1,12 @@
 # Rust is pinned by rust-toolchain.toml (rustup); mise does not manage it.
 [tools]
 cmake = "4.5.1"
-ninja = "1.13.2"                  # CEF's cmake build (cef-dll-sys) needs it
-go = "1.25"                       # the newest go.mod under extensions/ (wai-remoto)
-node = "22"   # crates/wai-browser/scripts/*.mjs, same as CI
+ninja = "1.13.2"    # CEF's cmake build (cef-dll-sys) needs it
+go = "1.25"         # the newest go.mod under extensions/ (wai-remoto)
+node = "22"         # crates/wai-browser/scripts/*.mjs, same as CI
+lefthook = "2.3.2"  # the pre-commit hook (lefthook.yml); it only calls `mise run`
+actionlint = "1.7.12"
+"aqua:EmbarkStudios/cargo-deny" = "0.22.3"
 
 [env]
 # The embedded Chromium every build of wai links against.
@@ -12,6 +15,35 @@ CEF_PATH = "{{ env.HOME }}/.local/share/cef"
 [tasks.check]
 description = "fmt + clippy, as CI"
 run = ["cargo fmt --all --check", "cargo clippy --workspace --all-targets -- -D warnings"]
+
+[tasks."go:vet"]
+description = "go vet in every Go module (every go.mod in the repo)"
+run = "for d in $(git ls-files '*/go.mod' | xargs -n1 dirname); do (cd \"$d\" && go vet ./...) || exit 1; done"
+
+[tasks."go:test"]
+description = "go test in every Go module (unix: several extensions use unix sockets and file modes)"
+run = "for d in $(git ls-files '*/go.mod' | xargs -n1 dirname); do (cd \"$d\" && go test ./...) || exit 1; done"
+
+[tasks."go:test-portable"]
+description = "go test in the modules that also run on Windows"
+run = "for d in extensions/wai-remoto docs/storybook; do (cd \"$d\" && go test ./...) || exit 1; done"
+
+[tasks."test:windows"]
+description = "workspace tests on Windows, skipping the failures listed in .github/windows-known-failures.txt"
+shell = "bash -c"
+run = "cargo test --workspace --no-fail-fast -- $(grep -v -e '^#' -e '^$' .github/windows-known-failures.txt | sed 's/^/--skip /')"
+
+[tasks.deny]
+description = "cargo-deny: licenses, advisories, bans, sources"
+run = "cargo deny check licenses advisories bans sources"
+
+[tasks."lint:ci"]
+description = "lint the GitHub Actions workflows"
+run = "actionlint"
+
+[tasks.hooks]
+description = "install the git hooks (lefthook)"
+run = "lefthook install"
 
 [tasks.test]
 description = "workspace tests, as CI"
