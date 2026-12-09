@@ -114,7 +114,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.local/share/cef
-          key: cef-158.0.0
+          key: cef-158.1.0
       - name: Fetch CEF
         run: |
           echo "CEF_PATH=$HOME/.local/share/cef" >> "$GITHUB_ENV"
@@ -182,7 +182,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.local/share/cef
-          key: cef-158.0.0
+          key: cef-158.1.0
       - name: Fetch CEF
         shell: bash
         run: |

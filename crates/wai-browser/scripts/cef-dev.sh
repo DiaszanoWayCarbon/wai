@@ -13,7 +13,7 @@ set -eu
 cd "$(dirname "$0")/../../.."
 export PATH="$HOME/.cargo/bin:$PATH"
 CEF_PATH="${CEF_PATH:-$HOME/.local/share/cef}"
-VERSION=158.0.0
+VERSION=158.1.0
 
 print_env() {
   echo "export CEF_PATH=\"$CEF_PATH\""
