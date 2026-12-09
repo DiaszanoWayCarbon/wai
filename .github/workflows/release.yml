@@ -47,7 +47,7 @@ jobs:
     steps:
       # The event SHA, the commit the `ci` job just tested. Every later job checks out the sha
       # this job outputs, so what CI tested, what is built and what is tagged is one commit.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -99,7 +99,7 @@ jobs:
       SIGN: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
       V: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.sha }}
       # The repository keeps a placeholder version; the release version exists only in the build.
@@ -111,7 +111,7 @@ jobs:
       - run: rustup toolchain install
       - run: cargo install cargo-packager --version 0.11.8 --locked
       # The embedded Chromium: the CEF distribution, once per version (data, not a build cache).
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.local/share/cef
           key: cef-158.0.0
@@ -151,7 +151,7 @@ jobs:
       # symlinks and a signature that zip does not preserve.
       - name: Zip the app for the updater
         run: ditto -c -k --sequesterRsrc --keepParent target/release/wai.app "target/release/wai_${V}_aarch64.app.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: |
@@ -169,7 +169,7 @@ jobs:
       SIGN: ${{ secrets.WINDOWS_CERTIFICATE != '' && secrets.WINDOWS_CERTIFICATE_PASSWORD != '' }}
       V: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.sha }}
       - name: Stamp version
@@ -179,7 +179,7 @@ jobs:
       - run: cargo install cargo-packager --version 0.11.8 --locked
       # The embedded Chromium, as on macOS. CEF_PATH as a Windows path; Ninja builds CEF's C++
       # wrapper.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.local/share/cef
           key: cef-158.0.0
@@ -217,7 +217,7 @@ jobs:
       - name: Remove signing certificate
         if: always()
         run: Remove-Item -Force -ErrorAction Ignore (Join-Path $env:RUNNER_TEMP 'certificate.pfx')
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: target/release/*-setup.exe
@@ -230,13 +230,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.sha }}
           fetch-depth: 0
           fetch-tags: true
       # Into dist/, where .releaserc.json's `dist/*` asset glob looks.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

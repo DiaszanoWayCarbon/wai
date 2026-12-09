@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Read the manifest
         id: manifest
         working-directory: ${{ inputs.path }}
@@ -69,7 +69,7 @@ jobs:
             *"v$VERSION") ;;
             *) echo "::error::the tag $GITHUB_REF_NAME does not end in v$VERSION, the manifest's version"; exit 1 ;;
           esac
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         if: steps.manifest.outputs.command != ''
         with:
           go-version-file: ${{ inputs.path }}/go.mod
