@@ -1,4 +1,8 @@
-# Rust is pinned by rust-toolchain.toml (rustup); mise does not manage it.
+# Rust is pinned once, in rust-toolchain.toml (channel, components, targets); mise reads it and
+# installs it through rustup, so `mise install` sets up Rust too.
+[settings]
+idiomatic_version_file_enable_tools = ["rust"]
+
 [tools]
 cmake = "4.5.1"
 ninja = "1.13.2"    # CEF's cmake build (cef-dll-sys) needs it
