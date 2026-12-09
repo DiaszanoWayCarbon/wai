@@ -12,9 +12,13 @@ actionlint = "1.7.12"
 # The embedded Chromium every build of wai links against.
 CEF_PATH = "{{ env.HOME }}/.local/share/cef"
 
+[tasks."fmt:check"]
+description = "cargo fmt --check, the pre-commit check"
+run = "cargo fmt --all --check"
+
 [tasks.check]
 description = "fmt + clippy, as CI"
-run = ["cargo fmt --all --check", "cargo clippy --workspace --all-targets -- -D warnings"]
+run = ["mise run fmt:check", "cargo clippy --workspace --all-targets -- -D warnings"]
 
 [tasks."go:vet"]
 description = "go vet in every Go module (every go.mod in the repo)"

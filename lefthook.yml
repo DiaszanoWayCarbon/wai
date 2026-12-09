@@ -1,0 +1,13 @@
+# Fast checks only; clippy and the tests run in `mise run check/test` and in CI.
+# Every command calls a mise task, so a hook never differs from CI.
+pre-commit:
+  commands:
+    rust-fmt:
+      glob: "*.rs"
+      run: mise run fmt:check
+    workflows:
+      glob: ".github/workflows/*.yml"
+      run: mise run lint:ci
+    go-fmt:
+      glob: "*.go"
+      run: test -z "$(gofmt -l {staged_files})"
