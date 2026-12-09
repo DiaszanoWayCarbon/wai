@@ -16,7 +16,7 @@ dunce.workspace = true
 # Unpacking and checking an extension package (install.rs). flate2 and sha2 were already in
 # Cargo.lock; tar (MIT/Apache, cargo's own) reads GNU and pax headers, without xattr.
 flate2 = "1"
-sha2 = "0.10.9"
+sha2 = "0.11"
 tar = { version = "0.4.46", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
@@ -25,7 +25,7 @@ rustix = { version = "1", features = ["process"] }
 
 [target.'cfg(windows)'.dependencies]
 # Already in the tree: a job object kills an extension's whole process tree.
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_JobObjects",
