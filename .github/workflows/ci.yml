@@ -20,6 +20,11 @@ jobs:
       # The toolchain, its components and targets come from rust-toolchain.toml.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+      # Pinned tools (Go, Node, cmake, ninja) and the tasks CI shares with the pre-commit hook come
+      # from mise.toml. Windows runs bash steps below so CEF_PATH (set by Fetch CEF) wins.
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: go node cmake ninja
       # The embedded Chromium (wai's default `browser` feature) builds against this. The cache key
       # is per OS: actions/cache does not share entries across operating systems.
       - uses: actions/cache@v4
@@ -38,56 +43,43 @@ jobs:
           fi
           echo "CEF_PATH=$p" >> "$GITHUB_ENV"
           CEF_PATH="$p" crates/wai-browser/scripts/cef-dev.sh fetch
-      # The Go extensions' own tests.
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: extensions/wai-rotinas/go.mod
-          cache: false
-      # Windows: Node (npx) for the ignored real-Claude smoke test, which CI does not run. macOS
-      # runners ship Node; the wai-navegador test looks npx up on PATH there (it never runs it).
-      - uses: actions/setup-node@v4
-        if: runner.os == 'Windows'
-        with:
-          node-version: 22
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: mise run check
+        shell: bash
       # The UI and agent tests start it.
       - run: cargo build -p wai-agent --bin wai-fake-agent
       - run: cargo test --workspace
         if: runner.os != 'Windows'
       # Windows runs everything except the failures it already had when CI first ran there, listed in
       # windows-known-failures.txt; --no-fail-fast so one failing crate does not hide the others.
-      - name: cargo test --workspace (known Windows failures skipped)
+      - run: mise run test:windows
         if: runner.os == 'Windows'
         shell: bash
-        run: cargo test --workspace --no-fail-fast -- $(grep -v -e '^#' -e '^$' .github/windows-known-failures.txt | sed 's/^/--skip /')
-      - run: go vet ./...
-        working-directory: extensions/wai-rotinas
-      # Its tests run /bin/sh scripts, and it refuses every script on Windows: unix only.
-      - run: go test ./...
+      - run: mise run go:vet
+        shell: bash
+      # Unix: every extension's tests (several use /bin/sh, unix sockets and file modes). Windows:
+      # only the modules that run there.
+      - run: mise run go:test
         if: runner.os != 'Windows'
-        working-directory: extensions/wai-rotinas
-      - run: go vet ./...
-        working-directory: extensions/wai-escritorio
-      # Its tests chmod 0600 and build a server subprocess: unix only.
-      - run: go test ./...
-        if: runner.os != 'Windows'
-        working-directory: extensions/wai-escritorio
-      - run: go vet ./...
-        working-directory: extensions/wai-1password
-      # Its relay tests use unix sockets and file modes: unix only.
-      - run: go test ./...
-        if: runner.os != 'Windows'
-        working-directory: extensions/wai-1password
-      - run: go vet ./... && go test ./...
-        working-directory: extensions/wai-remoto
-      - run: go vet ./... && go test ./...
-        working-directory: docs/storybook
+      - run: mise run go:test-portable
+        if: runner.os == 'Windows'
+        shell: bash
 
-  licenses:
+  deny:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: jdx/mise-action@v5
         with:
-          command: check licenses
+          install_args: aqua:EmbarkStudios/cargo-deny
+      # cargo-deny reads the workspace through cargo, which needs rust-toolchain.toml's toolchain.
+      - run: rustup toolchain install
+      - run: mise run deny
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: actionlint
+      - run: mise run lint:ci

@@ -10,7 +10,7 @@ actionlint = "1.7.12"
 
 [env]
 # The embedded Chromium every build of wai links against.
-CEF_PATH = "{{ env.HOME }}/.local/share/cef"
+CEF_PATH = "{{ get_env(name='CEF_PATH', default=env.HOME ~ '/.local/share/cef') }}"
 
 [tasks."fmt:check"]
 description = "cargo fmt --check, the pre-commit check"

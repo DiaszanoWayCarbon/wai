@@ -18,3 +18,10 @@ allow = ["bzip2-1.0.6"]
 [[licenses.exceptions]]
 crate = "webpki-roots"
 allow = ["CDLA-Permissive-2.0"]
+
+[advisories]
+# chrono is unmaintained and has no safe upgrade; it comes in through gpui. Revisit when gpui
+# drops it or chrono is replaced.
+ignore = [
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no fix; transitive via gpui" },
+]
