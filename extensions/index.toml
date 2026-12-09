@@ -209,3 +209,25 @@ sha256 = "de986499c7d0ca69966f6cdbac0e67163f12b086c876dc33190791141272b0a2"
 [extensions.packages.windows-x64]
 url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.1.0/wai-remoto-0.1.0-windows-x64.tar.gz"
 sha256 = "3d5b7c6ccc2115921f8e94de5f1a70471ec4503c2e10250eac02434485cad443"
+
+[[extensions]]
+id = "wai-catppuccin"
+name = "Catppuccin"
+version = "0.1.0"
+description = "The Catppuccin themes: Latte, Frapp\u00e9, Macchiato and Mocha"
+repository = "https://github.com/Guilbritto/wai"
+
+[extensions.packages.any]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-catppuccin-v0.1.0/wai-catppuccin-0.1.0-any.tar.gz"
+sha256 = "26db854590aa06216bccbd157dc7d4daebca534c4f8f292637e8909118fe162d"
+
+[[extensions]]
+id = "wai-material-icons"
+name = "Material Icon Theme"
+version = "0.1.0"
+description = "Material Icon Theme file and folder icons in Files and Search"
+repository = "https://github.com/Guilbritto/wai"
+
+[extensions.packages.any]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-material-icons-v0.1.0/wai-material-icons-0.1.0-any.tar.gz"
+sha256 = "3c46b35efbf44ba863ace1c7a97abb2b6ae1188a56e7134d57f2756c3ce1dbe4"
