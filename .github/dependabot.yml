@@ -1,0 +1,114 @@
+# Conventional commits: every PR title and commit is `chore(deps): ...`, so a Dependabot merge never
+# triggers a wai release. Branch names are `dependabot/<ecosystem>/...`; Dependabot cannot change that
+# prefix, only the separator.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: main
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    pull-request-branch-name:
+      separator: /
+    groups:
+      github-actions-root:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /
+    target-branch: main
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    pull-request-branch-name:
+      separator: /
+    groups:
+      cargo-root:
+        patterns: ["*"]
+    # cef and the gpui family move together by hand (stage 4 and gpui's own releases).
+    ignore:
+      - dependency-name: cef
+      - dependency-name: cef-dll-sys
+      - dependency-name: "gpui*"
+  - package-ecosystem: gomod
+    directory: /extensions/wai-1password
+    target-branch: main
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    pull-request-branch-name:
+      separator: /
+    groups:
+      gomod-extensions-wai-1password:
+        patterns: ["*"]
+  - package-ecosystem: gomod
+    directory: /extensions/wai-escritorio
+    target-branch: main
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    pull-request-branch-name:
+      separator: /
+    groups:
+      gomod-extensions-wai-escritorio:
+        patterns: ["*"]
+  - package-ecosystem: gomod
+    directory: /extensions/wai-familiar
+    target-branch: main
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    pull-request-branch-name:
+      separator: /
+    groups:
+      gomod-extensions-wai-familiar:
+        patterns: ["*"]
+  - package-ecosystem: gomod
+    directory: /extensions/wai-remoto
+    target-branch: main
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    pull-request-branch-name:
+      separator: /
+    groups:
+      gomod-extensions-wai-remoto:
+        patterns: ["*"]
+  - package-ecosystem: gomod
+    directory: /extensions/wai-rotinas
+    target-branch: main
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    pull-request-branch-name:
+      separator: /
+    groups:
+      gomod-extensions-wai-rotinas:
+        patterns: ["*"]
+  - package-ecosystem: gomod
+    directory: /docs/storybook
+    target-branch: main
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    pull-request-branch-name:
+      separator: /
+    groups:
+      gomod-docs-storybook:
+        patterns: ["*"]
