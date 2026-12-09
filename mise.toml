@@ -21,16 +21,19 @@ description = "fmt + clippy, as CI"
 run = ["mise run fmt:check", "cargo clippy --workspace --all-targets -- -D warnings"]
 
 [tasks."go:vet"]
+shell = "bash -c"
 description = "go vet in every Go module (every go.mod in the repo)"
 run = "for d in $(git ls-files '*/go.mod' | xargs -n1 dirname); do (cd \"$d\" && go vet ./...) || exit 1; done"
 
 [tasks."go:test"]
+shell = "bash -c"
 description = "go test in every Go module but wai-familiar (unix: several extensions use unix sockets and file modes)"
 # wai-familiar was never in CI: its tests need a logged-in `claude` and TestVersionMatchesTheManifest
 # fails on main (manifest has no version 0.14.0). Add it back once that is fixed.
 run = "for d in $(git ls-files '*/go.mod' | xargs -n1 dirname | grep -v '^extensions/wai-familiar$'); do (cd \"$d\" && go test ./...) || exit 1; done"
 
 [tasks."go:test-portable"]
+shell = "bash -c"
 description = "go test in the modules that also run on Windows"
 run = "for d in extensions/wai-remoto docs/storybook; do (cd \"$d\" && go test ./...) || exit 1; done"
 

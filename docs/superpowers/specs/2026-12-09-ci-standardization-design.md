@@ -24,7 +24,7 @@ by `mise run`, and by CI; and every tool, language and dependency is on its late
 - Widen `cargo-deny` in CI from `licenses` only to `licenses advisories bans sources`
   (adjusting `deny.toml` as needed).
 
-- Dependabot (`.github/dependabot.yml`), weekly, grouped, targeting `main`, for: `cargo` (`/`),
+- Dependabot (`.github/dependabot.yml`), weekly, grouped, targeting `development` (the release flow merges there first; `main` is fast-forwarded), for: `cargo` (`/`),
   `github-actions` (`/`), and `gomod` for each of the 5 `go.mod` dirs (`/extensions/*`,
   `/docs/storybook`); `mise` too if the ecosystem is supported for `mise.toml` (builder verifies).
   - Commits follow conventional commits: `commit-message.prefix: "chore"` with `include: scope`

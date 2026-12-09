@@ -7,6 +7,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # mise-action's install_args picks the tools each job needs; `mise run` must not install the rest.
+  MISE_TASK_RUN_AUTO_INSTALL: false
 
 jobs:
   check:
@@ -21,7 +23,8 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       # Pinned tools (Go, Node, cmake, ninja) and the tasks CI shares with the pre-commit hook come
-      # from mise.toml. Windows runs bash steps below so CEF_PATH (set by Fetch CEF) wins.
+      # from mise.toml. The Go tasks pin `shell = "bash -c"` because mise runs inline tasks with cmd on
+      # Windows; CEF_PATH set by Fetch CEF wins over mise.toml's default.
       - uses: jdx/mise-action@v5
         with:
           install_args: go node cmake ninja
